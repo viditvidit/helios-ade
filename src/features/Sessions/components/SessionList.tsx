@@ -59,7 +59,7 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
 }
 
 const settingsIcons = { general: Settings01Icon, appearance: PaintBoardIcon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
-  imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
+  imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, worktrees: Folder01Icon, updates: Download04Icon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
 function spotlightFilter(value: string, search: string, keywords?: string[]) {

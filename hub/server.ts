@@ -27,6 +27,7 @@ import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
+import { WorktreeCleanup } from "./worktreeCleanup.ts"
 import { WorktreeSetup } from "./worktreeSetup.ts"
 import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
@@ -128,6 +129,7 @@ async function stopHostRuns(hostId: string) {
   }
 }
 
+const cleanup = new WorktreeCleanup(store, runtime, directory, deviceTerminals)
 const delegations = new Delegations(store, runtime, directory)
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
@@ -314,7 +316,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -451,15 +453,17 @@ const server = createServer(async (request, response) => {
             result = input.job ? await launch(deviceTerminals, input.job) : await defaults(input.directory)
             break
           case "/worktrees/preferences": result = setup.preferences(input) ?? {}; break
+          case "/worktrees/list": result = await cleanup.list(); break
+          case "/worktrees/change": await cleanup.change(input); result = {}; break
           case "/worktrees/setup":
             if (input.action === "Run") {
               const tree = runtime.chatWorktree(input.threadId)
-              if (!tree || tree.state !== "ready" || runtime.workspaceActive(tree.directory, false, tree.computerId) || setup.lock(tree.directory, tree.computerId)) throw new Error("Worktree unavailable or busy")
+              if (!tree || tree.state !== "ready" || runtime.workspaceActive(tree.directory, false, tree.computerId) || runtime.workspaceLocked(tree.directory) || setup.lock(tree.directory, tree.computerId)) throw new Error("Worktree unavailable or busy")
               setup.begin(tree)
             } else await setup.action(input)
             result = {}
             break
-          case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId)); result = runtime.view(); break
+          case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId), cleanup, input.terminals ?? []); result = runtime.view(); break
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
           case "/context/team": {

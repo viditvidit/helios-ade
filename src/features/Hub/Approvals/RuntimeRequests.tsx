@@ -20,6 +20,7 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   const [reconcileError, setReconcileError] = useState<{ id: string; text: string }>()
   const focusOnApproval = useRef<string>(undefined)
   const threadId = thread.id
+  const removed = view.removedTrees?.find(tree => tree.threadId === threadId)
   const uncertain = view.runs.filter(run => run.threadId === threadId && run.state === "uncertain")
   const delegatedChats = new Map(hiddenDelegations.map(task => [task.child.id, task]))
   const pending = view.approvals.filter(approval => !client.approvalResponse(approval.id))
@@ -58,6 +59,17 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   }
 
   return <>
+    {removed && <div className="mb-2 rounded-lg border border-border/30 p-3 text-sm">
+      <p>This checkout was removed. Recreate {removed.directory} to continue.</p>
+      <button className="underline disabled:opacity-50" disabled={busy} onClick={async () => {
+        setBusy(true)
+        setReconcileError(undefined)
+        try { await client.api("/worktrees/change", { ...removed, recreate: true, terminals: [] }) }
+        catch (error) { setReconcileError({ id: threadId, text: String(error) }) }
+        finally { setBusy(false) }
+      }}>Recreate from {removed.branch}</button>
+      {reconcileError?.id === threadId && <p role="alert">{reconcileError.text}</p>}
+    </div>}
     {view.setups?.filter(job => job.state === "approval" && job.parent === threadId)
       .map(job => <SetupRequest key={job.attempt} client={client} job={job} />)}
     {approval && <aside aria-label="Agent requests" data-floating-agent-requests className="mb-3 flex min-h-0 min-w-0 flex-col gap-2">

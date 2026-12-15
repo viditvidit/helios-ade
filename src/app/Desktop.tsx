@@ -1399,7 +1399,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const draft = desktop.newDrafts?.[id]
       const chats = project.sessions.filter(chat => chatVisible(chat))
       return (draft ? [...chats, draft] : chats).flatMap(chat =>
-        (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner && shell.root.computerId !== "local").map(shell => ({
+        (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner).map(shell => ({
           sessionId: shell.id,
           computerId: shell.root.computerId,
           directory: shell.root.directory,
@@ -1519,7 +1519,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       try {
         await closeChatShells(ownerId, id)
         shellsClosed = true
-        await runner.removeChatWorktree(id)
+        const terminals = Object.entries(chatTerminals).flatMap(([chat, tabs]) => chat === id ? [] :
+          (tabs.shells ?? []).filter(shell => shell.root.computerId === "local").map(shell => shell.root.directory))
+        await runner.removeChatWorktree(id, terminals)
       } catch (error) {
         setChatDialogError(error instanceof Error ? error.message : String(error))
         return

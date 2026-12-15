@@ -196,6 +196,7 @@ export class DeviceService {
       const worktree = await realpath(String(input.worktree ?? ''))
       if (!worktree.startsWith(await realpath(join(this.directory, 'contributors')) + '/')) throw new Error('Only Helios worktrees can be removed')
       if (this.runtime.workspaceActive(worktree, false, 'local')) throw new Error('Stop work in this worktree first')
+      if (await git(worktree, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'])) throw new Error('Inspect and move ignored files on the device before removing this checkout')
       await git(directory, ['worktree', 'remove', worktree])
       return { removed: true }
     }

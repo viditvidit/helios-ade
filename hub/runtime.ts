@@ -155,6 +155,8 @@ export class Runtime {
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   chatWorktree: (threadId: string) => ChatWorktreeView | undefined = () => undefined
+  removedTrees: () => import("../src/shared/worktrees.ts").RetainedTree[] = () => []
+  removedTree: (path: string) => boolean = () => false
   setup?: import("./worktreeSetup.ts").WorktreeSetup
   chatWorktrees: () => ChatWorktreeView[] = () => []
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
@@ -376,7 +378,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): HubRuntimeView { return { setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1263,8 +1265,9 @@ export class Runtime {
     const projectScope = deviceChat ? deviceChat.projectScope : delegated ? undefined : [this.store.hubId, String(thread.project_id)] as const
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
-    if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
     const isolated = delegated ?? worktree
+    if (isolated?.computerId === "local" && this.removedTree(isolated.directory)) throw new Error("Recreate this branch in Settings → Worktrees before continuing")
+    if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
     if (isolated && this.setup?.lock(isolated.directory, isolated.computerId)) throw new Error("Finish worktree setup first")
     const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? worktree?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
