@@ -132,7 +132,17 @@ export class WorktreeCleanup {
       const save = this.store.db.prepare("INSERT OR REPLACE INTO worktree_cleanup VALUES (?,?,?)")
       save.run(directory, "pending", owner)
       this.pending.add(directory)
-      await git(checkout, ["worktree", tree.removed ? "add" : "remove", directory, ...(tree.removed ? [branch] : [])])
+      try { await git(checkout, ["worktree", tree.removed ? "add" : "remove", directory, ...(tree.removed ? [branch] : [])]) }
+      catch (error) {
+        // Git exited with an error, so nothing changed: restore the previous state. A timeout or kill stays pending for inspection.
+        const { code, killed } = error as { code?: unknown; killed?: boolean }
+        if (typeof code === "number" && !killed) {
+          if (tree.removed) save.run(directory, "removed", owner)
+          else this.store.db.prepare("DELETE FROM worktree_cleanup WHERE directory=?").run(directory)
+          this.runtime.touch()
+        }
+        throw error
+      }
       save.run(directory, tree.removed ? "ready" : "removed", owner)
       this.runtime.touch()
     } finally { this.pending.delete(directory) }
