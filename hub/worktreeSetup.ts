@@ -5,7 +5,7 @@ import type { Runtime } from "./runtime.ts"
 import type { HostTerminals } from "./hostTerminals.ts"
 import { config, defaults, launch } from "./setupTerminal.ts"
 
-type Job = SetupView & { request?: RunRequest; stopped?: boolean }
+type Job = SetupView & { request?: RunRequest; stopped?: boolean; cancelled?: boolean }
 type Target = Pick<Job, "threadId" | "parent" | "directory" | "checkout" | "computerId">
 const key = (job: Pick<Target, "computerId" | "checkout">) => JSON.stringify([job.computerId, job.checkout])
 const digest = (job: Job) => createHash("sha256").update(JSON.stringify(config(job))).digest("hex")
@@ -37,6 +37,18 @@ export class WorktreeSetup {
     for (const job of this.jobs.values()) if (job.directory === directory && job.computerId === computerId && job.state !== "done")
       return job.state === "uncertain" ? "uncertain" : "busy"
   }
+  /** Ends setup for a task stopped before launch, so its command stops and the checkout is released. */
+  async cancel(threadId: string) {
+    const job = this.jobs.get(threadId)
+    if (!job || job.state === "done") return
+    const running = job.state === "running"
+    Object.assign(job, { cancelled: true, stopped: true, request: undefined, output: undefined, state: "done", error: "Stopped with its task" })
+    this.save(job)
+    if (!running) return
+    const body = { sessionId: job.attempt, owner: 1, id: randomUUID(), action: { kind: "close" } }
+    if (job.computerId === "local") await this.terminals.control(body)
+    else await this.runtime.devices!.call(job.computerId, "/device/terminal/control", body)
+  }
   copyList(threadId: string) { return this.jobs.get(threadId)?.copy ?? [] }
   hasRequest(id: string, threadId: string) { return this.jobs.get(threadId)?.requestId === id }
   view() {
@@ -44,6 +56,7 @@ export class WorktreeSetup {
       .map(({ request, stopped, ...view }) => view)
   }
   private save(job: Job) {
+    if (job.cancelled && job.state !== "done") return
     this.jobs.set(job.threadId, job)
     this.store.db.prepare("INSERT OR REPLACE INTO setup_jobs VALUES (?,?)").run(job.threadId, JSON.stringify(job))
     this.runtime.touch()
@@ -72,11 +85,13 @@ export class WorktreeSetup {
     } catch (error) { this.fail(job, error) }
   }
   private fail(job: Job, error: unknown, uncertain = false) {
+    if (job.cancelled) return
     job.state = uncertain ? "uncertain" : "failed"
     job.error = String(error)
     this.save(job)
   }
   private finish(job: Job) {
+    if (job.cancelled) return
     job.state = "done"
     job.error = undefined
     if (job.request && !this.runtime.recordedRun(job.request.id)) {
@@ -134,6 +149,7 @@ export class WorktreeSetup {
             if (job.stopped || job.code !== 0) return this.fail(job, job.stopped ? "Stopped" : "Setup failed")
             return this.finish(job)
           }
+          if (job.cancelled) return
           job.output = ((job.output ?? "") + Buffer.from(event.bytes ?? []).toString()).slice(-4096)
         }
         if (batch.events.length) this.save(job)

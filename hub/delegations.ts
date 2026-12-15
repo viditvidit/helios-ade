@@ -482,6 +482,7 @@ export class Delegations {
       }
       if (run && activeRun(run.state)) await this.runtime.stop(task.child.id, task.target.id)
       else if (!run && task.state === "queued") {
+        await this.runtime.setup?.cancel(task.child.id)
         task.state = "interrupted"
         this.finish(task, "The delegated task was stopped before launch.")
       } else throw new Error("The task cannot be stopped in its current state")
