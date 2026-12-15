@@ -12,7 +12,11 @@ const digest = (job: Job) => createHash("sha256").update(JSON.stringify(config(j
 
 export class WorktreeSetup {
   private jobs = new Map<string, Job>()
-  constructor(private store: Store, private runtime: Runtime, private terminals: HostTerminals) {
+  private store: Store
+  private runtime: Runtime
+  private terminals: HostTerminals
+  constructor(store: Store, runtime: Runtime, terminals: HostTerminals) {
+    this.store = store; this.runtime = runtime; this.terminals = terminals
     store.db.exec(`CREATE TABLE IF NOT EXISTS setup_jobs(id TEXT PRIMARY KEY,data TEXT);
       CREATE TABLE IF NOT EXISTS setup_preferences(repo TEXT PRIMARY KEY,override TEXT,approval TEXT)`)
     runtime.setup = this
