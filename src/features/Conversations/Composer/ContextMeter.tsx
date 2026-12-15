@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Popover } from "radix-ui"
-import { Ring } from "@/features/Usage/UsageRing"
-import { usageTone } from "@/features/Usage/usageData"
+import { Ring, usageTone } from "@/features/Usage"
 import type { Model, SendPrompt } from "@/shared/runner"
 import type { RunView } from "@/shared/runtime"
 
