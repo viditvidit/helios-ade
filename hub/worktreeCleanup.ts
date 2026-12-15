@@ -67,6 +67,8 @@ export class WorktreeCleanup {
       if (!chat) tree.recommendation = "Chat deleted"
       else if (tree.updatedAt && Date.now() - tree.updatedAt > 7 * 86400000) tree.recommendation = "Inactive over a week"
       if (tree.computerId !== "local") { tree.blocker = "Inspect on the owning computer"; continue }
+      if (rows.some(other => other.computerId === tree.computerId && other.checkout === tree.directory &&
+          this.state(other.directory) !== "removed")) tree.blocker = "Source for another worktree"
       if (registered.some(folder => folder === tree.directory || folder.startsWith(tree.directory + "/"))) tree.blocker = "Shared with a registered project"
       tree.removed = this.state(tree.directory) === "removed"
       if (queued?.some(item => item.threadId === tree.threadId)) tree.blocker = "Queued message"
