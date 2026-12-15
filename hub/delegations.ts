@@ -362,8 +362,13 @@ export class Delegations {
           : await prepareWorkspace(task.checkout, join(this.directory, "contributors"), task.child.id, true, undefined, true)
         task.directory = result.workspace
         task.base = result.base
+        this.runtime.setup?.begin({ threadId: task.child.id, parent: task.parentThreadId, checkout: task.checkout, directory: task.directory, computerId: task.computerId })
         task.state = "queued"
         this.save(task)
+      }
+      if (this.runtime.setup?.lock(task.directory, task.computerId)) {
+        if (!task.waitReason) { task.waitReason = "Preparing worktree…"; this.save(task) }
+        return
       }
       this.runtime.start(task.target, { parentRunId: task.parentRunId })
       if (task.waitReason) { task.waitReason = undefined; this.save(task) }
@@ -477,6 +482,7 @@ export class Delegations {
       }
       if (run && activeRun(run.state)) await this.runtime.stop(task.child.id, task.target.id)
       else if (!run && task.state === "queued") {
+        await this.runtime.setup?.cancel(task.child.id)
         task.state = "interrupted"
         this.finish(task, "The delegated task was stopped before launch.")
       } else throw new Error("The task cannot be stopped in its current state")

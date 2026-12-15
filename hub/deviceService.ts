@@ -6,7 +6,7 @@ import type { Store } from './store.ts'
 import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
-import { git, prepareWorkspace, WorktreePreparationRejected } from './gitWorktree.ts'
+import { git, prepareWorkspace, retainedIgnored, WorktreePreparationRejected } from './gitWorktree.ts'
 import { importChatAttachments, importVerifiedArtifacts } from './chatAttachments.ts'
 import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
 
@@ -154,7 +154,7 @@ export class DeviceService {
     if (input.action === 'answer' && input.approval && this.runtime.hasApproval(input.approval.id, run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
-  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }) {
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; copy?: unknown; parentRunId?: string }) {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
     const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
     if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
@@ -184,7 +184,7 @@ export class DeviceService {
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
-  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }, directory: string): Promise<unknown> {
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; copy?: unknown; parentRunId?: string }, directory: string): Promise<unknown> {
     if (input.command === 'reconcile' && typeof input.id === 'string' && /^[\w-]{1,120}$/.test(input.id)) {
       const prior = this.store.db.prepare('SELECT directory FROM device_operations WHERE id=?').get(input.id)
       if (prior && prior.directory !== directory) throw new Error('The recorded checkout differs from the requested checkout')
@@ -199,6 +199,8 @@ export class DeviceService {
       const worktree = await realpath(String(input.worktree ?? ''))
       if (!worktree.startsWith(await realpath(join(this.directory, 'contributors')) + '/')) throw new Error('Only Helios worktrees can be removed')
       if (this.runtime.workspaceActive(worktree, false, 'local')) throw new Error('Stop work in this worktree first')
+      const copy = Array.isArray(input.copy) ? input.copy.filter((path: unknown): path is string => typeof path === 'string') : []
+      if ((await retainedIgnored(worktree, copy)).length) throw new Error('Inspect and move ignored files on the device before removing this checkout')
       await git(directory, ['worktree', 'remove', worktree])
       return { removed: true }
     }

@@ -125,3 +125,11 @@ Use **Stop watching** to release a route. After hub shutdown, enable it again. A
 | --- | --- | --- |
 | 1 | Select a line in **Review result**, write feedback, and return it to the same worker with the patch revision and line attached. | The worker can act on an exact review comment while the lead keeps the original result available for comparison. |
 | 2 | Pair a phone to the hub and show pending approvals, questions, and worker results. | Users could unblock running agents while away from the desktop. The existing durable receipts give the mobile response a specific run to address. |
+
+### Worktree setup
+
+New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. Stop, Retry or Skip from the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.
+
+### Retained worktrees
+
+Settings → Worktrees groups chat and worker checkouts by computer and source folder. Keep ownership records after deleting a chat. Review local worktrees individually or in bulk. Deleted chats and a week without activity are suggestions only. Close terminal tabs and resolve pending work before cleanup. Review ignored files outside common dependency and build folders and the setup copy list. Removal rechecks the recorded path, branch, Git status and ignored files under the checkout lock. It keeps the branch and transcript. Recreate a removed local checkout from its retained branch in Settings or the surviving chat. Unknown folders and remote entries in this list are for inspection only.

@@ -248,7 +248,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     window.addEventListener("helios-toggle-full-view", toggleFullView)
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
-  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const setup = runtimeRequests?.setups?.find(job => job.state === "running")
+  const [hiddenSetup, setHiddenSetup] = useState<string>()
+  const dock = terminal || Boolean(setup && hiddenSetup !== setup.attempt)
+  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: dock ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
   const swipePane = fullView ? undefined : split?.activePane ?? "primary"
 
   const primaryLeads = split?.side !== "left"
@@ -319,7 +322,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     showWorkbench()
   } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
-      <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
+      <ResizablePanel id="workspace" minSize={dock ? "38%" : 0}>
         <ResizableGroup data-split-area id={split?.side === "left" ? "chat-layout-left" : "chat-layout-right"} className="relative"
           groupRef={chatGroup} defaultLayout={splitLayout} orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
           if (!isUserInteraction) return
@@ -356,11 +359,11 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           </>}
         </ResizableGroup>
       </ResizablePanel>
-      {terminal && <>
+      {dock && <>
         <WorkspaceDivider aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
           <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
-            <TerminalPane key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={closeTerminal} tabs={terminalTabs} />
+            <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />
           </Suspense>
         </ResizablePanel>
       </>}

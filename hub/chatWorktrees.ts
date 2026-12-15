@@ -24,8 +24,7 @@ export class ChatWorktrees {
     runtime.chatWorktree = id => this.get(id)
     runtime.chatWorktrees = () => this.rows().map(({ workerId: _worker, projectFolder: _folder, ...view }) => view)
     runtime.prepareChatWorktree = input => this.prepare(input)
-    // A deleted chat whose worktree was kept leaves the checkout and branch on disk.
-    store.db.exec("DELETE FROM chat_worktrees WHERE thread_id NOT IN (SELECT id FROM threads)")
+    // Keep ownership receipts for Settings even after a chat disappears.
     void this.recover()
   }
 
@@ -43,7 +42,7 @@ export class ChatWorktrees {
   private forget(threadId: string) { this.store.db.prepare("DELETE FROM chat_worktrees WHERE thread_id=?").run(threadId); this.runtime.touch() }
 
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */
-  async remove(threadId: string) {
+  async remove(threadId: string, cleanup: import("./worktreeCleanup.ts").WorktreeCleanup, terminals: string[]) {
     const worktree = this.get(threadId)
     if (!worktree) return
     if (worktree.state !== "ready") throw new Error(`Inspect ${worktree.directory || "the worktree"} before removing it`)
@@ -51,13 +50,10 @@ export class ChatWorktrees {
     if (this.store.threadBusy(threadId) || view.runs.some(run => run.threadId === threadId && activeRun(run.state)) ||
       view.queued?.some(item => item.threadId === threadId)) throw new Error("Finish active and queued work in this chat first")
     if (worktree.computerId === "local") {
-      const root = join(this.directory, "worktrees")
-      if (!existsSync(root) || !worktree.directory.startsWith(realpathSync(root) + "/")) throw new Error("Only Helios worktrees can be removed")
-      if (this.runtime.workspaceActive(worktree.directory)) throw new Error("Stop work in this worktree first")
-      if (existsSync(worktree.directory)) await git(worktree.checkout, ["worktree", "remove", worktree.directory])
+      if (!this.runtime.removedTree(worktree.directory)) await cleanup.change({ ...worktree, terminals })
     } else {
       if (!this.runtime.devices) throw new Error("Selected computer unavailable")
-      await this.runtime.devices.call(worktree.computerId, "/device/workspace", { command: "removeWorktree", directory: worktree.checkout, worktree: worktree.directory })
+      await this.runtime.devices.call(worktree.computerId, "/device/workspace", { command: "removeWorktree", directory: worktree.checkout, worktree: worktree.directory, copy: this.runtime.setup?.copyList(threadId) })
     }
     this.forget(threadId)
   }
@@ -89,6 +85,7 @@ export class ChatWorktrees {
         this.forget(input.threadId)
         throw error instanceof WorktreePreparationRejected ? new Error(error.message) : error
       }
+      this.runtime.setup?.begin(this.get(input.threadId)!, input)
       return
     }
     const devices = this.runtime.devices
@@ -106,6 +103,7 @@ export class ChatWorktrees {
       this.save({ ...worktree, state: "uncertain", error: error instanceof Error ? error.message : String(error) })
       throw error
     }
+    this.runtime.setup?.begin(this.get(input.threadId)!, input)
   }
 
   /** A local creation interrupted by a hub restart is checked, never repeated. */
