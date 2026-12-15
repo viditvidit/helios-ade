@@ -25,9 +25,14 @@ type McpAction = {
   /** Artifact hash of the full MCP tool response. */
   artifact?: string
   preview?: string
+  /** The server's own result content and error flag, kept for the native relay when small enough. */
+  content?: unknown[]
+  isError?: boolean
 }
 
 const RESULT_LIMIT = 60_000
+/** Native content (for example screenshots) is relayed as-is up to this size. */
+const CONTENT_LIMIT = 8 * 1024 * 1024
 
 const runModeKey = (run: StoredRun) => `${run.request.mode}:${run.request.permission ?? ""}:${run.agentMode ?? ""}`
 
@@ -37,7 +42,7 @@ export class McpActions {
   private servers: McpServers
   private pending = new Map<string, McpAction>()
   /** In-memory chat grants: lost on hub restart and cleared whenever the chat's mode changes. */
-  private chatGrants = new Map<string, { modeKey: string; tools: Set<string> }>()
+  private chatGrants = new Map<string, { modeKey: string; runId: string; tools: Set<string> }>()
 
   constructor(store: Store, runtime: Runtime, servers: McpServers) {
     this.store = store
@@ -88,23 +93,27 @@ export class McpActions {
       approval: action.approval,
       ...(action.error && { error: action.error }),
       ...(action.preview !== undefined && { data: action.preview }),
+      ...(action.content && { content: action.content, isError: action.isError ?? false }),
     }
   }
 
   private hasChatGrant(threadId: string, modeKey: string, toolKey: string): boolean {
     const entry = this.chatGrants.get(threadId)
     if (!entry) return false
-    if (entry.modeKey !== modeKey) {
+    // Any turn since the grant that ran in another mode ends it, even if that turn made no MCP calls.
+    const runs = this.runtime.recordedRuns(threadId)
+    const since = runs.findIndex(run => run.id === entry.runId)
+    if (entry.modeKey !== modeKey || since < 0 || runs.slice(since).some(run => runModeKey(run) !== entry.modeKey)) {
       this.chatGrants.delete(threadId)
       return false
     }
     return entry.tools.has(toolKey)
   }
 
-  private addChatGrant(threadId: string, modeKey: string, toolKey: string) {
+  private addChatGrant(threadId: string, modeKey: string, runId: string, toolKey: string) {
     const existing = this.chatGrants.get(threadId)
     if (!existing || existing.modeKey !== modeKey) {
-      this.chatGrants.set(threadId, { modeKey, tools: new Set([toolKey]) })
+      this.chatGrants.set(threadId, { modeKey, runId, tools: new Set([toolKey]) })
     } else {
       existing.tools.add(toolKey)
     }
@@ -212,7 +221,7 @@ export class McpActions {
     if (!action || action.state !== "approval") return
     if (decision === "accept" || decision === "acceptForChat") {
       if (decision === "acceptForChat") {
-        this.addChatGrant(action.threadId, action.modeKey, `${action.serverId}:${action.tool}`)
+        this.addChatGrant(action.threadId, action.modeKey, action.runId, `${action.serverId}:${action.tool}`)
       }
       this.dispatch({ ...action, approval: "allowed" })
     } else {
@@ -237,10 +246,13 @@ export class McpActions {
     void this.servers.callTool(action.serverId, action.tool, action.arguments).then(result => {
       const text = JSON.stringify(result ?? null)
       const artifact = this.store.putArtifact(Buffer.from(text))
+      const native = record(result)
+      const content = Array.isArray(native.content) && text.length <= CONTENT_LIMIT ? native.content : undefined
       this.save({
         ...running,
         state: "completed",
         artifact,
+        ...(content && { content, isError: native.isError === true }),
         preview: text.length > RESULT_LIMIT
           ? `${text.slice(0, RESULT_LIMIT)}\n[Truncated ${text.length - RESULT_LIMIT} characters. Narrow the request or page through results.]`
           : text,

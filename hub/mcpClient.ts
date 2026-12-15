@@ -234,7 +234,10 @@ export class HttpMcpClient {
       throw new McpAuthRequiredError("This MCP server requires sign-in.", parseWwwAuthenticateResource(response.headers.get("www-authenticate")))
     }
     if (expectedId === undefined) return undefined
-    const text = await response.text().catch(() => "")
+    // The request reached the server, so a lost or unreadable reply leaves its outcome unknown.
+    let text: string
+    try { text = await response.text() }
+    catch (error) { throw new McpCallError(`The MCP server's reply was interrupted: ${error instanceof Error ? error.message : String(error)}`, true) }
     if (!response.ok) {
       throw new McpCallError(`HTTP ${response.status}: ${text.slice(0, 300) || response.statusText}`, response.status >= 500)
     }
@@ -242,7 +245,7 @@ export class HttpMcpClient {
     const frame = contentType.includes("text/event-stream") ? parseSseJsonRpc(text, expectedId) : (() => {
       try { return record(JSON.parse(text)) } catch { return undefined }
     })()
-    if (!frame) throw new McpCallError("Invalid JSON-RPC response from MCP server", false)
+    if (!frame) throw new McpCallError("Invalid JSON-RPC response from MCP server", true)
     if (frame.error) throw new McpCallError(string(record(frame.error).message) ?? "MCP request failed", false)
     return frame.result
   }

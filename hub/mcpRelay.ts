@@ -52,6 +52,11 @@ createInterface({ input: process.stdin }).on("line", line => {
         // An approval waits for the user's decision (the hub cancels it if the turn ends), so giving up here
         // could let a write run after the agent moved on. Only a running call stops polling at the deadline.
         if (!waiting || (result?.state === "running" && Date.now() >= deadline)) {
+          if (response.ok && result?.state === "completed" && Array.isArray(result.content)) {
+            // Forward the server's own blocks (images, resources) and its error flag unchanged.
+            send({ result: { content: result.content, isError: result.isError === true } })
+            break
+          }
           const failed = !response.ok || ["cancelled", "failed", "uncertain"].includes(result?.state)
           const text = result?.state === "completed" && typeof result.data === "string" ? result.data : JSON.stringify(result)
           send({ result: { content: [{ type: "text", text }], isError: failed } })
