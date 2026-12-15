@@ -33,7 +33,7 @@ const remoteActions = [
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
 /** Local or a new worktree is chosen before a chat's first message, then shown as recorded. */
-export type CheckoutChoice = { editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
+export type CheckoutChoice = { runSetup?: (id: string) => Promise<void>; editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
 
 export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
   const [open, setOpen] = useState(false)
@@ -173,7 +173,8 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
             <Button key={text} type="button" size="xs" variant={checkout.chosen === worktree ? "secondary" : "ghost"} aria-pressed={checkout.chosen === worktree} title={hint}
               className="flex-1" onClick={() => checkout.onChange(worktree)}>{text}</Button>)}
         </div> : (checkout.worktree || checkout.chosen) && <p className={noteClass} title={checkout.worktree?.directory}>
-          {checkout.worktree?.state === "ready" ? `Worktree · ${checkout.worktree.branch}` : checkout.worktree?.error ?? "This chat’s worktree is being created"}</p>)}
+          {checkout.worktree?.state === "ready" ? `Worktree · ${checkout.worktree.branch}` : checkout.worktree?.error ?? "This chat’s worktree is being created"}
+          {checkout.worktree?.state === "ready" && checkout.runSetup && <Button size="xs" variant="ghost" onClick={() => void checkout.runSetup!(checkout.worktree!.threadId).catch(error => setNotice(String(error)))}>Run setup</Button>}</p>)}
         {!selected ? <div role="group" aria-label="Choose Git repository">
           <p className="px-2 py-1 text-xs text-muted-foreground">Repository</p>
           {repositories.map(tree => <Button key={fileRootKey(tree.root)} variant="ghost" size="sm"

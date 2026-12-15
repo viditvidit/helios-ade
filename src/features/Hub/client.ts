@@ -96,7 +96,8 @@ export class HubClient implements WorkspaceRunner {
     return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
   chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
-  removeChatWorktree = async (threadId: string) => { await this.api("/worktrees/remove", { threadId }); await this.refreshRuntime() }
+  runSetup = (threadId: string) => this.api<void>("/worktrees/setup", { threadId, action: "Run" })
+  removeChatWorktree = async (threadId: string, terminals: string[]) => { await this.api("/worktrees/remove", { threadId, terminals }); await this.refreshRuntime() }
   private chatRuns(threadId: string) {
     return runsByThread(this.runtime.runs).get(threadId) ?? []
   }
@@ -396,7 +397,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }

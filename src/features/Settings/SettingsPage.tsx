@@ -30,7 +30,7 @@ import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
 import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates", ReactNode>>
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates" | "worktrees", ReactNode>>
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -195,7 +195,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 </SettingRow> : null}
               </FieldGroup>}
               {id === "appearance" && <AppearanceSettings />}
-              {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
+              {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "worktrees" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-pull-requests">
                 <h3 id="settings-pull-requests" className="font-medium">Pull requests</h3>
                 <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">

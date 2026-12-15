@@ -1,3 +1,4 @@
+import { SetupOverride } from "../WorktreeSetup"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "@/features/Settings/components/SettingRow"
 import { ArtificialIntelligence04Icon, ComputerIcon, DashboardSquare01Icon, Folder01Icon, PlayIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
@@ -99,6 +100,8 @@ export function ProjectSettings({ client, project, hostId, update }: {
         mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
         worktree={project.defaultWorktree} saveWorktree={defaultWorktree => perform(() => update({ defaultWorktree }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
+        {computers.flatMap(row => (row.folders?.length ? row.folders : [row.directory]).filter(Boolean).map(folder =>
+          <SetupOverride key={row.id + folder} client={client} computerId={row.id} checkout={folder} />))}
         <div className="rounded-lg border bg-(--settings-surface)">
           <SettingRow title="PR writing model" description="Defaults to the chat model. The selected account receives committed branch changes to write the title and description.">
             <ModelPicker models={client.models} usage={client.usage} model={project.prWritingModelId ?? undefined} disabled={busy}

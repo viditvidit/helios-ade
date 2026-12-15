@@ -1399,7 +1399,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const draft = desktop.newDrafts?.[id]
       const chats = project.sessions.filter(chat => chatVisible(chat))
       return (draft ? [...chats, draft] : chats).flatMap(chat =>
-        (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner && shell.root.computerId !== "local").map(shell => ({
+        (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner).map(shell => ({
           sessionId: shell.id,
           computerId: shell.root.computerId,
           directory: shell.root.directory,
@@ -1519,7 +1519,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       try {
         await closeChatShells(ownerId, id)
         shellsClosed = true
-        await runner.removeChatWorktree(id)
+        const terminals = Object.entries(chatTerminals).flatMap(([chat, tabs]) => chat === id ? [] :
+          (tabs.shells ?? []).filter(shell => shell.root.computerId === "local").map(shell => shell.root.directory))
+        await runner.removeChatWorktree(id, terminals)
       } catch (error) {
         setChatDialogError(error instanceof Error ? error.message : String(error))
         return
@@ -1897,7 +1899,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
-      checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
+      checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, runSetup: runner.runSetup, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
         onChange: worktree => editCurrent({ worktree }) } : undefined} />}
   </>
   function showChanges(review?: TurnReview, chatId?: string) {
@@ -1941,13 +1943,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const host = secondary ? splitHost : paneHost
     const computer = route.computer
     const delegation = childPane ? delegationByChild.get(chat.id) : secondary ? undefined : paneDelegation
-    const worktree = !delegation ? runner?.chatWorktree?.(chat.id) : undefined
+    const ownTree = runner?.chatWorktree?.(chat.id)
+    const parentTree = chat.parentThreadId && runner?.chatWorktree?.(chat.parentThreadId)
+    const worktree = ownTree ?? (parentTree && parentTree.computerId === computer?.id && parentTree.directory === computer.directory ? parentTree : undefined)
     const controls = !delegation && <>
       {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
         list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
-        checkout={worktree ? { editable: false, worktree, chosen: true, onChange: () => {} } : undefined} />}
+        checkout={worktree ? { editable: false, runSetup: runner?.runSetup, worktree, chosen: true, onChange: () => {} } : undefined} />}
     </>
     const requests = inSplit ? delegations.filter(task => task.child.id !== secondaryChild?.id && task.child.id !== primaryChild?.id &&
       (task.parentThreadId === chat.id || sideChatParent(paneOwner, paneOwner?.sessions.find(parent => parent.id === task.parentThreadId))?.id === chat.id))

@@ -52,8 +52,9 @@ function nextOwner(saved = 0) {
   return previousOwner
 }
 
-export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, edit, closeAccess }: {
+export default function TerminalPane({ setup, activeRoot, activeAvailable, hide, tabs, edit, closeAccess }: {
   closeAccess: (root: FileRoot) => WorkspaceAccess | undefined
+  setup?: import("@/shared/runtime").SetupView
   activeRoot?: FileRoot; activeAvailable: boolean; hide: () => void; tabs: TerminalTabs
   edit: (update: (current: TerminalTabs) => TerminalTabs) => void
 }) {
@@ -72,7 +73,9 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
   const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
   const shells = tabs.shells ?? []
-  const active = shells.find(shell => shell.id === tabs.active)
+  const [backgroundSetup, setBackgroundSetup] = useState<string>()
+  const selected = setup && backgroundSetup !== setup.attempt ? setup : undefined
+  const active = selected ? undefined : shells.find(shell => shell.id === tabs.active)
   const accessFor = (tab: ShellTab) => options.find(option => sameFileRoot(tab.root, option.root))?.source?.access
   const attachments = useRef(new Map<string, Promise<number>>())
   const closingTab = useRef<string>(undefined)
@@ -153,14 +156,15 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
     }
   }
 
-  return <Tabs ref={pane} data-workspace-focus tabIndex={-1} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+  return <Tabs ref={pane} data-workspace-focus tabIndex={-1} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={selected?.attempt ?? active?.id ?? ""}
     onKeyDownCapture={shortcut}
     // Clicking the pane's header or empty space moves no focus, so Command+W would reach the window. Keep focus in the pane.
     onPointerDownCapture={event => { if (event.currentTarget.contains(event.target as Node) && !pane.current?.contains(document.activeElement)) pane.current?.focus({ preventScroll: true }) }}
-    onValueChange={id => { if (!closing) edit(current => ({ ...current, active: id })) }}>
+    onValueChange={id => { if (id === setup?.attempt) return setBackgroundSetup(undefined); setBackgroundSetup(setup?.attempt); if (!closing) edit(current => ({ ...current, active: id })) }}>
     <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-[7px] px-2">
       <div className="flex min-w-0 items-center gap-1">
         <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
+          {setup && <TabsTrigger value={setup.attempt} title={setup.directory}>Setup · {setup.computerId}</TabsTrigger>}
           {shells.map((shell, index) => {
             const cwd = shell.cwd ?? shell.root.directory
             const name = projectName(cwd)
@@ -183,7 +187,9 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       </div>
     </header>
     {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
-    {active ? <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
+    {selected ? <TabsContent value={selected.attempt} className="min-h-0 overflow-auto bg-(--terminal-surface) p-2">
+      <pre className="whitespace-pre-wrap text-xs">{selected.directory} $ {selected.setup}{"\n"}{selected.output}</pre>
+    </TabsContent> : active ? <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
       {activeAccess ? <TerminalShell tab={active} access={activeAccess} update={patch => changeTab(active.id, patch)}
         canAttach={() => closingTab.current !== active.id} onAttach={ready => { attachments.current.set(active.id, ready) }} /> : <p role="status">Reconnect {active.computer} to use this terminal.</p>}
 
