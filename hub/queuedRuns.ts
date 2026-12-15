@@ -76,7 +76,7 @@ export class QueuedRuns {
   }
 
   add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }, attachments?: ChatAttachment[]) {
-    const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
+    const { id: _id, prompt: _prompt, operation: _operation, freshSession: _freshSession, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: attachments?.length ? attachments : undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const checkout = selection?.checkout ?? previousCheckout

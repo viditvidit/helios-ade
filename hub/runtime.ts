@@ -1311,7 +1311,8 @@ export class Runtime {
     const previousRuns = currentRuns.filter(run => run.dispatched).reverse()
     const supersededParticipant = revisionStart >= 0 && chatRuns.some(run => run.participantId === input.participantId) &&
       !currentRuns.some(run => run.participantId === input.participantId)
-    const participantId = input.replacesTurnId || supersededParticipant ? undefined : input.participantId
+    const fresh = input.freshSession === true && allowFolderSwitch
+    const participantId = fresh || input.replacesTurnId || supersededParticipant ? undefined : input.participantId
     const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
       ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
     const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && participantId && input.computerId !== undefined
@@ -1321,7 +1322,7 @@ export class Runtime {
     const automaticBinding = codex && allowFolderSwitch && !delegated &&
       (!participantId || previousRuns.some(run => run.participantId === participantId))
     const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : participantId, input.modelId, candidate => {
-      if (input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
+      if (fresh || input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous && source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
         (source.source_directory && source.source_directory !== physicalDirectory))) return false
@@ -1672,7 +1673,11 @@ export class Runtime {
       if (this.recordNativeTitle(run, update.title)) this.persist(run)
       return
     }
-    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") run.contextUsage = { usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") {
+      run.contextUsage = { updatedAt: Date.now(), usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
+      this.persist(run)
+      return
+    }
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
@@ -1810,7 +1815,10 @@ export class Runtime {
     if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
       const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
-      if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+      if (typeof used === "number") {
+        run.contextUsage = { updatedAt: Date.now(), usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+        this.persist(run)
+      }
       return
     }
     if (frame.method === "turn/diff/updated") {
@@ -2229,6 +2237,7 @@ export class Runtime {
         if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
         run.replacedNativeThreadId = run.nativeThreadId
       }
+      run.contextUsage = incoming.contextUsage
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
       // Older device views only include the top-level model after dispatch.

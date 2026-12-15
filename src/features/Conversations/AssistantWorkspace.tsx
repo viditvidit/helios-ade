@@ -47,6 +47,7 @@ import { addReferenceToChatDraft, pausedThisSession, projectName, sessionStatus,
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import type { ChatAttachment } from "@/shared/chatAttachments"
+import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
@@ -572,6 +573,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
+          <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
+            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />

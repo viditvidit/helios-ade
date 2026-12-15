@@ -63,3 +63,6 @@ New chat and delegated worktrees wait for setup before the first turn. Commit a 
 ### Retained worktrees
 
 Settings → Worktrees groups chat and worker checkouts by computer and source folder. Keep ownership records after deleting a chat. Review local worktrees individually or in bulk. Deleted chats and a week without activity are suggestions only. Close terminal tabs and resolve pending work before cleanup. Review ignored files outside common dependency and build folders and the setup copy list. Removal rechecks the recorded path, branch, Git status and ignored files under the checkout lock. It keeps the branch and transcript. Recreate a removed local checkout from its retained branch in Settings or the surviving chat. Unknown folders and remote entries in this list are for inspection only.
+## Session context
+
+The composer reads context from run summaries for the selected account and computer, matching the checkout for folder-bound sessions. The latest reading must belong to the same participant and native session. Start fresh session sends a regular turn with the freshSession flag.

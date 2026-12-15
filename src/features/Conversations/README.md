@@ -75,3 +75,6 @@ To mention a hidden or Git-ignored file, type its filename or project-relative p
 ### Worktree setup
 
 New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. Stop, Retry or Skip from the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.
+## Session context
+
+The composer’s ContextMeter shares the account usage ring geometry. It shows session occupancy beside the model and offers manual actions at 80% on idle writable chats. Both actions preserve the draft.

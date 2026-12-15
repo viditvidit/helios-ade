@@ -14,6 +14,8 @@ On macOS, **Settings → General → Keep Mac awake while Helios is running** is
 
 ## Chats, handoffs, and review
 
+Hover or focus the ring beside the model to see how much of the current session’s context is in use. A dash means no reading yet. A count alone means the agent did not report a limit. At 80% the ring turns amber. When the chat is idle and writable, choose **Compact** if available or **Start fresh session** to send a handoff acknowledgement request in a new session while keeping the conversation and draft. Nothing runs automatically.
+
 | Feature | How to use it | What happens |
 | --- | --- | --- |
 | Chat lifecycle | Use the sidebar chat menu to archive, restore, or delete a regular chat. Use the clock beside New session, press Command+Shift+N on macOS or Control+Shift+N elsewhere, press Command+Shift+Enter in a new chat's composer to send its first message as a temporary chat, or choose **New temporary chat** in Spotlight to open “Start a temporary chat in” the selected project. | After the first send, the chat appears under **Temporary** with its project name beneath its title and its remaining time on the right. Its context menu offers Rename and Delete. Pinning it moves it to **Pinned**. General settings offers 1, 3, or 5 hours from the first send. This desktop removes an expired chat after its runs and delegations settle, including held continuations. |

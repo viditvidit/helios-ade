@@ -41,8 +41,8 @@ const steps = { name: "Steps", description: "An ordered flow, process, or timeli
 const tags = { name: "Tags", description: "A row of short colored labels, such as components, owners, or categories.",
   props: z.object({ items: z.array(z.object({ label: z.string(), color: accent.optional() })) }) }
 
-const checklist = { name: "Checklist", description: "Steps or requirements with their status.",
-  props: z.object({ items: z.array(z.object({ label: z.string(), done: z.boolean(), detail: z.string().optional() })) }) }
+const checklist = { name: "Checklist", description: "Steps or requirements. Items start unchecked unless done is true.",
+  props: z.object({ items: z.array(z.object({ label: z.string(), done: z.boolean().optional(), detail: z.string().optional() })) }) }
 
 const choices = { name: "Choices", description: "Buttons the user can click to send a follow-up. Use for next steps or a pick-one decision.",
   props: z.object({ options: z.array(z.object({
