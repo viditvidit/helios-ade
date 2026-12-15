@@ -17,11 +17,42 @@ export type DelegationInput = {
   worktree?: boolean
 }
 
+export type CompareTarget = {
+  modelId: string
+  computerId?: string
+  projectFolder?: string
+  reasoningEffort?: string
+}
+
+export type CompareInput = {
+  id: string
+  threadId: string
+  prompt: string
+  attachments?: import("./chatAttachments.js").ChatAttachment[]
+  mode?: "plan" | "build"
+  agentMode?: string
+  permission?: import("./runner.js").ChatPermission
+  reasoningEffort?: string
+  fast?: boolean
+  visualReplies?: import("./runtime.js").VisualReplies
+  targets: CompareTarget[]
+}
+
+export type CompareMeta = {
+  groupId: string
+  order: number
+  mode: "plan" | "build"
+  chosen?: boolean
+  closed?: boolean
+  chosenAt?: number
+}
+
 export type DelegationView = {
   id: string
   parentThreadId: string
   parentRunId: string
   parentPosition?: NonNullable<RunSteer["position"]> & { steerCount: number }
+  compare?: CompareMeta
   prompt?: string
   finishedAt?: number
   projectDirectory: string
@@ -71,5 +102,9 @@ export type DelegationAction = "stop" | "pause" | "reconcile" | "resume" | "disc
 export type DelegationAccess = {
   views: () => DelegationView[]
   run: (task: DelegationView) => import("./runtime.js").RunView | undefined
+  childRuns?: (threadId: string) => readonly import("./runtime.js").RunView[]
   action: (id: string, action: DelegationAction) => Promise<unknown>
+  startCompare?: (input: CompareInput) => Promise<DelegationView[]>
+  keepCompare?: (id: string) => Promise<{ delegation: DelegationView }>
+  judgePrompt?: (threadId: string, groupId: string) => Promise<{ prompt: string }>
 }

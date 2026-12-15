@@ -24,6 +24,7 @@ export class ChatWorktrees {
     runtime.chatWorktree = id => this.get(id)
     runtime.chatWorktrees = () => this.rows().map(({ workerId: _worker, projectFolder: _folder, ...view }) => view)
     runtime.prepareChatWorktree = input => this.prepare(input)
+    runtime.adoptChatWorktree = worktree => this.adopt(worktree)
     // Keep ownership receipts for Settings even after a chat disappears.
     void this.recover()
   }
@@ -40,6 +41,17 @@ export class ChatWorktrees {
     this.runtime.touch()
   }
   private forget(threadId: string) { this.store.db.prepare("DELETE FROM chat_worktrees WHERE thread_id=?").run(threadId); this.runtime.touch() }
+
+  /** Adopts a prepared worker worktree (e.g. a kept Compare attempt) as this chat's checkout for follow-ups. */
+  adopt(worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) {
+    const current = this.get(worktree.threadId)
+    if (current && current.directory !== worktree.directory) {
+      // Keep the displaced checkout's ownership so Settings → Worktrees can still inspect and remove it.
+      const retained = `${worktree.threadId}~replaced-${Date.now()}`
+      this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?)").run(retained, JSON.stringify({ ...current, threadId: retained }))
+    }
+    this.save({ ...worktree, state: "ready" })
+  }
 
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */
   async remove(threadId: string, cleanup: import("./worktreeCleanup.ts").WorktreeCleanup, terminals: string[]) {

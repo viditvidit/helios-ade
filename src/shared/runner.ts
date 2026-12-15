@@ -12,6 +12,7 @@ export type AppMention = { slug: string; name: string; accounts: string[]; defau
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
 export type ComposerOperation = ChatOperation | { kind: "fresh" }
 export type SendPrompt = (prompt: string, mode?: Mode, operation?: ComposerOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string, temporary?: boolean) => Promise<void>
+export type SendCompare = (prompt: string, modelIds: string[], attachments?: ChatAttachment[]) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort

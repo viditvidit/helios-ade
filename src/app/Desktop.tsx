@@ -1800,6 +1800,80 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
   }
 
+  async function sendCompare(session: Session, input: string, modelIds: string[], attachments?: ChatAttachment[], targetProjectId = projectId) {
+    if (!runner?.delegations?.startCompare || !targetProjectId || session.parentThreadId) return
+    const prompt = input.trim()
+    if (!prompt && !attachments?.length) return
+    const id = session.id
+    const turn: Turn = { id: uid(), prompt, attachments, parts: [], startedAt: Date.now() }
+    const firstMessage = draft?.id === id
+    if (firstMessage && await chatWindows.claim(id)) return
+    const append = (current: Session): Session => ({
+      ...current,
+      draft: "",
+      draftAttachments: undefined,
+      updatedAt: turn.startedAt,
+      title: current.title === "New session" ? promptTitle(prompt, attachments?.[0]?.name, current.title) : current.title,
+      turns: [...current.turns, turn],
+    })
+    const startChat = (state: DesktopState) => {
+      const newDrafts = { ...state.newDrafts }
+      delete newDrafts[targetProjectId]
+      return editProject({ ...state, draftProjectId: undefined, newDrafts }, targetProjectId, project =>
+        openSession({ ...project, sessions: [append(session), ...project.sessions] }, id))
+    }
+    const nextDesktop = firstMessage ? startChat(desktop) : editProject(desktop, targetProjectId, project =>
+      editSession(project, id, append))
+    if (firstMessage) setDesktop(startChat)
+    else updateSession(targetProjectId, id, append)
+    try {
+      await persistence?.save(nextDesktop)
+      await scratchpads.flushForPrompt(targetProjectId, prompt)
+      const targets = modelIds.map(modelId => {
+        const computerId = accountDevice(modelId.split("/")[0])?.hostId ?? "local"
+        const targetComputer = rows?.find(entry => entry.id === computerId)
+        return {
+          modelId,
+          computerId,
+          projectFolder: computer?.id === computerId ? computer.projectFolder : (targetComputer?.projectFolder ?? targetComputer?.directory) || undefined,
+        }
+      })
+      await runner.delegations.startCompare({
+        id: turn.id,
+        threadId: id,
+        prompt,
+        attachments,
+        mode: session.mode,
+        agentMode: session.agentMode,
+        permission: session.permission,
+        reasoningEffort: session.reasoningEffort,
+        fast: session.fast,
+        visualReplies: preferences.visualReplies,
+        targets,
+      })
+    } catch (error) {
+      updateSession(targetProjectId, id, current => ({
+        ...current,
+        turns: current.turns.map(entry => entry.id === turn.id ? { ...entry, error: error instanceof Error ? error.message : String(error) } : entry),
+      }))
+      throw error
+    }
+  }
+
+  async function keepCompare(taskId: string, targetProjectId = projectId) {
+    if (!runner?.delegations?.keepCompare || !targetProjectId) return
+    // The hub starts a kept plan's implementation in this chat itself, under a stable run ID.
+    await runner.delegations.keepCompare(taskId)
+    // Clear any manual computer override so the parent follows the kept worktree's checkout.
+    setSelection(current => current?.projectId === targetProjectId ? { projectId: targetProjectId, computer: undefined } : current)
+  }
+
+  async function judgeCompare(session: Session, groupId: string, modelId: string, targetProjectId = projectId, targetDirectory = directory) {
+    if (!runner?.delegations?.judgePrompt || !targetProjectId || !targetDirectory) return
+    const { prompt } = await runner.delegations.judgePrompt(session.id, groupId)
+    await run({ ...session, modelId, participantId: undefined }, prompt, undefined, undefined, undefined, true, undefined, undefined, undefined, session.temporary, targetProjectId, targetDirectory)
+  }
+
   function stopChat(session: Session, ownerId = projectId) {
     if (session.queued && ownerId) updateSession(ownerId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
     stop(session)
@@ -2251,7 +2325,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       onLastWorkbenchTabClose={focusWorkbenchToggle}
                       onBrowserCloseError={() => setCleanupError(true)}
                       edit={editCurrent}
-                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary)} editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => stopChat(session)}
+                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary)}
+                      sendCompare={runner?.delegations?.startCompare ? (prompt, modelIds, attachments) => sendCompare(session, prompt, modelIds, attachments) : undefined}
+                      keepCompare={runner?.delegations?.keepCompare ? taskId => keepCompare(taskId) : undefined}
+                      judgeCompare={runner?.delegations?.judgePrompt ? (groupId, modelId) => judgeCompare(session, groupId, modelId) : undefined}
+                      editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => stopChat(session)}
                       showChanges={showChanges}
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>

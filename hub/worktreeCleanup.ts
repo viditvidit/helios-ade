@@ -15,7 +15,12 @@ const execute = promisify(execFile)
 
 export class WorktreeCleanup {
   private pending = new Set<string>()
-  constructor(private store: Store, private runtime: Runtime, private root: string, private terminals: HostTerminals) {
+  private store: Store
+  private runtime: Runtime
+  private root: string
+  private terminals: HostTerminals
+  constructor(store: Store, runtime: Runtime, root: string, terminals: HostTerminals) {
+    this.store = store; this.runtime = runtime; this.root = root; this.terminals = terminals
     store.db.exec("CREATE TABLE IF NOT EXISTS worktree_cleanup(directory TEXT PRIMARY KEY,state TEXT,owner TEXT)")
     const prior = runtime.workspaceLockState
     runtime.workspaceLockState = path => prior(path) ?? (this.pending.has(path) ? "busy" :
@@ -40,8 +45,11 @@ export class WorktreeCleanup {
       const { directory, checkout, computerId, branch, threadId, state } = JSON.parse(String(data))
       if (directory) add({ directory, checkout, computerId, branch, threadId, ignored: [], blocker: state === "ready" ? undefined : "Creation needs inspection" })
     }
+    // A kept comparison attempt's worktree belongs to its parent chat's record, so list it once there.
+    const adopted = new Set(db.prepare("SELECT data FROM chat_worktrees").all().map(row => JSON.parse(String(row.data)).workerId).filter(Boolean))
     const tasks = db.prepare("SELECT data FROM delegations").all().map(row => JSON.parse(String(row.data)) as Worker)
     for (const task of tasks) {
+      if (adopted.has(task.child.id)) continue
       const { directory, checkout, computerId, child } = task
       if (task.worktree && directory !== checkout) add({ directory, checkout, computerId, branch: "helios/" + child.id, threadId: child.id, updatedAt: task.finishedAt ?? child.updatedAt, ignored: [] })
     }

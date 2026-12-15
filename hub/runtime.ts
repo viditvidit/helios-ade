@@ -160,6 +160,7 @@ export class Runtime {
   setup?: import("./worktreeSetup.ts").WorktreeSetup
   chatWorktrees: () => ChatWorktreeView[] = () => []
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
+  adoptChatWorktree: (worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) => void = () => { throw new Error("Worktrees are unavailable") }
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined

@@ -20,6 +20,7 @@ import { FlushScratchpads } from "./Composer/scratchpadMentionCatalog"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
 import { DelegationCard } from "./Transcript/DelegationControls"
+import { CompareCard } from "./Transcript/CompareCard"
 import { AgentIcon } from "@/components/AgentIcon"
 import type { ReactNode } from "react"
 import { turnFileChanges } from "@/shared/turnFileChanges"
@@ -40,7 +41,7 @@ import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
-import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendCompare, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { addReferenceToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
@@ -78,6 +79,7 @@ export type RuntimeComposerPanels = {
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
   commandComputer?: import("@/shared/hosts").WorkspaceComputer
+  projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
   directory: string
@@ -99,16 +101,19 @@ type Props = {
   runtimeRequests?: RuntimeComposerPanels
   edit: (update: SessionEdit) => void
   send: SendPrompt
+  sendCompare?: SendCompare
+  keepCompare?: (taskId: string) => Promise<void>
+  judgeCompare?: (groupId: string, modelId: string) => Promise<void>
   editFrom?: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
-  reviewChanges: (review?: TurnReview) => void
+  reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
   isSideChat?: boolean
   splitPane?: boolean
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
+export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -130,6 +135,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const historyPending = session.history === "none"
   const empty = !historyPending && session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "model">()
+  const [compareActive, setCompareActive] = useState(false)
+  const [compareSelection, setCompareSelection] = useState<string[]>([])
+  useEffect(() => { setCompareActive(false) }, [session.id])
   const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
   const sourceOnly = session.importInfo?.continuation === "history-only"
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
@@ -265,12 +273,28 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   })
   const canRun = !!runner && !historyPending && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
+  const availableComputerIds = useMemo(() => new Set(
+    (projectComputers ?? []).filter(entry => entry.available && entry.folders?.length).map(entry => entry.id),
+  ), [projectComputers])
+  const compareModels = useMemo(() => {
+    const all = runner?.models ?? []
+    if (!availableComputerIds.size) return models
+    return all.filter(item => availableComputerIds.has(accountDevice(item.id.split("/")[0])?.hostId ?? "local"))
+  }, [runner?.models, availableComputerIds, models])
+  const compareModelIds = useMemo(() => compareSelection.filter(id => compareModels.some(item => item.id === id)), [compareSelection, compareModels])
+  const canCompare = Boolean(preferences.allowParallelThreads && sendCompare && !sideChat && !childTask && !sourceOnly && compareModels.length >= 2)
+  const comparing = canCompare && compareActive
   const commandModel = commandComputer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const files = session.draftAttachments ?? []
   const [sendingFollowUp, setSendingFollowUp] = useState(false)
   const canAttach = Boolean(runner?.uploadAttachment && !sendingFollowUp)
-  const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
+  const imagesAllowed = comparing && compareModelIds.length
+    ? compareModelIds.every(id => {
+      const entry = compareModels.find(item => item.id === id)
+      return !entry || entry.providerKind === "codex" || entry.capabilities?.images === true
+    })
+    : (!commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true)
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
   useImperativeHandle(attachRef, () => async (chatId: string, file: File) => {
     if (chatId !== session.id || !canAttach || sourceOnly) return "The original chat cannot accept attachments right now."
@@ -294,8 +318,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
     : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
+  const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
+    compareModelIds.length >= 2 && compareModelIds.length <= 4 && (session.draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
-    (submitSide || Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length))
+    (submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(session.draft.trim() || files.length)))
   // A side chat opened by Ask sends its question once it can run.
   useEffect(() => {
     if (!session.autoSend || !canSend || !session.draft.trim()) return
@@ -344,7 +370,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
-  const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  // While comparing, only a valid 2–4 model send submits; queued or steered follow-ups never stand in for it.
+  const canSubmit = comparing ? canSendCompare : canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
@@ -514,7 +541,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         if (sendingFollowUp || attachments.busy || attachmentBlock) return
         setComposerNotice(undefined)
         if (submitSide) sideCommand?.select()
-        else if (commands.submit) commands.submit()
+        else if (!comparing && commands.submit) commands.submit()
+        else if (comparing && canSendCompare && sendCompare) {
+          void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
+            .then(() => setCompareActive(false))
+            .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+        } else if (comparing) return
         else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
         else if (running) void submitFollowUp(primaryFollowUp)
       }}>
@@ -548,7 +580,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
               if (!event.repeat) void send(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
               return
             }
-            if (running && modified) {
+            if (running && modified && !comparing) {
               const mac = navigator.platform.startsWith("Mac")
               const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
               if (!alternate) return
@@ -573,11 +605,24 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
-            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />
+          {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
+            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
+            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
+            compare={canCompare ? {
+              models: compareModels,
+              selected: compareModelIds,
+              active: compareActive,
+              computerName: delegationComputerName ?? runner?.computerName,
+              onToggle: active => {
+                setCompareActive(active)
+                if (active && !compareModelIds.length && memberModel && compareModels.some(item => item.id === memberModel)) {
+                  setCompareSelection([memberModel])
+                }
+              },
+              onChange: setCompareSelection,
+            } : undefined} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
             disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTargets.length ? "Pause delegated work" : "Pause response"}
             title={pauseUnavailable ?? (pauseTargets.length ? "Pause delegated work" : "Interrupt the current turn")}
@@ -659,6 +704,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
           openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
+          renderCompare={tasks => openDelegation && runner?.delegations && <CompareCard tasks={tasks} access={runner.delegations}
+            open={openDelegation} openChanges={chatId => reviewChanges(undefined, chatId)} models={runner.models} judgeModels={runner.chatWorktree?.(session.id) ? models : compareModels}
+            usage={runner.usage} computerName={delegationComputerName ?? runner.computerName}
+            keepCompare={keepCompare} judgeCompare={judgeCompare} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
