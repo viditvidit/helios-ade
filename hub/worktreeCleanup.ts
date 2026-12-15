@@ -15,7 +15,12 @@ const execute = promisify(execFile)
 
 export class WorktreeCleanup {
   private pending = new Set<string>()
-  constructor(private store: Store, private runtime: Runtime, private root: string, private terminals: HostTerminals) {
+  private store: Store
+  private runtime: Runtime
+  private root: string
+  private terminals: HostTerminals
+  constructor(store: Store, runtime: Runtime, root: string, terminals: HostTerminals) {
+    this.store = store; this.runtime = runtime; this.root = root; this.terminals = terminals
     store.db.exec("CREATE TABLE IF NOT EXISTS worktree_cleanup(directory TEXT PRIMARY KEY,state TEXT,owner TEXT)")
     const prior = runtime.workspaceLockState
     runtime.workspaceLockState = path => prior(path) ?? (this.pending.has(path) ? "busy" :
