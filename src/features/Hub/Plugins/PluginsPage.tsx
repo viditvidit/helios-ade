@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react"
-import { Alert02Icon, Cancel01Icon, CubeIcon, DashboardSquare01Icon, Link01Icon, PlusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, Cancel01Icon, CubeIcon, DashboardSquare01Icon, Link01Icon, PlusSignIcon, Tick02Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
@@ -12,8 +12,10 @@ import { NavigationSearch, NavigationSidebar, navigationPillClass } from "@/comp
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WebLink } from "@/components/WebLink"
 import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
+import type { McpServerView } from "@/shared/mcp"
 import type { HubClient } from "../client"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
+import { McpImportDialog, McpSection, McpServerDetails, McpServerDialog } from "./McpSection"
 
 type Plugin = PluginSourceView["plugins"][number] & { source: PluginSourceView }
 
@@ -262,6 +264,8 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
   const [connections, setConnections] = useState<AppConnectionView[]>([])
   const [catalog, setCatalog] = useState<AppCatalog>()
   const [sources, setSources] = useState<PluginSourceView[]>()
+  const [mcpServers, setMcpServers] = useState<McpServerView[]>()
+  const [mcpDialog, setMcpDialog] = useState<"add" | "import" | McpServerView>()
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState("")
   const [sourceUrl, setSourceUrl] = useState("")
@@ -275,6 +279,7 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     void Promise.all([client.api<AppKeyStatus>("/apps/key", undefined, signal), client.api<AppConnectionView[]>("/apps/connections", undefined, signal)])
       .then(([key, rows]) => { setKey(key); setConnections(rows) }, cause => { if (!signal.aborted) setError(message(cause)) })
     void client.api<PluginSourceView[]>("/plugins/sources", undefined, signal).then(setSources, cause => { if (!signal.aborted) setError(message(cause)) })
+    void client.api<McpServerView[]>("/mcp/servers", undefined, signal).then(setMcpServers, cause => { if (!signal.aborted) setError(message(cause)) })
     return () => controller.abort()
   }, [client])
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
@@ -293,12 +298,16 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     return () => controller.abort()
   }, [key?.configured, connectedSlugs, loadCatalog])
   const signingIn = connections.some(connection => connection.status === "pending")
+  const mcpSigningIn = (mcpServers ?? []).some(server => server.oauth?.pending)
   useEffect(() => {
-    if (!signingIn) return
+    if (!signingIn && !mcpSigningIn) return
     const controller = new AbortController()
-    const timer = setInterval(() => void client.api<AppConnectionView[]>("/apps/connections", undefined, controller.signal).then(setConnections, () => {}), 2000)
+    const timer = setInterval(() => {
+      if (signingIn) void client.api<AppConnectionView[]>("/apps/connections", undefined, controller.signal).then(setConnections, () => {})
+      if (mcpSigningIn) void client.api<McpServerView[]>("/mcp/servers", undefined, controller.signal).then(setMcpServers, () => {})
+    }, 2000)
     return () => { clearInterval(timer); controller.abort() }
-  }, [client, signingIn])
+  }, [client, signingIn, mcpSigningIn])
   useEffect(() => {
     if (!active) {
       setSelected(undefined)
@@ -359,8 +368,13 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
   const plugins: Plugin[] = (sources ?? []).flatMap(source => source.plugins.filter(plugin => plugin.skills.length && !plugin.unavailableReason).map(plugin => ({ ...plugin, source })))
     .filter(plugin => !query || matches(`${plugin.name} ${plugin.description} ${plugin.skills.map(skill => skill.name).join(" ")}`, query))
   const selectedPlugin = section === "skills" ? plugins.find(plugin => plugin.key === selected) : undefined
-  const selectedApp = section !== "skills" && selected ? catalog?.items.find(item => item.slug === selected)
+  const selectedMcp = section === "mcp" ? (mcpServers ?? []).find(server => server.id === selected) : undefined
+  const selectedApp = section !== "skills" && section !== "mcp" && selected ? catalog?.items.find(item => item.slug === selected)
     ?? (accounts.get(selected) && { slug: selected, name: accounts.get(selected)![0].name }) : undefined
+  const upsertMcp = (next: McpServerView) => setMcpServers(prev => {
+    const list = prev ?? []
+    return list.some(item => item.id === next.id) ? list.map(item => item.id === next.id ? next : item) : [...list, next]
+  })
 
   async function sourceAction(id: string, body: object) {
     setBusy(id); setError("")
@@ -371,12 +385,13 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
   return <Tabs orientation="vertical" value={section} onValueChange={value => { setSection(value); setJump(undefined); setSelected(undefined) }}
     className="min-h-0 min-w-0 flex-1 gap-0 bg-background">
     <NavigationSidebar title="Apps" header={sidebarHeader}>
-      <NavigationSearch label={section === "skills" ? "Search skills" : "Search apps"} value={search} onChange={setSearch} />
+      <NavigationSearch label={section === "skills" ? "Search skills" : section === "mcp" ? "Search MCP servers" : "Search apps"} value={search} onChange={setSearch} />
       <div className="min-h-0 overflow-y-auto px-2.5 pb-3">
         <TabsList aria-label="Apps sections" variant="navigation" className="w-full">
           <TabsTrigger className={navigationPillClass} value="browse"><Icon icon={DashboardSquare01Icon} />Browse</TabsTrigger>
           <TabsTrigger className={navigationPillClass} value="connected"><Icon icon={Link01Icon} />Connected</TabsTrigger>
           <TabsTrigger className={navigationPillClass} value="skills"><Icon icon={CubeIcon} />Skills</TabsTrigger>
+          <TabsTrigger className={navigationPillClass} value="mcp"><Icon icon={Wrench01Icon} />MCP</TabsTrigger>
         </TabsList>
         {key?.configured && byCategory.length > 0 && <nav aria-label="App categories" className="mt-4">
           <h2 className="mb-1 px-2.5 text-xs leading-snug font-semibold tracking-[0.05em] text-muted-foreground uppercase">Categories</h2>
@@ -452,6 +467,8 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
             </section>
           })}
         </>}
+        {section === "mcp" && <McpSection servers={mcpServers} query={query} selected={selected} select={setSelected}
+          onAdd={() => setMcpDialog("add")} onImport={() => setMcpDialog("import")} />}
       </div>
     </ScrollEdges>
       </div>
@@ -459,6 +476,11 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
       changed={setConnections} close={() => setSelected(undefined)} />}
     {active && selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
       update={() => void sourceAction(selectedPlugin.source.id, { action: "refresh", id: selectedPlugin.source.id })} remove={() => setRemoving(selectedPlugin.source)} />}
+    {active && selectedMcp && <McpServerDetails key={selectedMcp.id} client={client} server={selectedMcp} updated={upsertMcp}
+      removed={setMcpServers} edit={() => setMcpDialog(selectedMcp)} close={() => setSelected(undefined)} />}
+    {active && mcpDialog === "add" && <McpServerDialog client={client} saved={server => { upsertMcp(server); setSelected(server.id) }} close={() => setMcpDialog(undefined)} />}
+    {active && mcpDialog && mcpDialog !== "add" && mcpDialog !== "import" && <McpServerDialog client={client} initial={mcpDialog} saved={upsertMcp} close={() => setMcpDialog(undefined)} />}
+    {active && mcpDialog === "import" && <McpImportDialog client={client} imported={setMcpServers} close={() => setMcpDialog(undefined)} />}
     {active && removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
       description="Agents lose access to connected apps until you add a key again. Accounts stay in Composio."
       run={async () => setKey(await client.api<AppKeyStatus>("/apps/key", { remove: true }))} />}
