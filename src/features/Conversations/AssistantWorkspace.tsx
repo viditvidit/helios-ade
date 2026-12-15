@@ -68,6 +68,8 @@ function revealScrollbar(element: HTMLElement) {
 }
 
 export type RuntimeComposerPanels = {
+  setups?: import("@/shared/runtime").SetupView[]
+  setupRow?: (id: string, compact?: boolean) => ReactNode
   requests: (inlinePlanId?: string) => ReactNode
   planActions: (approval: Approval) => ReactNode
   queuedFollowUps: QueueControls
@@ -466,7 +468,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
           const status = needsInput ? "needs input" : task.state === "uncertain" ? "needs reconciliation" :
             task.continuation === "held" ? "pausing" : task.state
           const description = `${task.child.title || task.prompt || "Delegated task"} (${status})`
-          return <button key={task.child.id} type="button" disabled={!openDelegation}
+          return <div className="flex shrink-0 items-center gap-1" key={task.child.id}><button type="button" disabled={!openDelegation}
             onClick={() => openDelegation?.(task.child.id)} title={description}
             aria-label={`${agentName}: ${description}`}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/30 bg-card px-2 py-1 text-xs font-medium text-foreground hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
@@ -475,7 +477,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
               : <HeliosMark cubesOnly size={14} decorative loading monochrome={sideChat} />}
             {kind && <AgentIcon agent={kind} identity={model?.agentId ?? model?.provider ?? run?.participantName} size={14} />}
             <span className="whitespace-nowrap">{agentName}</span>
-          </button>
+          </button>{runtimeRequests?.setupRow?.(task.child.id, true)}</div>
         })}
       </div>}
       {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} change={async input => {
@@ -655,12 +657,13 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
           openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
-            open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
+          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
+            open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
+        {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>{historyPending ? "Loading conversation…" : "Loading linked conversation…"}</span>

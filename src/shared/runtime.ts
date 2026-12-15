@@ -63,7 +63,7 @@ export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { i
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
 export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
-export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
+export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
 export type AgentLogin = { terminal?: boolean; verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
@@ -175,4 +175,11 @@ export function itemParts(items: NativeItem[]): TranscriptPart[] {
     const part = itemPart(item)
     return part ? [part] : []
   })
+}
+
+export type SetupView = {
+  threadId: string; parent?: string; computerId: string; checkout: string; directory: string
+  requestId?: string; setup: string; copy: string[]; attempt: string
+  state: "checking" | "approval" | "running" | "failed" | "uncertain" | "done" | "dispatch"
+  output?: string; error?: string; duration?: number; code?: number | null
 }
