@@ -105,6 +105,6 @@ export type DelegationAccess = {
   childRuns?: (threadId: string) => readonly import("./runtime.js").RunView[]
   action: (id: string, action: DelegationAction) => Promise<unknown>
   startCompare?: (input: CompareInput) => Promise<DelegationView[]>
-  keepCompare?: (id: string) => Promise<{ delegation: DelegationView; adoptedPlan?: string }>
+  keepCompare?: (id: string) => Promise<{ delegation: DelegationView }>
   judgePrompt?: (threadId: string, groupId: string) => Promise<{ prompt: string }>
 }

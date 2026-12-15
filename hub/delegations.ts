@@ -650,53 +650,82 @@ export class Delegations {
   async keepCompare(id: string) {
     const task = this.receipt(id)
     if (!task?.compare) throw new Error("Compare attempt unavailable")
-    const group = this.rows(task.parentThreadId).filter(other => other.compare?.groupId === task.compare!.groupId)
-    if (task.compare.chosen) {
-      return { delegation: this.view(task), ...(task.compare.mode === "plan" ? { adoptedPlan: this.attemptPlan(task) } : {}) }
-    }
+    const compare = task.compare
+    const group = this.rows(task.parentThreadId).filter(other => other.compare?.groupId === compare.groupId)
+    if (compare.chosen) return { delegation: this.view(task) }
     if (group.some(other => other.compare?.chosen)) throw new Error("Another attempt was already kept for this comparison")
     const winnerRuns = this.childRuns(task.child.id)
     if (["queued", "preparing", "starting", "running", "uncertain"].includes(task.state) ||
       winnerRuns.some(run => activeRun(run.state))) {
       throw new Error("Wait for this attempt to finish before keeping it")
     }
-    if (task.compare.mode === "build" && (!task.worktree || task.directory === task.checkout || !task.base)) {
+    if (compare.mode === "build" && (!task.worktree || task.directory === task.checkout || !task.base)) {
       throw new Error("This attempt does not have a prepared worktree to keep")
     }
-    // Stop any losing attempts that are still running or queued, preserving their branches and worktrees.
+    const parentView = this.runtime.view()
+    if (parentView.runs.some(run => run.threadId === task.parentThreadId && activeRun(run.state)) ||
+      parentView.queued?.some(item => item.threadId === task.parentThreadId)) {
+      throw new Error("Finish or stop the chat's active and queued work before keeping an attempt")
+    }
+    const current = this.runtime.chatWorktree(task.parentThreadId)
+    if (current && (current.state !== "ready" || this.runtime.workspaceLockState(current.directory) ||
+      this.runtime.workspaceActive(current.directory, false, current.computerId === "local" ? undefined : current.computerId))) {
+      throw new Error("Wait for the chat's current worktree to be ready and idle before keeping an attempt")
+    }
+    if (compare.mode === "plan" && group.some(other => ["queued", "preparing", "starting", "running", "uncertain"].includes(other.state) ||
+      this.childRuns(other.child.id).some(run => activeRun(run.state)))) {
+      throw new Error("Wait for every plan to finish before keeping one")
+    }
+    if (compare.mode === "plan") this.startPlanImplementation(task)
+    // Everything below up to the loser stops is synchronous, so a second Keep cannot interleave with this one.
+    this.store.transaction(() => {
+      if (compare.mode === "build") {
+        const latestBranch = [...winnerRuns].reverse().find(run => run.context?.branch)?.context?.branch
+        this.runtime.adoptChatWorktree({
+          // A parent already on a worktree prepared attempts from it; keep the registered folder it came from.
+          threadId: task.parentThreadId, computerId: task.computerId,
+          checkout: (current?.computerId === task.computerId ? current.checkout : undefined) ?? task.checkout,
+          projectFolder: task.projectFolder, directory: task.directory, branch: latestBranch || `helios/${task.child.id}`,
+          base: task.base!, workerId: task.child.id,
+        })
+      }
+      task.compare = { ...compare, chosen: true, chosenAt: Date.now() }
+      this.save(task)
+      for (const loser of group) {
+        if (loser.id === task.id) continue
+        if (!this.runtime.recordedRun(loser.target.id) && (loser.state === "queued" || loser.state === "preparing")) {
+          Object.assign(loser, { state: "interrupted", finishedAt: Date.now(), result: "Stopped after another attempt was kept.", continuation: "discarded" })
+        }
+        loser.compare = { ...loser.compare!, closed: true }
+        this.save(loser)
+      }
+    })
+    // Stop losing attempts that are still running; their branches and worktrees stay for inspection.
     for (const loser of group) {
       if (loser.id === task.id) continue
       for (const run of this.childRuns(loser.child.id)) {
         if (run.state === "starting" || run.state === "running") {
-          try { await this.runtime.stop(loser.child.id, run.id) } catch { /* Best-effort stop on losers. */ }
+          try { await this.runtime.stop(loser.child.id, run.id) }
+          catch (error) { process.stderr.write(`Helios could not stop a losing comparison attempt: ${String(error)}\n`) }
         }
       }
-      if (!this.runtime.recordedRun(loser.target.id) && (loser.state === "queued" || loser.state === "preparing")) {
-        loser.state = "interrupted"
-        loser.finishedAt = Date.now()
-        loser.result = "Stopped after another attempt was kept."
-        loser.continuation = "discarded"
-      }
-      loser.compare = { ...loser.compare!, closed: true }
-      this.save(loser)
     }
-    if (task.compare.mode === "build") {
-      const current = this.runtime.chatWorktree(task.parentThreadId)
-      const latestBranch = [...winnerRuns].reverse().find(run => run.context?.branch)?.context?.branch
-      const branch = latestBranch || `helios/${task.child.id}`
-      this.runtime.adoptChatWorktree({
-        // A parent already on a worktree prepared attempts from it; keep the registered folder it came from.
-        threadId: task.parentThreadId, computerId: task.computerId,
-        checkout: (current?.computerId === task.computerId ? current.checkout : undefined) ?? task.checkout,
-        projectFolder: task.projectFolder, directory: task.directory, branch, base: task.base!, workerId: task.child.id,
-      })
-    }
-    task.compare = { ...task.compare, chosen: true, chosenAt: Date.now() }
-    this.save(task)
-    return {
-      delegation: this.view(task),
-      ...(task.compare.mode === "plan" ? { adoptedPlan: this.attemptPlan(task) } : {}),
-    }
+    return { delegation: this.view(task) }
+  }
+
+  /** Starts implementing a kept plan in the parent chat under a stable run ID, so a retried Keep never starts it twice. */
+  private startPlanImplementation(task: Delegation) {
+    const runId = "compare-" + createHash("sha256").update(`${task.compare!.groupId}:implement`).digest("hex").slice(0, 40)
+    if (this.runtime.recordedRun(runId)) return
+    const model = this.runtime.catalogModels.find(entry => entry.id === task.target.modelId)
+    const kind = [...this.runtime.accounts(), ...(this.runtime.devices?.accounts() ?? [])].find(entry => entry.id === task.target.modelId.split("/")[0])?.providerKind
+    const permission = turnPermission(model, "workspace-auto")
+    const agentMode = kind && isAcpKind(kind) ? resolveAcpMode(kind, model?.capabilities?.modes ?? [], permission, undefined) : undefined
+    // A confirmed failure here throws before anything is marked kept, so Keep can be chosen again.
+    this.runtime.start({
+      ...task.target, id: runId, threadId: task.parentThreadId, participantId: undefined, attachments: undefined,
+      mode: "build", agentMode, permission, prompt: `Implement this plan:\n\n${this.attemptPlan(task)}`,
+    }, { allowFolderSwitch: true })
   }
 
   judgePrompt(threadId: string, groupId: string) {

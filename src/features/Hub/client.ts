@@ -289,7 +289,7 @@ export class HubClient implements WorkspaceRunner {
       return result
     },
     keepCompare: async id => {
-      const result = await this.api<{ delegation: import("@/shared/delegation").DelegationView; adoptedPlan?: string }>("/compare/keep", { id })
+      const result = await this.api<{ delegation: import("@/shared/delegation").DelegationView }>("/compare/keep", { id })
       await this.refreshRuntime()
       return result
     },

@@ -1860,13 +1860,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
   }
 
-  async function keepCompare(session: Session, taskId: string, targetProjectId = projectId, targetDirectory = directory) {
-    if (!runner?.delegations?.keepCompare || !targetProjectId || !targetDirectory) return
-    const result = await runner.delegations.keepCompare(taskId)
-    if (result.adoptedPlan) {
-      await run(session, `Implement this plan:\n\n${result.adoptedPlan}`, "build", computer, undefined, true, undefined, undefined, undefined, session.temporary, targetProjectId, targetDirectory)
-      return
-    }
+  async function keepCompare(taskId: string, targetProjectId = projectId) {
+    if (!runner?.delegations?.keepCompare || !targetProjectId) return
+    // The hub starts a kept plan's implementation in this chat itself, under a stable run ID.
+    await runner.delegations.keepCompare(taskId)
     // Clear any manual computer override so the parent follows the kept worktree's checkout.
     setSelection(current => current?.projectId === targetProjectId ? { projectId: targetProjectId, computer: undefined } : current)
   }
@@ -2330,7 +2327,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       edit={editCurrent}
                       send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary)}
                       sendCompare={runner?.delegations?.startCompare ? (prompt, modelIds, attachments) => sendCompare(session, prompt, modelIds, attachments) : undefined}
-                      keepCompare={runner?.delegations?.keepCompare ? taskId => keepCompare(session, taskId) : undefined}
+                      keepCompare={runner?.delegations?.keepCompare ? taskId => keepCompare(taskId) : undefined}
                       judgeCompare={runner?.delegations?.judgePrompt ? (groupId, modelId) => judgeCompare(session, groupId, modelId) : undefined}
                       editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => stopChat(session)}
                       showChanges={showChanges}
