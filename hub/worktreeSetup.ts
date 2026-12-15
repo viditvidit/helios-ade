@@ -20,7 +20,11 @@ export class WorktreeSetup {
     store.threadBusy = id => busy(id) || (this.jobs.has(id) && this.jobs.get(id)?.state !== "done")
     for (const row of store.db.prepare("SELECT data FROM setup_jobs").all()) {
       const job: Job = JSON.parse(String(row.data))
-      if (["checking","running"].includes(job.state)) {
+      if (job.request && runtime.recordedRun(job.request.id)) {
+        job.request = undefined
+        job.state = "done"
+        job.output = undefined
+      } else if (["checking","running"].includes(job.state)) {
         job.state = "uncertain"
         job.error = "Hub restarted. Verify the command has ended before reconciling."
       }
@@ -112,7 +116,10 @@ export class WorktreeSetup {
       if (local) await launch(this.terminals, job)
       else await this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
       launched = true
-      if (job.stopped) await this.action({ ...job, action: "Stop" })
+      if (job.stopped) {
+        await this.action({ ...job, action: "Stop" })
+        return this.fail(job, "Stopped")
+      }
       let after = 0
       for (;;) {
         const batch = local ? await this.terminals.read(job.attempt, 1, after, 20000)

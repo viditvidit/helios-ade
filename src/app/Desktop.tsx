@@ -1866,13 +1866,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const host = secondary ? splitHost : paneHost
     const computer = route.computer
     const delegation = childPane ? delegationByChild.get(chat.id) : secondary ? undefined : paneDelegation
-    const worktree = !delegation ? runner?.chatWorktree?.(chat.id) : undefined
+    const ownTree = runner?.chatWorktree?.(chat.id)
+    const parentTree = chat.parentThreadId && runner?.chatWorktree?.(chat.parentThreadId)
+    const worktree = ownTree ?? (parentTree && parentTree.computerId === computer?.id && parentTree.directory === computer.directory ? parentTree : undefined)
     const controls = !delegation && <>
       {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
         list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
-        checkout={worktree ? { editable: false, worktree, chosen: true, onChange: () => {} } : undefined} />}
+        checkout={worktree ? { editable: false, runSetup: runner?.runSetup, worktree, chosen: true, onChange: () => {} } : undefined} />}
     </>
     const requests = inSplit ? delegations.filter(task => task.child.id !== secondaryChild?.id && task.child.id !== primaryChild?.id &&
       (task.parentThreadId === chat.id || sideChatParent(paneOwner, paneOwner?.sessions.find(parent => parent.id === task.parentThreadId))?.id === chat.id))
