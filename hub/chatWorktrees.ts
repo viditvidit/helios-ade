@@ -24,6 +24,7 @@ export class ChatWorktrees {
     runtime.chatWorktree = id => this.get(id)
     runtime.chatWorktrees = () => this.rows().map(({ workerId: _worker, projectFolder: _folder, ...view }) => view)
     runtime.prepareChatWorktree = input => this.prepare(input)
+    runtime.adoptChatWorktree = worktree => this.adopt(worktree)
     // A deleted chat whose worktree was kept leaves the checkout and branch on disk.
     store.db.exec("DELETE FROM chat_worktrees WHERE thread_id NOT IN (SELECT id FROM threads)")
     void this.recover()
@@ -42,6 +43,11 @@ export class ChatWorktrees {
   }
   private forget(threadId: string) { this.store.db.prepare("DELETE FROM chat_worktrees WHERE thread_id=?").run(threadId); this.runtime.touch() }
 
+  /** Adopts a prepared worker worktree (e.g. a kept Compare attempt) as this chat's checkout for follow-ups. */
+  adopt(worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) {
+    this.save({ ...worktree, state: "ready" })
+  }
+
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */
   async remove(threadId: string) {
     const worktree = this.get(threadId)
@@ -51,8 +57,9 @@ export class ChatWorktrees {
     if (this.store.threadBusy(threadId) || view.runs.some(run => run.threadId === threadId && activeRun(run.state)) ||
       view.queued?.some(item => item.threadId === threadId)) throw new Error("Finish active and queued work in this chat first")
     if (worktree.computerId === "local") {
-      const root = join(this.directory, "worktrees")
-      if (!existsSync(root) || !worktree.directory.startsWith(realpathSync(root) + "/")) throw new Error("Only Helios worktrees can be removed")
+      const allowed = [join(this.directory, "worktrees"), join(this.directory, "contributors")]
+        .filter(root => existsSync(root)).map(root => realpathSync(root) + "/")
+      if (!allowed.some(prefix => worktree.directory.startsWith(prefix))) throw new Error("Only Helios worktrees can be removed")
       if (this.runtime.workspaceActive(worktree.directory)) throw new Error("Stop work in this worktree first")
       if (existsSync(worktree.directory)) await git(worktree.checkout, ["worktree", "remove", worktree.directory])
     } else {
