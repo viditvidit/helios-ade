@@ -27,7 +27,8 @@ const sources = [
 ] as const
 type Source = typeof sources[number]["id"] | ReviewCommit
 
-export function ChangesReview({ session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+export function ChangesReview({ visible, session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+  visible: boolean
   chooseLastTurn: () => void
   session?: Session
   prWritingModelId?: string
@@ -50,6 +51,7 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   if (polledTrees.current.length !== trees.length || trees.some((tree, index) => tree !== polledTrees.current[index])) polledTrees.current = trees
   const stableTrees = polledTrees.current
   useEffect(() => {
+    if (!visible) return
     let last = 0
     const poll = () => { if (!document.hidden && !pane.current?.closest("[inert]")) { last = Date.now(); stableTrees.forEach(tree => tree.poll()) } }
     // An unfocused window polls at most every 5 s, and catches up as soon as it regains focus.
@@ -59,7 +61,7 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
     document.addEventListener("visibilitychange", poll)
     window.addEventListener("focus", poll)
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll); window.removeEventListener("focus", poll) }
-  }, [stableTrees])
+  }, [stableTrees, visible])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)

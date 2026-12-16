@@ -31,8 +31,8 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
  * Update branch when the base moved ahead, and the draft toggle.
  * Merging asks for confirmation and merges at the head commit that was read, so a branch that moved is refused.
  */
-export function PullStatusCard({ view, status, send, reload }: {
-  view: GitHubItemView; status: GitHubPullStatus; send: (write: GitHubWrite) => Promise<unknown>; reload: () => void
+export function PullStatusCard({ visible, view, status, send, reload }: {
+  visible: boolean; view: GitHubItemView; status: GitHubPullStatus; send: (write: GitHubWrite) => Promise<unknown>; reload: () => void
 }) {
   const { preferences } = usePreferences()
   const draft = Boolean(view.pull?.draft)
@@ -44,10 +44,10 @@ export function PullStatusCard({ view, status, send, reload }: {
   const [message, setMessage] = useState<{ text: string; error?: boolean }>()
   // GitHub works out mergeability after the first read, so ask once more shortly after an unknown answer.
   useEffect(() => {
-    if (status.mergeable !== "UNKNOWN") return
+    if (!visible || status.mergeable !== "UNKNOWN") return
     const timer = window.setTimeout(reload, 5_000)
     return () => window.clearTimeout(timer)
-  }, [status.mergeable, status.headSha]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [status.mergeable, status.headSha, visible]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(write: GitHubWrite, done?: string) {
     setBusy(true); setMessage(undefined)

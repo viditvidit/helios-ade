@@ -49,6 +49,28 @@ async function editableFile(root, path) {
   } finally { await handle.close() }
 }
 
+async function projectPdf(root, path) {
+  const limit = 16 * 1024 * 1024
+  if (typeof path !== 'string' || !/\.pdf$/i.test(path) ||
+      path.split('/').some(part => !part || part === '.' || part === '..' || part === '.git')) {
+    throw Error('Choose a PDF inside the selected folder.')
+  }
+  const file = join(root, path)
+  if (await realpath(file) !== file) throw Error('The PDF path cannot be a symbolic link.')
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw Error('Choose a regular PDF file.')
+    if (info.size > limit) throw Error('The PDF exceeds the 16 MB preview limit.')
+    const chunks = []
+    for await (const chunk of handle.createReadStream({ start: 0, end: limit, autoClose: false })) chunks.push(chunk)
+    const bytes = Buffer.concat(chunks)
+    if (bytes.length > limit) throw Error('The PDF exceeds the 16 MB preview limit.')
+    if (!bytes.subarray(0, 1024).includes('%PDF-')) throw Error('This file does not contain a PDF document.')
+    return bytes.toString('base64')
+  } finally { await handle.close() }
+}
+
 function fileHash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
 
 async function editFile(root) {
@@ -215,6 +237,7 @@ async function main() {
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   if (input.command === 'project_edit_file' || input.command === 'project_save_file') return editFile(root)
+  if (input.command === 'project_pdf') return projectPdf(root, input.path)
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)

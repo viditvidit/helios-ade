@@ -32,8 +32,8 @@
       "capabilities": [
         "workspace"
       ],
-      "csp": "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 http://127.0.0.1:1422 ws://127.0.0.1:1421 ws://127.0.0.1:1422 ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
-      "devCsp": "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 ws://127.0.0.1:1421 ipc: http://ipc.localhost ws://127.0.0.1:1420; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 http://127.0.0.1:1422 ws://127.0.0.1:1421 ws://127.0.0.1:1422 ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
+      "devCsp": "default-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 ws://127.0.0.1:1421 ipc: http://ipc.localhost ws://127.0.0.1:1420; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {
@@ -61,7 +61,8 @@
       "../node_modules/@xterm/addon-fit/LICENSE": "licenses/Xterm-Fit.txt",
       "../node_modules/@fontsource-variable/geist/LICENSE": "licenses/Geist.txt",
       "../node_modules/@hugeicons/react/LICENSE.md": "licenses/Hugeicons-React.txt",
-      "../node_modules/@hugeicons/core-free-icons/LICENSE.md": "licenses/Hugeicons-Free.txt"
+      "../node_modules/@hugeicons/core-free-icons/LICENSE.md": "licenses/Hugeicons-Free.txt",
+      "../node_modules/pdfjs-dist/LICENSE": "licenses/PDF.js.txt"
     }
   }
 }

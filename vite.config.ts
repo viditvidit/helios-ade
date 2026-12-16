@@ -9,6 +9,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import type { Plugin } from "vite"
+import { viteStaticCopy } from "vite-plugin-static-copy"
 
 function tauriDevHub(): Plugin {
   let stop: (() => Promise<void>) | undefined
@@ -49,7 +50,17 @@ function tauriDevHub(): Plugin {
 }
 
 export default defineConfig(({ command, mode, isPreview }) => ({
-  plugins: [react(), tailwindcss(), command === "serve" && mode === "tauri" && !isPreview && tauriDevHub()],
+  plugins: [
+    react(), tailwindcss(),
+    viteStaticCopy({
+      targets: ["cmaps", "standard_fonts", "iccs", "wasm"].map(directory => ({
+        src: `node_modules/pdfjs-dist/${directory}/*`,
+        dest: `pdfjs/${directory}`,
+        rename: { stripBase: true },
+      })),
+    }),
+    command === "serve" && mode === "tauri" && !isPreview && tauriDevHub(),
+  ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   clearScreen: false,
   server: {

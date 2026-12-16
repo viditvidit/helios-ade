@@ -60,16 +60,16 @@ export function GitHubLoading() {
 type Files = GitHubPage<GitHubFile>
 
 // Each page reads through the cache, and every loaded page feeds one review list so file headers stay sticky.
-function FilesPage({ route, view, read, page, revision, loaded, failed }: {
-  route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; page: number; revision: number; loaded: (page: Files) => void; failed: (error: string) => void
+function FilesPage({ visible, route, view, read, page, revision, loaded, failed }: {
+  visible: boolean; route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; page: number; revision: number; loaded: (page: Files) => void; failed: (error: string) => void
 }) {
-  const result = useGitHubRead<Files>(read, { ...route, read: { kind: "files", repo: view.repo, number: view.number, page } }, revision, view.state === "open" ? pollMs : undefined)
+  const result = useGitHubRead<Files>(read, { ...route, read: { kind: "files", repo: view.repo, number: view.number, page } }, revision, visible && view.state === "open" ? pollMs : undefined)
   useEffect(() => { if (result.value) loaded(result.value) }, [result.value]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (result.error) failed(result.error) }, [result.error]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
 }
 
-function PullFiles(props: { route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; revision: number }) {
+function PullFiles(props: { visible: boolean; route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; revision: number }) {
   const [pages, setPages] = useState<(Files | undefined)[]>([undefined])
   const [error, setError] = useState<string>()
   const last = pages.at(-1)
@@ -133,6 +133,7 @@ function PullCommits({ route, view, read, revision }: { route: GitHubRoute; view
 }
 
 type Props = {
+  visible: boolean
   tab: Tab; projectId: string; read: ReadGitHub; open: (ref: GitHubRef) => void; rename: (title: string, pull: boolean, status: GitHubItemStatus | undefined) => void
   addToChat?: (text: string) => void
 }
@@ -147,10 +148,10 @@ export default function GitHubPane(props: Props) {
   const open = useCallback((ref: GitHubRef) => latest.current.open(ref), [])
   const rename = useCallback<Props["rename"]>((title, pull, status) => latest.current.rename(title, pull, status), [])
   const addToChat = useCallback((text: string) => latest.current.addToChat?.(text), [])
-  return <GitHubPaneView tab={props.tab} projectId={props.projectId} read={props.read} open={open} rename={rename} addToChat={props.addToChat ? addToChat : undefined} />
+  return <GitHubPaneView visible={props.visible} tab={props.tab} projectId={props.projectId} read={props.read} open={open} rename={rename} addToChat={props.addToChat ? addToChat : undefined} />
 }
 
-const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open, rename, addToChat }: Props) {
+const GitHubPaneView = memo(function GitHubPaneView({ visible, tab, projectId, read, open, rename, addToChat }: Props) {
   const [revision, setRevision] = useState(0)
   const [section, setSection] = useState("summary")
   // Commits load on first visit, then stay mounted so switching back keeps the selection and scroll.
@@ -164,7 +165,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const loadImage = useCallback((url: string) => readGitHubImage(read, { projectId, threadId: tab.threadId, hostId, directory }, url), [read, projectId, tab.threadId, hostId, directory])
   // Open items re-read every minute so new comments appear; a merged or closed one stops polling.
   const [polling, setPolling] = useState(true)
-  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, polling ? pollMs : undefined)
+  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, visible && polling ? pollMs : undefined)
   const view = result.value
   const settled = view !== undefined && view.kind !== "choose" && (view.kind === "commit" || view.state !== "open")
   useEffect(() => setPolling(!settled), [settled])
@@ -261,7 +262,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     : Promise.reject(new Error("This message can’t be deleted."))
   const actions = { send, edit, remove, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
-    {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard view={view} status={view.pull.status} send={send} reload={reload} />}
+    {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard visible={visible} view={view} status={view.pull.status} send={send} reload={reload} />}
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}
       {view.canEdit && description.editing
@@ -304,7 +305,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
       </div>
       <TabsContent value="summary" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">{summary}</TabsContent>
       <TabsContent value="files" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">
-        <PullFiles route={route} view={view} read={read} revision={revision} />
+        <PullFiles visible={visible} route={route} view={view} read={read} revision={revision} />
       </TabsContent>
       {visited.has("commits") && <TabsContent value="commits" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">
         <PullCommits route={route} view={view} read={read} revision={revision} />

@@ -121,6 +121,7 @@ pub fn run() {
             project::project_files,
             project::listeners::project_listeners,
             project::project_file,
+            project::project_pdf,
             project::chat_image,
             project::project_search,
             project::project_changes,

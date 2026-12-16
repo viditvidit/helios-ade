@@ -35,6 +35,8 @@ import { fileEditDirty, fileEditDraft, setFileEditDraft } from "./fileEditDrafts
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
 const FileNotebook = lazy(() => import("./FileNotebook").then(({ FileNotebook }) => ({ default: FileNotebook })))
+const PdfViewer = lazy(() => import("./PdfViewer"))
+const FileDelimited = lazy(() => import("./FileDelimited"))
 const FileEditor = lazy(() => import("./FileEditor"))
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
@@ -46,13 +48,15 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const access = useWorkspaceAccess()
   const { dark, preferences } = usePreferences()
   const defaultEdit = preferences.fileOpenMode === "edit"
-  const [explicitEditing, setExplicitEditing] = useState(() => !defaultEdit && !!fileEditDraft(tabId))
+  const delimiter = /\.csv$/i.test(path) ? "," : /\.tsv$/i.test(path) ? "\t" : undefined
+  const [explicitEditing, setExplicitEditing] = useState(() => !delimiter && !defaultEdit && !!fileEditDraft(tabId))
   const [editUnsupportedKey, setEditUnsupportedKey] = useState<string>()
   const original = useProjectRead<GitChanges>("project_changes", readStatus && active ? directory : undefined)
   const tree = status ?? original.data
   const revision = tree?.repository ? (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
     : report ? { stage: "unstaged" as const, reportedPatch: report.patch } : undefined
   const image = isImagePath(path) && !staged
+  const pdf = /\.pdf$/i.test(path)
   const notebook = isNotebookPath(path)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
@@ -64,26 +68,27 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const html = /\.(?:html?|xhtml|svg)$/i.test(path)
   // Notebooks always open as cells; rendered text files can switch to their source.
   const showNotebook = notebook && !showDiff
-  const showPreview = (markdown || html) && preview && !showDiff
-  const editable = pinned && access.fileEditing && !staged && !image && !notebook
+  const showPreview = (markdown || html || !!delimiter) && preview && !showDiff
+  const editable = pinned && access.fileEditing && !staged && !image && !notebook && !pdf
   const fileKey = `${directory}\0${path}\0${refreshKey}`
   const editUnsupported = editUnsupportedKey === fileKey
   const hasDirtyDraft = fileEditDirty(fileEditDraft(tabId))
-  const editing = editable && !showDiff && (explicitEditing || (!showPreview && (hasDirtyDraft || (defaultEdit && !editUnsupported))))
-  const explicit = !defaultEdit || explicitEditing
+  const autoEdit = !editUnsupported && (!!delimiter || (defaultEdit && !showPreview))
+  const editing = editable && !showDiff && (explicitEditing || autoEdit || (hasDirtyDraft && (!!delimiter || !showPreview)))
+  const explicit = explicitEditing || (!delimiter && !defaultEdit)
 
   useEffect(() => {
-    if (!defaultEdit && !explicitEditing && !fileEditDirty(fileEditDraft(tabId))) setFileEditDraft(tabId)
-  }, [defaultEdit, explicitEditing, tabId])
+    if (!delimiter && !defaultEdit && !explicitEditing && !fileEditDirty(fileEditDraft(tabId))) setFileEditDraft(tabId)
+  }, [delimiter, defaultEdit, explicitEditing, tabId])
 
-  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
+  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || pdf || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
   const headerPath = <><FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span></>
   const headerClass = "flex min-h-[38px] shrink-0 items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]"
   const diffButton = revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>
-  const previewButton = (markdown || html) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>
+  const previewButton = (markdown || html || delimiter) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={delimiter ? undefined : showPreview} onClick={() => setPreview(!preview)}>{delimiter ? preview ? "Source" : "Table" : "Preview"}</Button>
   const openInEditor = <OpenInEditor directory={directory} path={path} />
   const copyPath = <CopyButton content="file path" text={path} />
   const wrapButton = <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!editing && !searchText} onClick={() => {
@@ -95,6 +100,7 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     return <Suspense fallback={<><div className={headerClass}>{headerPath}{openInEditor}</div>{loading}</>}>
       <FileEditor tabId={tabId} active={active} directory={directory} path={path} headerClass={headerClass} headerPath={headerPath} openInEditor={openInEditor}
         explicit={explicit} wrap={wrap} refreshKey={refreshKey}
+        delimited={delimiter && { delimiter, preview, showSource: () => setPreview(false) }}
         beforeActions={<>{diffButton}{previewButton}</>}
         afterActions={<>{copyPath}{wrapButton}</>}
         onUnsupported={() => setEditUnsupportedKey(fileKey)}
@@ -111,10 +117,10 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
       {headerPath}
       {diffButton}
       {previewButton}
-      {editable && !defaultEdit && !showDiff && (fileEditDraft(tabId) || (typeof data?.text === "string" && !data.truncated)) && <Button type="button" variant="ghost" size="xs" onClick={() => setExplicitEditing(true)}>Edit</Button>}
+      {editable && (!defaultEdit || delimiter) && !showDiff && (fileEditDraft(tabId) || (typeof data?.text === "string" && !data.truncated)) && <Button type="button" variant="ghost" size="xs" onClick={() => setExplicitEditing(true)}>Edit</Button>}
       {openInEditor}
       {copyPath}
-      {!showNotebook && !image && <>
+      {!showNotebook && !image && (!pdf || showDiff) && <>
         {wrapButton}
         <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
       </>}
@@ -126,12 +132,16 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     <FileViewKey.Provider value={active ? tabId : undefined}><div className="mx-1.5 mb-1.5 flex min-h-0 min-w-0 flex-auto flex-col overflow-clip rounded-md bg-background">
       {showDiff ? <DiffSource viewer {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
         : image ? <div className="min-h-0 flex-auto overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} workspace /></div>
+        : pdf ? staged
+          ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the PDF from Files to preview the working-tree copy.</p>
+          : <Suspense fallback={loading}><PdfViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} /></Suspense>
         : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>
         : !data.text ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Empty file.</p>
         : <Suspense fallback={loading}>{showNotebook
             ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openFile} />
+            : showPreview && delimiter ? <FileDelimited text={data.text} delimiter={delimiter} tabId={tabId} truncated={data.truncated} />
             : showPreview && html ? <iframe title={`Preview of ${path}`} sandbox="" style={{ colorScheme: dark ? "dark" : "light" }} srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}</style>${data.text}`} className="min-h-0 w-full flex-auto border-0 bg-background" />
             : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
