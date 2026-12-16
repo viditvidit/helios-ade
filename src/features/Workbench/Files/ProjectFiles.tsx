@@ -37,6 +37,7 @@ const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) =
 const FileNotebook = lazy(() => import("./FileNotebook").then(({ FileNotebook }) => ({ default: FileNotebook })))
 const PdfViewer = lazy(() => import("./PdfViewer"))
 const WorkbookViewer = lazy(() => import("./WorkbookViewer"))
+const PresentationViewer = lazy(() => import("./PresentationViewer"))
 const FileDelimited = lazy(() => import("./FileDelimited"))
 const FileEditor = lazy(() => import("./FileEditor"))
 
@@ -59,7 +60,8 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const image = isImagePath(path) && !staged
   const pdf = /\.pdf$/i.test(path)
   const workbook = /\.xlsx$/i.test(path)
-  const binaryViewer = pdf || workbook
+  const presentation = /\.pptx$/i.test(path)
+  const binaryViewer = pdf || workbook || presentation
   const notebook = isNotebookPath(path)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
@@ -138,9 +140,11 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
         : pdf ? staged
           ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the PDF from Files to preview the working-tree copy.</p>
           : <Suspense fallback={loading}><PdfViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} /></Suspense>
-        : workbook ? staged
-          ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the workbook from Files to preview the working-tree copy.</p>
-          : <Suspense fallback={loading}><WorkbookViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} /></Suspense>
+        : workbook || presentation ? staged
+          ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the document from Files to preview the working-tree copy.</p>
+          : <Suspense fallback={loading}>{workbook
+            ? <WorkbookViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} />
+            : <PresentationViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} />}</Suspense>
         : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>

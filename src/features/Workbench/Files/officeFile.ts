@@ -3,13 +3,13 @@ import { unzipSync, type UnzipFileInfo } from "fflate"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { readWorkspaceBytes } from "./workspaceBytes"
 
-export function inspectOfficeArchive(bytes: Uint8Array, extract?: (name: string) => boolean) {
+export function inspectOfficeArchive(bytes: Uint8Array, extract: (entry: UnzipFileInfo) => boolean) {
   let unpacked = 0
   let entries = 0
-  return unzipSync(bytes, { filter({ name, originalSize }: UnzipFileInfo) {
-    unpacked += originalSize
+  return unzipSync(bytes, { filter(entry) {
+    unpacked += entry.originalSize
     if (++entries > 4096 || unpacked > 64 * 1024 * 1024) throw new Error("This Office file exceeds the preview expansion limit.")
-    return extract?.(name) ?? false
+    return extract(entry)
   } })
 }
 

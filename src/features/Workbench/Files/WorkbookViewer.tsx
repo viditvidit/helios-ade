@@ -6,7 +6,7 @@ import { useWorkbenchViewState } from "../useWorkbenchViewState"
 
 // The reader returns dense rows. Check the logical grid size before sparse addresses can expand it.
 async function parseWorkbook(bytes: Uint8Array<ArrayBuffer>) {
-  const archive = inspectOfficeArchive(bytes, name => /\.xml$/i.test(name))
+  const archive = inspectOfficeArchive(bytes, ({ name }) => /\.xml$/i.test(name))
   const parser = new DOMParser()
   const utf8 = new TextDecoder()
   let cells = 0
