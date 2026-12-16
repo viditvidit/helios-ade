@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui/icon";
 import { useWorkspaceAccess } from "@/features/Hub";
 import { useWorkbenchViewState } from "../useWorkbenchViewState";
 import { openPdf } from "./pdfDocument";
+import { readWorkspaceBytes } from "./workspaceBytes";
 
 const zoomOptions = [
   { label: "Fit page", scale: null },
@@ -36,11 +37,8 @@ export default function PdfViewer({ directory, path, tabId }: { directory: strin
     let task: PDFDocumentLoadingTask | undefined;
 
     async function open() {
-      // SSH returns base64. Tauri can return an array on WebKit's IPC fallback.
-      const bytes = await invoke<ArrayBuffer | number[] | string>("project_pdf", { directory, path });
+      const data = await readWorkspaceBytes(invoke, "project_pdf", directory, path);
       if (!active) return;
-      const data = typeof bytes === "string" ? Uint8Array.from(atob(bytes), char => char.charCodeAt(0))
-        : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes);
       task = openPdf(data);
       const document = await task.promise;
       if (active) setPdf(document);

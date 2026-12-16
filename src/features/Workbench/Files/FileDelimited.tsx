@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowUp01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
@@ -18,7 +18,20 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
   onCellEditing?: (editing: boolean) => void
 }) {
   const { rows, columnCount, malformed } = useMemo(() => readDelimited(text, delimiter, truncated), [text, delimiter, truncated])
-  const [firstRowHeader, setFirstRowHeader] = useWorkbenchViewState(tabId + ":table-header", true)
+  return <FileTable rows={rows} columnCount={columnCount} tabId={tabId}
+    notice={malformed ? "Some fields have invalid quotes. Open Source to correct them." : undefined}
+    onEdit={onChange && !truncated && !malformed ? (row, column, value) =>
+      onChange(replaceDelimitedCell(text, delimiter, row, column, value)) : undefined}
+    onCellEditing={onCellEditing} />
+}
+
+export function FileTable<Row extends { cells: string[] }>({
+  rows, columnCount, tabId, headers = true, label = "Delimited table", leading, notice, onEdit, onCellEditing,
+}: {
+  rows: Row[]; columnCount: number; tabId: string; headers?: boolean; label?: string; leading?: ReactNode; notice?: string
+  onEdit?: (row: Row, column: number, value: string) => void; onCellEditing?: (editing: boolean) => void
+}) {
+  const [firstRowHeader, setFirstRowHeader] = useWorkbenchViewState(tabId + ":table-header", headers)
   const [hidden, setHidden] = useWorkbenchViewState<ReadonlySet<number>>(tabId + ":table-columns", new Set())
   const [sort, setSort] = useWorkbenchViewState<DelimitedSort | undefined>(tabId + ":table-sort", undefined)
   const [page, setPage] = useWorkbenchViewState(tabId + ":table-page", 0)
@@ -32,7 +45,6 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
     index, label: header?.[index]?.trim() || `Column ${index + 1}`,
   }))
   const visible = columns.filter(({ index }) => !hidden.has(index))
-  const editable = onChange && !truncated && !malformed
   const items = useMemo(() => {
     const data = firstRowHeader ? rows.slice(1) : rows
     return sort && sort.column < columnCount ? sortDelimitedRows(data, sort) : data.map((row, index) => ({ row, index }))
@@ -54,8 +66,9 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
     go(0)
   }
 
-  return <section aria-label="Delimited table" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/30">
+  return <section aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/30">
     <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/30 px-2 py-1">
+      {leading}
       <Button type="button" size="xs" variant="ghost" aria-pressed={firstRowHeader} className="aria-pressed:bg-accent"
         onClick={() => { setFirstRowHeader(!firstRowHeader); go(0) }}>Header row</Button>
       <DropdownMenu.Root>
@@ -86,7 +99,7 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
         </>}
       </div>
     </div>
-    {malformed && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Some fields have invalid quotes. Open Source to correct them.</p>}
+    {notice && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{notice}</p>}
     {columnCount > maxColumns && <p className="px-3 py-2 text-xs text-muted-foreground">Showing the first {maxColumns} of {columnCount} columns.</p>}
     {visible.length > 0 ? <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain">
       <table className="w-full table-fixed border-separate border-spacing-0 text-xs">
@@ -118,13 +131,13 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
               const value = row.cells[column] ?? ""
               const cellLabel = `${label}, row ${index + 1}, column ${column + 1}`
               return <td key={column} className="border-e border-b border-border/30 align-top last:border-e-0">
-                {editable && cell?.row === index && cell.column === column ? <textarea autoFocus rows={Math.min(5, value.split("\n").length)}
+                {onEdit && cell?.row === index && cell.column === column ? <textarea autoFocus rows={Math.min(5, value.split("\n").length)}
                   aria-label={cellLabel} title="Enter to apply, Shift+Enter for a newline, Escape to cancel" defaultValue={value}
                   className="block w-full min-w-0 resize-y bg-muted px-3 py-1.5 outline-2 -outline-offset-2 outline-ring"
                   onBlur={event => {
                     setCell(undefined)
                     onCellEditing?.(false)
-                    if (!cancelled.current) onChange(replaceDelimitedCell(text, delimiter, row, column, event.currentTarget.value))
+                    if (!cancelled.current) onEdit(row, column, event.currentTarget.value)
                   }}
                   onKeyDown={event => {
                     if (event.nativeEvent.isComposing) return
@@ -135,7 +148,7 @@ export default function FileDelimited({ text, delimiter, tabId, truncated = fals
                       event.currentTarget.blur()
                     }
                   }} />
-                : editable ? <button type="button" aria-label={`Edit ${cellLabel}${value ? `: ${value}` : ""}`} className={`${cellSurface} min-h-7 hover:bg-accent focus-visible:bg-accent`}
+                : onEdit ? <button type="button" aria-label={`Edit ${cellLabel}${value ? `: ${value}` : ""}`} className={`${cellSurface} min-h-7 hover:bg-accent focus-visible:bg-accent`}
                   onClick={() => { cancelled.current = false; onCellEditing?.(true); setCell({ row: index, column }) }}>{value}</button>
                 : <span className={cellSurface}>{value}</span>}
               </td>

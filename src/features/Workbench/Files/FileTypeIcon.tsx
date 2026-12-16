@@ -1,4 +1,4 @@
-import { File01Icon, FileSpreadsheetIcon, Pdf01Icon } from "@hugeicons/core-free-icons"
+import { File01Icon, FileSpreadsheetIcon, Pdf01Icon, Xls01Icon } from "@hugeicons/core-free-icons"
 import {
   BashDark, BashLight, C, CPlusPlus, CSS, Docker, Dotenv, Git, GoDark, GoLight, HTML5, Java, JavaScript, JSON, Kotlin,
   MarkdownDark, MarkdownLight, Python, RDark, RLight, ReactDark, ReactLight, Ruby, RustDark, RustLight, Sass, Svelte, SVG, Swift, TypeScript, Vue,
@@ -32,6 +32,7 @@ const byExtension: Record<string, FileType> = {
   pdf: { name: "PDF" },
   csv: { name: "CSV" },
   tsv: { name: "TSV" },
+  xlsx: { name: "Excel workbook" },
   r,
   rs: { name: "Rust", grammar: "rust", icon: RustLight, darkIcon: RustDark },
   css: { name: "CSS", grammar: "css", icon: CSS },
@@ -78,7 +79,8 @@ export function FileTypeIcon({ path }: { path: string }) {
   const dark = usePreference(state => state.dark)
   const type = fileType(path)
   const Logo = (dark && type.darkIcon) || type.icon
-  const glyph = type.name === "PDF" ? Pdf01Icon : type.name === "CSV" || type.name === "TSV" ? FileSpreadsheetIcon : File01Icon
+  const glyph = type.name === "PDF" ? Pdf01Icon : type.name === "Excel workbook" ? Xls01Icon
+    : type.name === "CSV" || type.name === "TSV" ? FileSpreadsheetIcon : File01Icon
   return Logo
     ? <Logo className="size-3.5 shrink-0 object-contain" width={14} height={14} aria-hidden="true" focusable="false" />
     : <Icon icon={glyph} className="size-3.5 shrink-0 object-contain text-muted-foreground" size={14} />

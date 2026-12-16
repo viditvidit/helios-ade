@@ -36,6 +36,7 @@ const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
 const FileNotebook = lazy(() => import("./FileNotebook").then(({ FileNotebook }) => ({ default: FileNotebook })))
 const PdfViewer = lazy(() => import("./PdfViewer"))
+const WorkbookViewer = lazy(() => import("./WorkbookViewer"))
 const FileDelimited = lazy(() => import("./FileDelimited"))
 const FileEditor = lazy(() => import("./FileEditor"))
 
@@ -57,6 +58,8 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     : report ? { stage: "unstaged" as const, reportedPatch: report.patch } : undefined
   const image = isImagePath(path) && !staged
   const pdf = /\.pdf$/i.test(path)
+  const workbook = /\.xlsx$/i.test(path)
+  const binaryViewer = pdf || workbook
   const notebook = isNotebookPath(path)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
@@ -69,7 +72,7 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   // Notebooks always open as cells; rendered text files can switch to their source.
   const showNotebook = notebook && !showDiff
   const showPreview = (markdown || html || !!delimiter) && preview && !showDiff
-  const editable = pinned && access.fileEditing && !staged && !image && !notebook && !pdf
+  const editable = pinned && access.fileEditing && !staged && !image && !notebook && !binaryViewer
   const fileKey = `${directory}\0${path}\0${refreshKey}`
   const editUnsupported = editUnsupportedKey === fileKey
   const hasDirtyDraft = fileEditDirty(fileEditDraft(tabId))
@@ -81,7 +84,7 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     if (!delimiter && !defaultEdit && !explicitEditing && !fileEditDirty(fileEditDraft(tabId))) setFileEditDraft(tabId)
   }, [delimiter, defaultEdit, explicitEditing, tabId])
 
-  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || pdf || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
+  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || binaryViewer || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
@@ -120,7 +123,7 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
       {editable && (!defaultEdit || delimiter) && !showDiff && (fileEditDraft(tabId) || (typeof data?.text === "string" && !data.truncated)) && <Button type="button" variant="ghost" size="xs" onClick={() => setExplicitEditing(true)}>Edit</Button>}
       {openInEditor}
       {copyPath}
-      {!showNotebook && !image && (!pdf || showDiff) && <>
+      {!showNotebook && !image && (!binaryViewer || showDiff) && <>
         {wrapButton}
         <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
       </>}
@@ -135,6 +138,9 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
         : pdf ? staged
           ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the PDF from Files to preview the working-tree copy.</p>
           : <Suspense fallback={loading}><PdfViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} /></Suspense>
+        : workbook ? staged
+          ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the workbook from Files to preview the working-tree copy.</p>
+          : <Suspense fallback={loading}><WorkbookViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} /></Suspense>
         : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>

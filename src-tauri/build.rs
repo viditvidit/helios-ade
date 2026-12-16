@@ -53,6 +53,7 @@ fn main() {
         "project_listeners",
         "project_file",
         "project_pdf",
+        "project_office",
         "chat_image",
         "project_search",
         "project_changes",

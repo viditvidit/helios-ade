@@ -37,7 +37,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 const numberLike = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i
 export type DelimitedSort = { column: number; direction: "ascending" | "descending" }
 
-export function sortDelimitedRows(rows: DelimitedRow[], { column, direction }: DelimitedSort) {
+export function sortDelimitedRows<Row extends { cells: string[] }>(rows: Row[], { column, direction }: DelimitedSort) {
   const items = rows.map((row, index) => ({ row, index, value: row.cells[column]?.trim() ?? "" }))
   const numeric = items.every(({ value }) => !value || (numberLike.test(value) && Number.isFinite(Number(value))))
   const sign = direction === "ascending" ? 1 : -1
