@@ -6,6 +6,11 @@ Helios is a desktop workspace for working with coding agents. Open a project, ke
 
 Get the latest macOS build (Apple Silicon) from [Releases](https://github.com/viditvidit/helios-ade/releases). Early releases are marked as pre-releases. Each person signs in with their own agent accounts in **Settings → Agents**.
 
+1. Download `Helios-macos-arm64.dmg` and drag **Helios** to **Applications**.
+2. Open Helios. Builds aren't notarized yet, so macOS says it can't verify the app. Close that dialog, open **System Settings → Privacy & Security**, and choose **Open Anyway** next to the Helios message. You only need to do this once per version.
+
+The download is for Apple Silicon Macs. On an Intel Mac, build Helios from source with the steps below.
+
 ## What Helios can do
 
 - Organize projects and chats, switch between Plan and Build, and respond to approvals and questions as work runs.
