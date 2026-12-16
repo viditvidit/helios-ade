@@ -105,6 +105,16 @@ pub async fn project_office(directory: String, path: String) -> Result<tauri::ip
 }
 
 #[tauri::command]
+pub async fn project_model(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project_bytes(&directory, &path, &["stl", "3mf", "obj", "glb"], 64 * 1024 * 1024, "model")
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn chat_image(
     directory: String,
     path: String,

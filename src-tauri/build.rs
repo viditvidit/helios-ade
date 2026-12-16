@@ -54,6 +54,7 @@ fn main() {
         "project_file",
         "project_pdf",
         "project_office",
+        "project_model",
         "chat_image",
         "project_search",
         "project_changes",

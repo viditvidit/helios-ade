@@ -62,6 +62,15 @@ export default defineConfig(({ command, mode, isPreview }) => ({
     command === "serve" && mode === "tauri" && !isPreview && tauriDevHub(),
   ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  // Pre-bundle lazy viewer deps so opening a 3D or PDF file in dev never triggers a full page reload.
+  optimizeDeps: {
+    include: [
+      "three",
+      "three/addons/controls/OrbitControls.js",
+      "three/addons/libs/fflate.module.js",
+      "three/addons/loaders/GLTFLoader.js",
+    ],
+  },
   clearScreen: false,
   server: {
     host: "127.0.0.1",

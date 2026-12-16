@@ -244,6 +244,7 @@ async function main() {
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   if (input.command === 'project_edit_file' || input.command === 'project_save_file') return editFile(root)
   if (input.command === 'project_pdf') return projectPdf(root, input.path)
+  if (input.command === 'project_model') return (await projectBytes(root, input.path, /\.(?:stl|3mf|obj|glb)$/i, 20 * 1024 * 1024, 'model')).toString('base64')
   if (input.command === 'project_office') return (await projectBytes(root, input.path, /\.(?:xlsx|pptx)$/i, 16 * 1024 * 1024, 'Office document')).toString('base64')
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {

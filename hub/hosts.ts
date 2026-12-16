@@ -119,7 +119,7 @@ export class Hosts {
       .map(row => ({ id: String(row.id), directory: String(row.directory), hostId: typeof row.host_id === "string" ? row.host_id : undefined }))
   }
   async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, checkGit?: () => void) {
-    if(!["project_file","project_pdf","project_office","project_files","project_search","project_changes","project_history","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
+    if(!["project_file","project_pdf","project_office","project_model","project_files","project_search","project_changes","project_history","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const request = { ...input, directory: location.directory }
     if (input.command === "project_git_action" && (input.action as { kind?: string } | undefined)?.kind !== "prContext") {
       return this.write(location, input, () => this.remoteReply<string | null>(this.host(location.hostId), request), checkGit)

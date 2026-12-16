@@ -66,7 +66,8 @@
       "../node_modules/read-excel-file/LICENSE": "licenses/Read-Excel-File.txt",
       "../node_modules/fflate/LICENSE": "licenses/fflate.txt",
       "../node_modules/@jvmr/pptx-to-html/LICENSE": "licenses/Pptx-to-HTML.txt",
-      "../node_modules/jszip/LICENSE.markdown": "licenses/JSZip.txt"
+      "../node_modules/jszip/LICENSE.markdown": "licenses/JSZip.txt",
+      "../node_modules/three/LICENSE": "licenses/Three.js.txt"
     }
   }
 }

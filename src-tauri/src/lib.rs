@@ -123,6 +123,7 @@ pub fn run() {
             project::project_file,
             project::project_pdf,
             project::project_office,
+            project::project_model,
             project::chat_image,
             project::project_search,
             project::project_changes,
