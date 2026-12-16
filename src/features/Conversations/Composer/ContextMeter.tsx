@@ -26,7 +26,7 @@ export function ContextMeter({ model, reading, send }: { model?: Model; reading?
         </button>
       </Popover.Anchor>
       <Popover.Content side="top" align="center" aria-label="Context window" onOpenAutoFocus={event => event.preventDefault()}
-        onCloseAutoFocus={event => event.preventDefault()} className="z-50 grid w-max max-w-64 gap-0.5 rounded-lg text-center border border-border/30 bg-popover p-3 text-xs text-popover-foreground shadow-md">
+        onCloseAutoFocus={event => event.preventDefault()} className="z-50 grid h-fit w-max max-w-64 gap-0.5 rounded-lg border border-border/30 bg-popover px-2.5 py-1.5 text-center text-xs leading-tight text-popover-foreground shadow-md">
         <span className="text-muted-foreground">Context window:</span>
         {used !== undefined && <span className="tabular-nums">{used}% used ({100 - used}% left)</span>}
         <span className="tabular-nums">{tokens}</span>

@@ -85,13 +85,15 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || props.readOnly ? undefined : value.slice(0, caret)
-  const rawMention = prefix === undefined ? null
+  const strictMention = prefix === undefined ? null
     : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix)
       ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
-      ?? /(?:^|\s)@((?!(?:device|file|folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix)
+  const activeStrictMention = strictMention && caret !== undefined && dismissedAt === caret - strictMention[1].length - 1 ? null : strictMention
+  const rawSlash = prefix === undefined || activeStrictMention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const rawMention = strictMention ?? (prefix === undefined || rawSlash ? null
+    : /(?:^|\s)@((?!(?:device|file|folder|project-file|project-folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix))
   const mentionStart = rawMention && caret !== undefined ? caret - rawMention[1].length - 1 : undefined
   const mention = mentionStart !== undefined && dismissedAt === mentionStart ? null : rawMention
-  const rawSlash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const slashStart = rawSlash && caret !== undefined ? caret - rawSlash[1].length - 1 : undefined
   const slash = slashStart !== undefined && dismissedAt === slashStart ? null : rawSlash
   const slashQuery = slash?.[1].toLowerCase() ?? ""

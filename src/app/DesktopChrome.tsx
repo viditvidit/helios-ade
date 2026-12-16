@@ -111,7 +111,7 @@ function ChatMenuButton({ menu }: { menu: NonNullable<HomeFloatingHeaderProps["c
   const trigger = useRef<HTMLButtonElement>(null)
   return <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>
-      <IconButton ref={trigger} className={navButtonClass} label="Chat actions" title="Chat actions"><Icon icon={MoreHorizontalIcon} size={16} /></IconButton>
+      <IconButton ref={trigger} className={cn(navButtonClass, "-ms-1")} label="Chat actions" title="Chat actions"><Icon icon={MoreHorizontalIcon} size={16} /></IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <WorkspaceMenu variant="thread" align="end" sideOffset={5}>
@@ -173,7 +173,7 @@ export function HomeFloatingHeader({
   >
     <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
       {navigation}
-      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 px-1 text-[length:13px] [&>button]:shrink">
+      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 ps-1 text-[length:13px] [&>button]:shrink">
         {project && <>
           <ProjectBreadcrumbPicker
             projects={projects}
@@ -182,7 +182,7 @@ export function HomeFloatingHeader({
             onProjectSettings={onProjectSettings}
             onOpenProject={onOpenProject}
           />
-          <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">/</span>
+          <span aria-hidden="true" className="me-1 shrink-0 text-muted-foreground/60">/</span>
         </>}
         {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat" className="shrink-0 text-muted-foreground"><Icon icon={Clock01Icon} size={13} /></span>}
         <EditableTitle key={chat?.id} title={title} current={Boolean(chat)} onRename={chat ? onRename : undefined} />
