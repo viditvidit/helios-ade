@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { CubeIcon, FitToScreenIcon, InformationCircleIcon } from "@hugeicons/core-free-icons"
+import { FitToScreenIcon, InformationCircleIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import { DirectionalLight, GridHelper, HemisphereLight, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Object3D } from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
@@ -61,20 +61,6 @@ function measure({ box, zUp }: ParsedModel) {
 }
 
 const format = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 3 : value < 1000 ? 2 : 1 })
-
-const facePaths: Record<"front" | "right" | "top", string> = {
-  top: "M12 3.2L19.5 7.5L12 11.8L4.5 7.5Z",
-  front: "M4.5 7.5L12 11.8V20.5L4.5 16.2Z",
-  right: "M19.5 7.5L12 11.8V20.5L19.5 16.2Z",
-}
-
-function CubeFaceIcon({ face }: { face: "front" | "right" | "top" }) {
-  return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
-    <path d={facePaths[face]} fill="currentColor" fillOpacity="0.32" stroke="none" />
-    <path d="M12 3.2L19.5 7.5V16.2L12 20.5L4.5 16.2V7.5Z" />
-    <path d="M4.5 7.5L12 11.8L19.5 7.5M12 11.8V20.5" />
-  </svg>
-}
 
 type ViewportRuntime = {
   renderer: WebGLRenderer
@@ -337,10 +323,10 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
       </Button>
       <div className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
       {presetViews.map(({ name, label, key }) => (
-        <Button key={name} type="button" size="icon-xs" variant="ghost" aria-label={`${label} view`} title={`${label} view (${key})`}
+        <Button key={name} type="button" size="xs" variant="ghost" aria-label={`${label} view`} title={`${label} view (${key})`}
           aria-pressed={activeView === name} className="aria-pressed:bg-accent aria-pressed:text-foreground"
           onClick={() => showView.current?.(name)}>
-          {name === "iso" ? <Icon icon={CubeIcon} className="size-3.5" /> : <CubeFaceIcon face={name} />}
+          {label}
         </Button>
       ))}
       <div className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
