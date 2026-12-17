@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
-import { disposeObject, getCachedModel, loadModel, unitSymbols, type LengthUnit, type ParsedModel } from "./modelParse"
+import { disposeObject, loadModel, unitSymbols, type LengthUnit, type ParsedModel } from "./modelParse"
 
 type PresetView = "front" | "right" | "top" | "iso"
 type ViewName = "fit" | PresetView
@@ -87,14 +87,13 @@ type ViewportRuntime = {
 export default function ModelViewer({ directory, path, tabId, active, fileStamp, reloadToken }: {
   directory: string; path: string; tabId: string; active: boolean; fileStamp?: string; reloadToken: number
 }) {
-  const { id: accessId, invoke } = useWorkspaceAccess()
-  const cacheKey = `${accessId ?? "local"}\0${directory}\0${path}`
+  const { invoke } = useWorkspaceAccess()
   const host = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<ViewportRuntime>(undefined)
   const showView = useRef<(name: ViewName) => void>(undefined)
   const [activated, setActivated] = useState(active)
   const [suspended, setSuspended] = useState(false)
-  const [model, setModel] = useState<ParsedModel | undefined>(() => active ? getCachedModel(cacheKey, path) : undefined)
+  const [model, setModel] = useState<ParsedModel>()
   const [error, setError] = useState("")
   const [activeView, setActiveView] = useState<PresetView | undefined>("iso")
   const [infoOpen, setInfoOpen] = useState(false)
@@ -103,9 +102,6 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
   const [savedCamera, setSavedCamera] = useWorkbenchViewState<SavedCamera | undefined>(tabId + ":model-camera", undefined)
   const savedCameraRef = useRef(savedCamera)
   savedCameraRef.current = savedCamera
-  const loadedRef = useRef(Boolean(model))
-  const lastStamp = useRef(fileStamp)
-  const lastReloadToken = useRef(reloadToken)
 
   useEffect(() => {
     if (!active) return
@@ -126,28 +122,23 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
   // Load once activated, and refresh silently in the background only on explicit reload or an actual file/branch change.
   useEffect(() => {
     if (!activated) return
-    const manualReload = reloadToken !== lastReloadToken.current
-    const stampChanged = fileStamp !== undefined && lastStamp.current !== undefined && fileStamp !== lastStamp.current
-    if (fileStamp !== undefined) lastStamp.current = fileStamp
-    lastReloadToken.current = reloadToken
-    const forceReload = manualReload || stampChanged
-    if (loadedRef.current && !forceReload) return
     let current = true
-    void loadModel(invoke, cacheKey, directory, path, forceReload)
+    void loadModel(invoke, directory, path)
       .then(parsed => {
         if (!current) {
           disposeObject(parsed.object)
           return
         }
-        loadedRef.current = true
         setError("")
         setModel(parsed)
       })
       .catch((failure: unknown) => {
-        if (current) setError(failure instanceof Error ? failure.message : String(failure))
+        if (!current) return
+        setModel(undefined)
+        setError(failure instanceof Error ? failure.message : String(failure))
       })
     return () => { current = false }
-  }, [activated, cacheKey, directory, fileStamp, invoke, path, reloadToken])
+  }, [activated, directory, fileStamp, invoke, path, reloadToken])
 
   // Dispose GPU geometries/materials whenever a model is replaced or this tab unmounts.
   useEffect(() => {
@@ -317,7 +308,7 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
     if (active) runtimeRef.current?.syncSize()
   }, [active])
 
-  if (error && !model) return <p role="alert" className="wrap-anywhere px-3 py-2 text-xs text-destructive">{error}</p>
+  if (error) return <p role="alert" className="wrap-anywhere px-3 py-2 text-xs text-destructive">{error}</p>
   if (!model || !bounds) return <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Loading model…</p>
 
   const unit = model.unit ?? assumedUnit
@@ -337,7 +328,6 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
     event.preventDefault()
     showView.current?.(view.name)
   }}>
-    {error && <p role="alert" className="wrap-anywhere px-3 pt-2 text-xs text-destructive">{error}</p>}
     <div ref={host} tabIndex={0} role="img" aria-label={`3D view of ${path}. Drag to orbit, right-drag or Shift-drag to pan, scroll to zoom.`}
       className="relative min-h-0 flex-1 overflow-hidden rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-ring" />
     <div role="group" aria-label="Model controls" className="mb-2 flex items-center gap-0.5 self-center rounded-full border border-border/30 bg-sidebar-accent p-1 text-xs [&>button:focus-visible]:bg-accent">

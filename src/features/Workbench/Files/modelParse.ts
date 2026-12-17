@@ -11,7 +11,7 @@ export type ParsedModel = { object: Object3D; unit?: LengthUnit; zUp: boolean; t
 const triangleLimit = 5_000_000
 const tooManyTriangles = `The model has more than ${triangleLimit.toLocaleString()} triangles, so it is not previewed.`
 
-// Small bounded LRU of worker-parsed CPU geometry so chat switches and reopened tabs skip IPC and re-parsing.
+// Cache only parsed geometry. A reopened tab checks the current bytes before reusing it.
 const maxCachedModels = 4
 const maxCachedBytes = 64 * 1024 * 1024
 const parsedCache = new Map<string, WorkerModelData>()
@@ -32,13 +32,6 @@ function rememberParsed(key: string, data: WorkerModelData) {
   }
   parsedCache.set(key, data)
   cachedBytes += data.byteLength
-}
-
-export function evictCachedModel(key: string) {
-  const existing = parsedCache.get(key)
-  if (!existing) return
-  cachedBytes -= existing.byteLength
-  parsedCache.delete(key)
 }
 
 let worker: Worker | undefined
@@ -159,39 +152,28 @@ async function parseGlb(raw: ArrayBuffer | string): Promise<ParsedModel> {
   }
 }
 
-export function getCachedModel(cacheKey: string, path: string): ParsedModel | undefined {
-  if (/\.glb$/i.test(path)) return undefined
-  const cached = parsedCache.get(cacheKey)
-  if (!cached) return undefined
-  parsedCache.delete(cacheKey)
-  parsedCache.set(cacheKey, cached)
-  return buildFromWorkerData(cached)
-}
-
 export async function loadModel(
   invoke: WorkspaceAccess["invoke"],
-  cacheKey: string,
   directory: string,
   path: string,
-  forceReload = false,
 ): Promise<ParsedModel> {
   const extension = /\.([^.]+)$/.exec(path)?.[1].toLowerCase()
   if (extension !== "stl" && extension !== "3mf" && extension !== "obj" && extension !== "glb") {
     throw new Error("This model format is unavailable for preview.")
   }
-  if (forceReload) evictCachedModel(cacheKey)
-  if (extension !== "glb") {
-    const cached = parsedCache.get(cacheKey)
-    if (cached) {
-      // Refresh LRU recency.
-      parsedCache.delete(cacheKey)
-      parsedCache.set(cacheKey, cached)
-      return buildFromWorkerData(cached)
-    }
-  }
   const result = await invoke<ArrayBuffer | number[] | string>("project_model", { directory, path })
   const raw = typeof result === "string" || result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
   if (extension === "glb") return parseGlb(raw)
+  // Git status has no worktree stamp for clean or ignored files. Hash the IPC
+  // payload before the worker takes ownership of the buffer.
+  const digest = await crypto.subtle.digest("SHA-256", typeof raw === "string" ? new TextEncoder().encode(raw) : raw)
+  const cacheKey = extension + (typeof raw === "string" ? ":base64:" : ":binary:") + new Uint8Array(digest).join(".")
+  const cached = parsedCache.get(cacheKey)
+  if (cached) {
+    parsedCache.delete(cacheKey)
+    parsedCache.set(cacheKey, cached)
+    return buildFromWorkerData(cached)
+  }
   const data = await parseInWorker(extension, raw)
   rememberParsed(cacheKey, data)
   return buildFromWorkerData(data)
