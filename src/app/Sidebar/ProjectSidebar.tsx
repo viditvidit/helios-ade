@@ -2,6 +2,7 @@ import type { StartChatDrag } from "../useSplitChatDrag"
 import type { ChatPane, SplitSide } from "../useSplitView"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { activityGroups, activityStatuses, type ActivityRow } from "./activityGroups"
+import { CompletedChats } from "./CompletedChats"
 import { ActivityRowText } from "./ActivityRowText"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { cn } from "@/lib/utils"
@@ -450,6 +451,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           const rows = activityRows.filter(row => row.status === group)
           if (!rows.length) return null
           const expanded = !collapsedActivityGroups.includes(group)
+          const renderRow = (row: ActivityRow) => chatRow(row.project, row.chat, row)
           const listId = `${id}-activity-${index}`
           return <section key={group} aria-label={group}>
             <h2><button type="button" aria-expanded={expanded} aria-controls={listId}
@@ -460,7 +462,11 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
                 update(current => ({ collapsedActivityGroups: current.collapsedActivityGroups.includes(group)
                   ? current.collapsedActivityGroups.filter(name => name !== group) : [...current.collapsedActivityGroups, group] }))
               }}>{group}</button></h2>
-            <div id={listId} hidden={!expanded}>{expanded && <ul>{rows.map(row => chatRow(row.project, row.chat, row))}</ul>}</div>
+            <div id={listId} hidden={!expanded}>
+              {expanded && (group === "Completed"
+                ? <CompletedChats rows={rows} renderRow={renderRow} />
+                : <ul>{rows.map(renderRow)}</ul>)}
+            </div>
           </section>
         })}
         {!activityRows.length && <p className="px-[9px] py-2 text-xs text-muted-foreground">No chat activity yet</p>}
