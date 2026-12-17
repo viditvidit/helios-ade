@@ -9,6 +9,8 @@ import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 import type { FileChangeTurn } from "../src/shared/turnFileChanges.ts"
 
 export type StoredRun = HubRunView & {
+  codexTotal?: import("../src/shared/usage.ts").TokenCounts
+  usageAccount?: { key: string; name: string; computer?: string }
   chatReferences?: string[]
   steerChatReferences?: Record<string, string[]>
   scratchpadReferences?: string[]

@@ -16,7 +16,12 @@ export class HubUsage implements UsageSource {
   private pendingCatalog?: AccountView[]
   private attempted = new Map<string, number>()
 
-  constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>, readonly cursorLogin: CursorUsageAction) {}
+  constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>, readonly cursorLogin: CursorUsageAction,
+    readonly history: UsageSource["history"]) {}
+
+  historyChanged() {
+    this.publish({ historyVersion: (this.snapshot.historyVersion ?? 0) + 1 })
+  }
 
   getSnapshot = () => this.snapshot
   subscribe = (listener: () => void) => {

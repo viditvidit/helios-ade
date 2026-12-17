@@ -54,7 +54,9 @@ import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
-import type { UsageAccount } from "../src/shared/usage.ts"
+import { recoverUsage } from "./historicalUsage.ts"
+import { estimatedUsd, recordAcpUsage, recordCodexUsage } from "./runUsage.ts"
+import type { UsageAccount, UsageRun } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
 import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
@@ -219,6 +221,7 @@ export class Runtime {
     if (chat) chat.push(run)
     else this.runsByThread.set(run.threadId, [run])
   }
+  private usageKeys = new Map<string, string>()
   catalogModels: Catalog["models"] = []
   private directory: string
   private store: Store
@@ -379,13 +382,36 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, codexTotal: _total, usageAccount: _usageAccount, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
   })), approvals: [...this.approvals.values()]
     .sort((a, b) => Number(a.method === codexAsyncUserInputRequest) - Number(b.method === codexAsyncUserInputRequest))
     .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  private historicalUsage = new WeakMap<StoredRun, Pick<StoredRun, "tokens" | "modelTokens">>()
+  async usageHistory(): Promise<UsageRun[]> {
+    const since = Date.now() - 90 * 86400_000
+    const accounts = new Map([...this.accounts(true), ...(this.devices?.accounts() ?? [])].map(a => [a.id, a]))
+    const saved = this.store.db.prepare("SELECT 1 FROM threads WHERE id=?")
+    const history: StoredRun[] = []
+    for (const [threadId, runs] of this.runsByThread) {
+      const recent = runs.filter(r => r.dispatched && !r.stoppedBeforeDispatch && !activeRun(r.state) && (r.turn.finishedAt ?? 0) >= since)
+      if (!recent.length || !saved.get(threadId)) continue
+      history.push(...recent)
+    }
+    await recoverUsage(history, this.accounts(), this.historicalUsage)
+    return history.map(run => {
+      const account = accounts.get(run.accountId)
+      const computerId = run.runtimeHostId ?? run.hostId ?? "local"
+      const usage = run.tokens ? run : this.historicalUsage.get(run)
+      return { threadId: run.threadId, finishedAt: run.turn.finishedAt!, provider: run.turn.providerKind ?? "codex",
+        account: run.usageAccount?.name ?? account?.name ?? run.participantName ?? "Removed account",
+        accountKey: run.usageAccount?.key ?? account?.usageAccountKey ?? this.usageKeys.get(run.accountId) ?? run.accountId, computerId,
+        computer: run.usageAccount?.computer ?? account?.hostName ?? (computerId === "local" ? "This computer" : "Remote computer"),
+        tokens: usage?.tokens, estimatedUsd: estimatedUsd(run, usage) }
+    })
+  }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -969,6 +995,7 @@ export class Runtime {
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
+    this.usageKeys = new Map(accounts.flatMap(a => a.usageAccountKey ? [[a.id, a.usageAccountKey]] : []))
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
@@ -1350,6 +1377,12 @@ export class Runtime {
     const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
+    run.usageAccount = { key: account.usageAccountKey ?? this.usageKeys.get(accountId) ?? accountId, name: account.name, computer: account.hostName }
+    if (codex && !device) {
+      run.codexTotal = member.nativeId
+        ? chatRuns.findLast(prior => prior.accountId === accountId && prior.nativeThreadId === member.nativeId && prior.dispatched)?.codexTotal
+        : { input: 0, output: 0, cached: 0, written: 0 }
+    }
     this.persist(run); this.rememberRun(run)
     if (!run.assignmentId) this.clearAsyncQuestions(run.threadId, "superseded")
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
@@ -1641,6 +1674,7 @@ export class Runtime {
         this.endWithNotice(run, notice)
         return "end_turn"
       }
+      recordAcpUsage(run, result)
       const reason = string(result.stopReason)
       if (!reason) throw new Error("ACP returned no turn outcome")
       if (reason === "cancelled" || reason === "refusal") return reason
@@ -1815,11 +1849,12 @@ export class Runtime {
     for (const candidate of this.runs.values()) if (candidate.accountId === accountId && candidate.nativeThreadId === p.threadId && activeRun(candidate.state)) { run = candidate; break }
     if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
-      const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
-      if (typeof used === "number") {
-        run.contextUsage = { updatedAt: Date.now(), usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
-        this.persist(run)
-      }
+      if (run.nativeTurnId && p.turnId && p.turnId !== run.nativeTurnId && !run.goalStatus) return
+      const usage = record(p.tokenUsage)
+      recordCodexUsage(run, usage)
+      const used = record(usage.last).totalTokens, max = usage.modelContextWindow
+      if (typeof used === "number") run.contextUsage = { updatedAt: Date.now(), usedTokens: used, ...(typeof max === "number" && max > 0 ? { maxTokens: max } : {}) }
+      this.persist(run)
       return
     }
     if (frame.method === "turn/diff/updated") {
@@ -2238,6 +2273,8 @@ export class Runtime {
         if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
         run.replacedNativeThreadId = run.nativeThreadId
       }
+      run.tokens = incoming.tokens
+      run.modelTokens = incoming.modelTokens
       run.contextUsage = incoming.contextUsage
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode

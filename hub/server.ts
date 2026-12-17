@@ -281,6 +281,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/scratchpads") result = scratchpadStore().list(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/scratchpads/mentions") result = scratchpadStore().mentionable(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/plugins/sources") result = pluginSkills().sources()
+    else if (request.method === "GET" && url.pathname === "/usage/history") result = await runtime.usageHistory()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
     else if (request.method === "GET" && url.pathname === "/device/usage/limits") result = await runtime.usage(false, url.searchParams.get("accountId") ?? undefined)

@@ -33,14 +33,14 @@ export function wireRuntime<T>(value: T, delegations: () => DelegationView[], af
   const commands = new Map<string, string>()
   for (const run of view.runs) if (run.turn.commands !== undefined) commands.set(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`, run.id)
   const runs = view.runs.map((run): RunView => {
-    const { turn, ...rest } = run
+    const { turn, tokens: _tokens, modelTokens: _models, ...rest } = run
     const fileChanges = run.state === "completed" ? lightFileChanges(run) : []
     const meta = {
       replacesTurnId: turn.replacesTurnId, providerKind: turn.providerKind, continuationOf: turn.continuationOf, finishedAt: turn.finishedAt, reasoningEffort: turn.reasoningEffort,
       ...(fileChanges.length ? { fileChanges } : {}),
       ...(commands.get(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`) === run.id ? { commands: turn.commands } : {}),
     }
-    return snapshot && settled(run) && !waiting.has(run.id) ? { ...rest, ...meta } : { ...run, ...meta }
+    return snapshot && settled(run) && !waiting.has(run.id) ? { ...rest, ...meta } : { ...rest, turn, ...meta }
   })
   return { ...view, runs } as RuntimeView as T
 }

@@ -22,7 +22,7 @@ class HubHttpError extends Error {}
 
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
-    (id, action, attemptId) => this.api("/usage/login", { id, action, attemptId }))
+    (id, action, attemptId) => this.api("/usage/login", { id, action, attemptId }), () => this.api("/usage/history"))
   writePullRequest = (modelId: string, evidence: string) =>
     this.api<{ title: string; body: string }>("/pr/write", { modelId, evidence }, AbortSignal.timeout(180_000))
   models: Model[] = []
@@ -405,6 +405,7 @@ export class HubClient implements WorkspaceRunner {
   private notifyNext = false
   private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
     const runs = update.runs.length ? new Map(this.runtime.runs.map(run => [run.id, run])) : undefined
+    let settledRun = false
     const usageAccounts = new Set<string>()
     if (runs) for (const run of update.runs) {
       const previous = runs.get(run.id)
@@ -418,9 +419,11 @@ export class HubClient implements WorkspaceRunner {
       const settled = !!run.modelId && !activeRun(run.state) && (!previous || activeRun(previous.state))
       const steered = run.turn?.steers?.some(steer => steer.state === "accepted" &&
         !previous?.turn?.steers?.some(prior => prior.id === steer.id && prior.state === "accepted"))
+      if (settled) settledRun = true
       if (dispatched || settled || steered) usageAccounts.add(run.accountId)
     }
     this.runtime = { ...this.runtime, ...update, runs: runs ? [...runs.values()] : this.runtime.runs }
+    if (settledRun) this.usage.historyChanged()
     if (usageAccounts.size) this.usage.refreshAccounts(usageAccounts)
   }
   private notifyRuntimeListeners() {
