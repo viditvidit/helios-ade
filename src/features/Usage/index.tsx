@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { ReloadIcon } from "@hugeicons/core-free-icons"
 import { Tooltip } from "radix-ui"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -8,6 +8,10 @@ import { Badge } from "@/components/ui/badge"
 import { Icon } from "@/components/ui/icon"
 import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
 import { CursorUsageSignIn } from "./CursorUsageSignIn"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Button } from "@/components/ui/button"
+import { UsageHistory } from "./UsageHistory"
+import { ranges, type Range } from "./historyData"
 import { UsageChart } from "./UsageChart"
 import { groupUsage, type AccountUsage, type AgentUsage } from "./usageData"
 import { useVisibleUsage } from "./useVisibleUsage"
@@ -110,8 +114,31 @@ function UsageContent({ usage }: { usage: UsageSource }) {
 export { UsageRing } from "./UsageRing"
 export { groupUsage, resetLabel, usageLevel } from "./usageData"
 
-export function UsagePage({ usage }: { usage?: UsageSource }) {
-  return usage ? <UsageContent usage={usage} /> : <p className="min-w-0 wrap-anywhere p-4 rounded-lg border bg-(--settings-surface)">Usage appears once the Helios hub is connected.</p>
+export function UsagePage({ usage, children, view, setView }: {
+  usage?: UsageSource; children: ReactNode; view: string; setView: (view: string) => void
+}) {
+  const [range, setRange] = useState<Range>("7d")
+  const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+  return <Tabs dir={document.dir === "rtl" ? "rtl" : "ltr"} value={view} onValueChange={setView} className="@container gap-[18px]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <TabsList aria-label="Usage view">
+        <TabsTrigger value="limits" className={focus}>Limits</TabsTrigger>
+        <TabsTrigger value="history" className={focus}><span id="usage-history">History</span></TabsTrigger>
+      </TabsList>
+      {view === "history" && <div role="group" aria-label="History range" className="flex flex-wrap gap-1">
+        {ranges.map(option => <Button key={option} type="button" variant="ghost" size="sm" aria-pressed={range === option}
+          className={`${focus} h-[30px] text-[13px] text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground`}
+          onClick={() => setRange(option)}>{option}</Button>)}
+      </div>}
+    </div>
+    <TabsContent value="limits" tabIndex={-1} className="flex flex-col gap-[18px]">
+      {usage ? <UsageContent usage={usage} /> : <p>Usage appears once the Helios hub is connected.</p>}
+      {children}
+    </TabsContent>
+    <TabsContent value="history" tabIndex={-1} className="flex flex-col gap-5 tabular-nums">
+      {usage ? <UsageHistory usage={usage} range={range} /> : <p>History appears once the Helios hub is connected.</p>}
+    </TabsContent>
+  </Tabs>
 }
 export { Ring } from "./UsageRing"
 export { usageTone } from "./usageData"

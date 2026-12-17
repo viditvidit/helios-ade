@@ -6,7 +6,7 @@ export const settingsSections = [
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "project", title: "Projects", description: "Manage projects and their folders." },
-  { id: "usage", title: "Usage", description: "See what’s left in each agent’s usage windows and when they reset." },
+  { id: "usage", title: "Usage", description: "See what’s left in each agent’s usage windows and what Helios runs used over time." },
   { id: "worktrees", title: "Worktrees", description: "Review retained checkouts and keep their branches." },
   { id: "updates", title: "Updates", description: "Check device runtimes and Helios-managed agents on each computer." },
 ] as const

@@ -38,6 +38,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "browser", title: "Allow localhost in external browser", anchor: "preference-external-localhost", keywords: "preview" },
   { section: "browser", title: "Start page", anchor: "browser-home", keywords: "home url" },
   { section: "browser", title: "Profiles", anchor: "browser-profiles", keywords: "cookies logins site data history permissions camera microphone private incognito clear" },
+  { section: "usage", title: "Usage history", anchor: "usage-history", keywords: "tokens runs chart estimated cost" },
   { section: "usage", title: "Usage display", anchor: "usage-display", keywords: "ring composer limits" },
   { section: "usage", title: "Low-usage notices", anchor: "usage-alerts", keywords: "alerts toast warning" },
   { section: "updates", title: "Update automatically on start", anchor: "auto-update", keywords: "auto update" },

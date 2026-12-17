@@ -108,7 +108,9 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
   const { preferences: prefs, update, reset, storageError, keepAwakeError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
+  const [usageView, setUsageView] = useState("limits")
   const [visitedPanels, setVisitedPanels] = useState<SettingsSection[]>([])
+  if (!active && usageView !== "limits") setUsageView("limits")
   if (!active && visitedPanels.length) setVisitedPanels([])
   if (active && (activeSection === "devices" || activeSection === "imports") && !visitedPanels.includes(activeSection)) {
     setVisitedPanels([...visitedPanels, activeSection])
@@ -153,7 +155,10 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
     <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
     <Tabs orientation="vertical" value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="flex min-h-0 min-w-0 flex-1 gap-0">
       {/* Sections sit in a column like the chat list, keeping the pill appearance, on the page surface. */}
-      <SettingsNav header={sidebarHeader} headingRef={heading} selectSection={selectSection} />
+      <SettingsNav header={sidebarHeader} headingRef={heading} selectSection={(section, anchor) => {
+        if (section === "usage") setUsageView(anchor === "usage-history" ? "history" : "limits")
+        selectSection(section)
+      }} />
       <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col">
       {header}
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
@@ -256,7 +261,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
               {id === "general" && <div className="flex justify-end">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
-              {id === "usage" && <><UsagePage usage={runner?.usage} /><UsageAlerts /></>}
+              {id === "usage" && <UsagePage usage={runner?.usage} view={usageView} setView={setUsageView}><UsageAlerts /></UsagePage>}
             </TabsContent>
           ))}
         </div>

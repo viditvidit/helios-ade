@@ -24,7 +24,7 @@ function revealSetting(anchor: string) {
 export function SettingsNav({ header, headingRef, selectSection }: {
   header?: ReactNode
   headingRef: Ref<HTMLHeadingElement>
-  selectSection: (section: SettingsSection) => void
+  selectSection: (section: SettingsSection, anchor?: string) => void
 }) {
   const [query, setQuery] = useState("")
   const needle = query.trim().toLowerCase()
@@ -36,7 +36,7 @@ export function SettingsNav({ header, headingRef, selectSection }: {
     : settingsSections
 
   function open(item: IndexedSetting) {
-    selectSection(item.section)
+    selectSection(item.section, item.anchor)
     revealSetting(item.anchor)
   }
 

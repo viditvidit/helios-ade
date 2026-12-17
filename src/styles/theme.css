@@ -111,6 +111,17 @@
   --chart-teal: #4fd1bd;
 }
 
+/* Tint the categorical palette with the selected theme, including portal tooltips. */
+:root {
+  --chart-usage-blue: color-mix(in oklab, var(--syntax-name) var(--chart-usage-tint), var(--primary));
+  --chart-usage-purple: color-mix(in oklab, var(--syntax-keyword) var(--chart-usage-tint), var(--primary));
+  --chart-usage-cyan: color-mix(in oklab, var(--chart-cyan) var(--chart-usage-tint), var(--primary));
+  --chart-usage-pink: color-mix(in oklab, var(--chart-pink) var(--chart-usage-tint), var(--primary));
+  --chart-usage-teal: color-mix(in oklab, var(--chart-teal) var(--chart-usage-tint), var(--primary));
+  --chart-usage-tint: 72%;
+}
+:root[data-color-theme="helios"] { --chart-usage-tint: 100%; }
+
 ::selection {
   background: var(--selection);
   color: var(--foreground);
