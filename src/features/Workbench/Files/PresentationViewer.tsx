@@ -1,8 +1,6 @@
 import { pptxToHtml } from "@jvmr/pptx-to-html"
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { useLayoutEffect, useRef, useState } from "react"
-import { IconButton } from "@/components/IconButton"
-import { Icon } from "@/components/ui/icon"
+import { PageControls } from "./ViewerControls"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
 import { inspectOfficeArchive, useOfficeFile } from "./officeFile"
 
@@ -40,6 +38,7 @@ export default function PresentationViewer({ directory, path, tabId, active }: {
   const panel = useRef<HTMLDivElement>(null)
   const { view, error } = useOfficeFile(directory, path, parsePresentation, active)
   const [selected, setSelected] = useWorkbenchViewState(tabId + ":slide", 0)
+  const [displayed, setDisplayed] = useState<number>()
   const [scale, setScale] = useState(1)
   const slides = view?.slides
   const height = view?.height ?? 540
@@ -65,30 +64,25 @@ export default function PresentationViewer({ directory, path, tabId, active }: {
     if (next >= 0 && next < (slides?.length ?? 0)) setSelected(next)
   }
 
-  return <section aria-label="PowerPoint presentation" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/30"
+  return <section aria-label="PowerPoint presentation" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden"
     onKeyDown={event => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLSelectElement) return
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLInputElement) return
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
       event.preventDefault()
       go(index + (event.key === "ArrowLeft" ? -1 : 1))
     }}>
-    <div ref={panel} tabIndex={0} className="grid min-h-0 flex-1 place-items-center overflow-hidden bg-muted/40 outline-none" aria-label="Slide preview">
+    <div ref={panel} tabIndex={0} className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden rounded-lg border border-border/30 bg-muted/40 outline-none" aria-label="Slide preview">
       <div className="relative overflow-hidden" style={{ width: slideWidth * scale, height: height * scale }}>
-        <iframe sandbox="" tabIndex={-1} title={`Slide ${index + 1} of ${slides.length}`}
-          className="pointer-events-none absolute inset-0 origin-top-left border-0 bg-white"
-          style={{ width: slideWidth, height, transform: `scale(${scale})` }}
-          srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${previewCsp}"><style>html,body{margin:0;overflow:hidden}</style></head><body>${slides[index]}</body></html>`} />
+        {/* Keep the last slide visible until its replacement has loaded. */}
+        {(displayed === undefined || displayed === index ? [index] : [displayed, index]).map(i =>
+          <iframe key={i} sandbox="" tabIndex={-1} title={`Slide ${i + 1} of ${slides.length}`}
+            onLoad={() => setDisplayed(i)} aria-hidden={i !== displayed}
+            className="pointer-events-none absolute inset-0 origin-top-left border-0 bg-white aria-[hidden=true]:invisible"
+            style={{ width: slideWidth, height, transform: `scale(${scale})` }}
+            srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${previewCsp}"><style>html,body{margin:0;overflow:hidden}</style></head><body>${slides[i]}</body></html>`} />)}
       </div>
     </div>
-    <div className="flex shrink-0 items-center justify-center gap-2 border-t border-border/30 px-2 py-1 text-xs tabular-nums">
-      <IconButton label="Previous slide" size="icon-xs" disabled={index === 0} onClick={() => go(index - 1)}><Icon icon={ArrowLeft01Icon} /></IconButton>
-      <select aria-label="Go to slide" value={index} onChange={event => go(Number(event.target.value))}
-        className="h-6 rounded-md bg-muted px-2 focus-visible:outline-2 focus-visible:outline-ring">
-        {slides.map((_, i) => <option key={i} value={i}>Slide {i + 1}</option>)}
-      </select>
-      <span className="text-muted-foreground">of {slides.length}</span>
-      <span aria-live="polite" className="sr-only">Slide {index + 1} of {slides.length}</span>
-      <IconButton label="Next slide" size="icon-xs" disabled={index === slides.length - 1} onClick={() => go(index + 1)}><Icon icon={ArrowRight01Icon} /></IconButton>
-    </div>
+    <PageControls unit="slide" page={index + 1} total={slides.length} displayed={displayed === undefined ? undefined : displayed + 1}
+      onChange={page => go(page - 1)} viewport={panel} />
   </section>
 }

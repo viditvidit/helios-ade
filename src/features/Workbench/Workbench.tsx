@@ -473,7 +473,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
                 pinned={!!tab.root} onSaved={owner?.refresh}
                 status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
                 report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
-                refreshKey={owner?.revision ?? 0}
+                refreshKey={owner?.revision ?? 0} filesRevision={owner?.filesRevision ?? 0}
                 fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                   open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
             </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}

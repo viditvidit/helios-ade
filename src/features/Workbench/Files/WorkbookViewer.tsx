@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import readWorkbook from "read-excel-file/browser"
+import { ViewerMenu } from "./ViewerControls"
 import { FileTable } from "./FileDelimited"
 import { inspectOfficeArchive, useOfficeFile } from "./officeFile"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
@@ -49,8 +50,6 @@ export default function WorkbookViewer({ directory, path, tabId, active }: {
   if (!sheets) return <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Opening workbook…</p>
   if (!sheets.length) return <p className="px-3 py-2 text-xs text-muted-foreground">This workbook has no worksheets.</p>
   return <FileTable key={index} tabId={`${tabId}:sheet:${index}`} rows={rows} columnCount={columnCount} headers={false}
-    label={`Worksheet ${sheets[index].sheet}`} leading={<select aria-label="Worksheet" value={index}
-      onChange={event => setSelected(Number(event.target.value))} className="h-6 max-w-full rounded-md bg-muted px-2 text-xs">
-      {sheets.map((sheet, number) => <option key={number} value={number}>{sheet.sheet}</option>)}
-    </select>} />
+    label={`Worksheet ${sheets[index].sheet}`}
+    leading={<ViewerMenu label="Worksheet" options={sheets.map(sheet => sheet.sheet)} index={index} onChange={setSelected} />} />
 }

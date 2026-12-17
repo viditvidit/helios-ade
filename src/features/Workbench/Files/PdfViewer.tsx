@@ -1,7 +1,8 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft01Icon, ArrowRight01Icon, Add01Icon, MinusSignIcon } from "@hugeicons/core-free-icons";
+import { PageControls, ViewerMenu } from "./ViewerControls";
+import { Add01Icon, MinusSignIcon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/ui/icon";
 import { useWorkspaceAccess } from "@/features/Hub";
 import { useWorkbenchViewState } from "../useWorkbenchViewState";
@@ -24,7 +25,6 @@ export default function PdfViewer({ directory, path, tabId }: { directory: strin
   const [displayedPage, setDisplayedPage] = useState<number>();
   const [savedPage, setPage] = useWorkbenchViewState(tabId + ":pdf-page", 1);
   const page = Math.min(savedPage, pdf?.numPages ?? savedPage);
-  const [pageInput, setPageInput] = useState<string>();
   const [zoom, setZoom] = useWorkbenchViewState(tabId + ":pdf-zoom", 0);
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const pixelRatio = window.devicePixelRatio || 1;
@@ -148,7 +148,7 @@ export default function PdfViewer({ directory, path, tabId }: { directory: strin
       stepZoom(event.key === "-" ? -1 : 1);
       return;
     }
-    if (event.shiftKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    if (event.shiftKey || event.target instanceof HTMLInputElement || !event.currentTarget.contains(event.target as Node)) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     changePage(page + (event.key === "ArrowLeft" ? -1 : 1));
@@ -164,37 +164,11 @@ export default function PdfViewer({ directory, path, tabId }: { directory: strin
         <div ref={pageHost} className="grid min-h-full w-max min-w-full place-items-center" />
       </div>
     </div>
-    <div role="group" aria-label="PDF controls" className="mb-2 flex max-w-full flex-wrap items-center justify-center self-center rounded-full border border-border/30 bg-sidebar-accent px-1.5 py-1 text-xs tabular-nums [&>button:focus-visible]:bg-accent [&>button[aria-disabled=true]]:opacity-40">
-      <Button type="button" size="icon-xs" variant="ghost" aria-label="Previous page" title="Previous page (Left arrow)" aria-disabled={page === 1} onClick={() => changePage(page - 1)}><Icon icon={ArrowLeft01Icon} /></Button>
-      <form className="flex items-center gap-0.5" onSubmit={(event) => {
-        event.preventDefault();
-        if (pageInput && /^\d+$/.test(pageInput)) changePage(Number(pageInput));
-        setPageInput(undefined);
-        scroller.current?.focus();
-      }}>
-        <input
-          type="text"
-          inputMode="numeric"
-          aria-label={`Page number, ${pdf.numPages} pages total`}
-          title="Enter a page number and press Enter"
-          maxLength={String(pdf.numPages).length}
-          style={{ width: `${Math.max(2, String(pdf.numPages).length) + 1}ch` }}
-          value={pageInput ?? page}
-          onChange={(event) => setPageInput(event.target.value)}
-          onFocus={(event) => event.target.select()}
-          onBlur={() => setPageInput(undefined)}
-          className="rounded-sm bg-transparent text-center focus-visible:bg-background"
-        />
-        <span className="whitespace-nowrap text-muted-foreground" aria-hidden="true">/ {pdf.numPages}</span>
-      </form>
-      <span className="sr-only" aria-live="polite">{displayedPage && `Page ${displayedPage} of ${pdf.numPages}`}</span>
-      <Button type="button" size="icon-xs" variant="ghost" aria-label="Next page" title="Next page (Right arrow)" aria-disabled={page === pdf.numPages} onClick={() => changePage(page + 1)}><Icon icon={ArrowRight01Icon} /></Button>
+    <PageControls unit="page" page={page} total={pdf.numPages} displayed={displayedPage} onChange={changePage} viewport={scroller}>
       <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
       <Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom out" title="Zoom out (Cmd/Ctrl −)" aria-disabled={zoom === 0} onClick={() => stepZoom(-1)}><Icon icon={MinusSignIcon} /></Button>
-      <select aria-label="PDF zoom and page fit" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} className="min-w-0 rounded-md bg-sidebar-accent px-1 py-1 text-xs">
-        {zoomOptions.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
-      </select>
+      <ViewerMenu label="PDF zoom and page fit" options={zoomOptions.map(option => option.label)} index={zoom} onChange={setZoom} />
       <Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom in" title="Zoom in (Cmd/Ctrl +)" aria-disabled={zoom === zoomOptions.length - 1} onClick={() => stepZoom(1)}><Icon icon={Add01Icon} /></Button>
-    </div>
+    </PageControls>
   </div>;
 }

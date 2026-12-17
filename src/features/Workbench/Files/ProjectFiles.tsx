@@ -45,8 +45,8 @@ const FileEditor = lazy(() => import("./FileEditor"))
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expanded:visible data-expanded:grid-rows-[1fr] data-expanded:opacity-100 motion-safe:[transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_ease-out,visibility_0s_180ms] motion-safe:data-expanded:delay-0"
 
-export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile, pinned, onSaved }: {
-  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void; pinned: boolean; onSaved?: () => void
+export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, filesRevision, fragment, openFile, pinned, onSaved }: {
+  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; filesRevision: number; fragment?: string; openFile: (path: string, fragment?: string) => void; pinned: boolean; onSaved?: () => void
 }) {
   const access = useWorkspaceAccess()
   const { dark, preferences } = usePreferences()
@@ -63,7 +63,6 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const workbook = /\.xlsx$/i.test(path)
   const presentation = /\.pptx$/i.test(path)
   const model = /\.(?:stl|3mf|obj|glb)$/i.test(path)
-  const modelEntry = model ? tree?.entries.find(entry => entry.path === path) : undefined
   const binaryViewer = pdf || workbook || presentation || model
   const notebook = isNotebookPath(path)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
@@ -90,6 +89,10 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   }, [delimiter, defaultEdit, explicitEditing, tabId])
 
   const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || binaryViewer || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
+  // Window focus increments refreshKey even when the preview file is unchanged.
+  const entry = image || binaryViewer ? tree?.entries.find(item => item.path === path) : undefined
+  const fileStamp = [filesRevision, tree?.branch, entry?.worktree_stamp, entry?.deleted].join("\0")
+  const previewKey = [access.id, directory, path, fileStamp, previewRevision].join("\0")
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
@@ -139,19 +142,19 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     </div>
     <FileViewKey.Provider value={active ? tabId : undefined}><div className="mx-1.5 mb-1.5 flex min-h-0 min-w-0 flex-auto flex-col overflow-clip rounded-md bg-background">
       {showDiff ? <DiffSource viewer {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
-        : image ? <div className="min-h-0 flex-auto overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} workspace /></div>
+        : image ? <div className="min-h-0 flex-auto overflow-auto p-4"><ChatImage key={previewKey} directory={directory} source={path} alt={path} workspace /></div>
         : pdf ? staged
           ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the PDF from Files to preview the working-tree copy.</p>
-          : <Suspense fallback={loading}><PdfViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} /></Suspense>
+          : <Suspense fallback={loading}><PdfViewer key={previewKey} tabId={tabId} directory={directory} path={path} /></Suspense>
         : workbook || presentation ? staged
           ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the document from Files to preview the working-tree copy.</p>
           : <Suspense fallback={loading}>{workbook
-            ? <WorkbookViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} />
-            : <PresentationViewer key={`${access.id}:${fileKey}:${previewRevision}`} tabId={tabId} directory={directory} path={path} active={active} />}</Suspense>
+            ? <WorkbookViewer key={previewKey} tabId={tabId} directory={directory} path={path} active={active} />
+            : <PresentationViewer key={previewKey} tabId={tabId} directory={directory} path={path} active={active} />}</Suspense>
         : model ? staged
           ? <p className="px-3 py-2 text-xs text-muted-foreground">Open the model from Files to preview the working-tree copy.</p>
           : <Suspense fallback={loading}><ModelViewer key={`${access.id}:${directory}\0${path}`} tabId={tabId} active={active} directory={directory} path={path}
-            fileStamp={tree ? `${tree.branch ?? ""}\0${modelEntry?.worktree_stamp ?? ""}` : undefined} reloadToken={previewRevision} /></Suspense>
+            fileStamp={fileStamp} reloadToken={previewRevision} /></Suspense>
         : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>

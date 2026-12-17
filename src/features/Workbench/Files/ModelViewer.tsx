@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
+import { ViewerMenu } from "./ViewerControls"
 import { disposeObject, loadModel, unitSymbols, type LengthUnit, type ParsedModel } from "./modelParse"
 
 type PresetView = "front" | "right" | "top" | "iso"
@@ -85,7 +86,7 @@ type ViewportRuntime = {
 }
 
 export default function ModelViewer({ directory, path, tabId, active, fileStamp, reloadToken }: {
-  directory: string; path: string; tabId: string; active: boolean; fileStamp?: string; reloadToken: number
+  directory: string; path: string; tabId: string; active: boolean; fileStamp: string; reloadToken: number
 }) {
   const { invoke } = useWorkspaceAccess()
   const host = useRef<HTMLDivElement>(null)
@@ -316,7 +317,7 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
   const symbol = unitSymbols[unit]
 
   return <div className="flex min-h-0 flex-1 flex-col gap-2" onKeyDown={event => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLSelectElement) return
+    if (event.metaKey || event.ctrlKey || event.altKey || !event.currentTarget.contains(event.target as Node)) return
     const key = event.key.toUpperCase()
     if (key === "F") {
       event.preventDefault()
@@ -360,11 +361,8 @@ export default function ModelViewer({ directory, path, tabId, active, fileStamp,
               <dd className="flex justify-end">
                 {model.unit
                   ? <span className="text-muted-foreground">{symbol} (from file)</span>
-                  : <select aria-label="Units for this unitless model" title="The file declares no unit" value={assumedUnit}
-                    onChange={event => setAssumedUnit(event.target.value as LengthUnit)}
-                    className="min-w-0 rounded-md border border-border/30 bg-sidebar-accent px-1.5 py-0.5 text-xs text-foreground">
-                    {assumedUnits.map(option => <option key={option} value={option}>{unitSymbols[option]} (assumed)</option>)}
-                  </select>}
+                  : <ViewerMenu label="Units for this unitless model" options={assumedUnits.map(option => unitSymbols[option] + " (assumed)")}
+                    index={assumedUnits.indexOf(assumedUnit)} onChange={index => setAssumedUnit(assumedUnits[index])} />}
               </dd>
               <dt className="text-muted-foreground">Triangles</dt>
               <dd className="text-end">{model.triangles.toLocaleString()}</dd>
