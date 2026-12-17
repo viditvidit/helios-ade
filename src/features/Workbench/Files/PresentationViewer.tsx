@@ -10,15 +10,17 @@ const slideWidth = 960
 const previewCsp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
 async function parsePresentation(bytes: Uint8Array<ArrayBuffer>) {
-  let mediaBytes = 0
+  let mediaBytes = 0, slideFiles = 0
   const contents = inspectOfficeArchive(bytes, ({ name, originalSize }) => {
     if (name.startsWith("ppt/media/")) mediaBytes += originalSize
+    if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) slideFiles++
     return name === "ppt/presentation.xml"
   })
   const part = contents["ppt/presentation.xml"]
   if (!part) throw new Error("This file does not contain a PowerPoint presentation.")
   const xml = new DOMParser().parseFromString(new TextDecoder().decode(part), "application/xml")
-  const slideCount = xml.getElementsByTagNameNS("*", "sldId").length
+  // The renderer falls back to numbered slide files when the index is missing.
+  const slideCount = Math.max(slideFiles, xml.getElementsByTagNameNS("*", "sldId").length)
   if (slideCount > 200 || slideCount * mediaBytes > 512 * 1024 * 1024) {
     throw new Error("This presentation exceeds the slide preview limit.")
   }
@@ -65,7 +67,7 @@ export default function PresentationViewer({ directory, path, tabId, active }: {
 
   return <section aria-label="PowerPoint presentation" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/30"
     onKeyDown={event => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLSelectElement) return
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
       event.preventDefault()
       go(index + (event.key === "ArrowLeft" ? -1 : 1))
@@ -80,7 +82,12 @@ export default function PresentationViewer({ directory, path, tabId, active }: {
     </div>
     <div className="flex shrink-0 items-center justify-center gap-2 border-t border-border/30 px-2 py-1 text-xs tabular-nums">
       <IconButton label="Previous slide" size="icon-xs" disabled={index === 0} onClick={() => go(index - 1)}><Icon icon={ArrowLeft01Icon} /></IconButton>
-      <span aria-live="polite" className="text-muted-foreground">Slide {index + 1} of {slides.length}</span>
+      <select aria-label="Go to slide" value={index} onChange={event => go(Number(event.target.value))}
+        className="h-6 rounded-md bg-muted px-2 focus-visible:outline-2 focus-visible:outline-ring">
+        {slides.map((_, i) => <option key={i} value={i}>Slide {i + 1}</option>)}
+      </select>
+      <span className="text-muted-foreground">of {slides.length}</span>
+      <span aria-live="polite" className="sr-only">Slide {index + 1} of {slides.length}</span>
       <IconButton label="Next slide" size="icon-xs" disabled={index === slides.length - 1} onClick={() => go(index + 1)}><Icon icon={ArrowRight01Icon} /></IconButton>
     </div>
   </section>
