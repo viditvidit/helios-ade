@@ -70,7 +70,8 @@ function revealTab(trigger: Element) {
   else if (target.right > right) strip.scrollLeft += target.right - right
 }
 
-export function Workbench({ openBrowserSettings, attachScreenshot, projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen, nativeOverlay, headerStart, headerActions }: {
+export function Workbench({ visible, openBrowserSettings, attachScreenshot, projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen, nativeOverlay, headerStart, headerActions }: {
+  visible: boolean
   openBrowserSettings: () => void
   attachScreenshot?: (file: File) => Promise<void>
   projectId: string
@@ -133,11 +134,12 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
   const browserScope = inherited.id ?? inherited.label(directory)
 
   useLayoutEffect(() => {
+    if (!visible) return
     const trigger = heading.current?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]')
     if (focusTab.current) trigger?.focus({ preventScroll: true })
     if (trigger) revealTab(trigger)
     focusTab.current = false
-  }, [active, fullscreen, tabs.length])
+  }, [active, fullscreen, tabs.length, visible])
 
   function select(id: string) {
     if (active === id) return
@@ -211,6 +213,11 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
   })
 
   useEffect(() => {
+    if (!visible) {
+      lastWorkbenchInteraction.current = false
+      setDiscardFile(undefined)
+      return
+    }
     const rememberFocus = (event: Event) => {
       const target = event.target
       if (!(target instanceof Element) || target === document.body) return
@@ -241,7 +248,7 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
       if (domShortcut) window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("helios-close-workbench", closeFromShortcut)
     }
-  }, [])
+  }, [visible])
 
   function saveUrl(id: string, url: string, preview?: PreviewRoute) {
     setBrowserAddresses((addresses) => addresses[id] === url ? addresses : { ...addresses, [id]: url })
@@ -448,7 +455,7 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
           trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
@@ -466,7 +473,7 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
                 pinned={!!tab.root} onSaved={owner?.refresh}
                 status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
                 report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
-                refreshKey={owner?.revision ?? 0}
+                refreshKey={owner?.revision ?? 0} filesRevision={owner?.filesRevision ?? 0}
                 fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                   open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
             </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
@@ -476,7 +483,7 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
+        {visible && tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
           pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
@@ -522,13 +529,13 @@ export function Workbench({ openBrowserSettings, attachScreenshot, projectId, pr
           />
         })()}
         {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
-          <GitHubPane tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addReferenceToChat} />
+          <GitHubPane visible={visible} tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addReferenceToChat} />
         </Suspense> : <p className="p-4 text-sm text-muted-foreground">Connect to the hub to open GitHub items.</p>)}
-        {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
+        {visible && tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>
     })}
     </div>
-    <Dialog open={!!discardFile} onOpenChange={open => { if (!open) setDiscardFile(undefined) }}>
+    <Dialog open={visible && !!discardFile} onOpenChange={open => { if (!open) setDiscardFile(undefined) }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Discard unsaved changes?</DialogTitle>

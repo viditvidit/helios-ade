@@ -183,16 +183,20 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const hasSplit = Boolean(split)
   const contextPanel = usePanelRef()
   const chatGroup = useGroupRef()
+  const workbenchPane = useRef<HTMLElement>(null)
   const widthKey = `helios:workbench-width:${session.id}${ownChatWindow ? ":detached" : ""}`
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
   })
+  const [openedWorkbench, setOpenedWorkbench] = useState(sidePane)
+  useLayoutEffect(() => { if (sidePane) setOpenedWorkbench(true) }, [sidePane])
   useLayoutEffect(() => {
     const panel = contextPanel.current
-    if (hasSplit || !sidePane || !width || !panel) return
+    if (hasSplit || !sidePane || !panel) return
+    const pixels = width ?? DEFAULT_WORKBENCH_WIDTH
     const frame = requestAnimationFrame(() => {
       if (chatGroup.current?.getLayout()?.context === undefined) return
-      if (Math.abs(panel.getSize().inPixels - width) > 1) panel.resize(width)
+      if (Math.abs(panel.getSize().inPixels - pixels) > 1) panel.resize(pixels)
     })
     return () => cancelAnimationFrame(frame)
   }, [sidePane, contextPanel, chatGroup, width, hasSplit])
@@ -215,8 +219,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     if (!splitRatio) return
     const chatWidth = 100 - contextSize
     const layout = { chat: chatWidth * (1 - splitRatio), split: chatWidth * splitRatio }
-    return { ...(split?.side === "left" ? { split: layout.split, chat: layout.chat } : layout), ...(sidePane && { context: contextSize }) }
-  }, [contextSize, sidePane, split?.side, splitRatio])
+    return { ...(split?.side === "left" ? { split: layout.split, chat: layout.chat } : layout), context: contextSize }
+  }, [contextSize, split?.side, splitRatio])
   useLayoutEffect(() => {
     if (!splitLayout) return
     const frame = requestAnimationFrame(() => {
@@ -346,20 +350,30 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           try { localStorage.setItem(widthKey, String(pixels)) } catch { /* Keep the in-memory width. */ }
         }}>
           {split?.side === "left" ? [secondary, splitDivider, primary] : [primary, splitDivider, secondary]}
-          {sidePane && <>
+          {sidePane && (
             <WorkspaceDivider aria-label="Resize right sidebar" hidden={fullView} onDoubleClick={() => {
               contextPanel.current?.resize(DEFAULT_WORKBENCH_WIDTH)
               setWidth(undefined)
               try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
             }} />
-            <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={width ?? DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize={split ? maxContextWidth : "75%"} groupResizeBehavior="preserve-pixel-size">
-              <aside data-workbench-full-view={fullView || undefined} className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
+          )}
+          {/* Clip the laid-out workbench like the project sidebar so file previews keep their viewport. */}
+          <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : !sidePane ? "overflow-hidden!" : undefined} panelRef={contextPanel}
+            defaultSize={sidePane ? width ?? DEFAULT_WORKBENCH_WIDTH : 0} minSize={sidePane ? "168px" : 0}
+            maxSize={sidePane ? split ? maxContextWidth : "75%" : 0} groupResizeBehavior="preserve-pixel-size"
+            onResize={size => {
+              if (sidePane && size.inPixels > 0) workbenchPane.current?.style.setProperty("--workbench-width", `${size.inPixels}px`)
+            }}>
+              <aside ref={workbenchPane} inert={!sidePane} data-workbench-full-view={fullView || undefined}
+                className={`relative flex h-full min-h-0 min-w-0 flex-col bg-background ${sidePane ? "" : "invisible"}`}
+                style={sidePane ? undefined : { minWidth: `var(--workbench-width, ${width ?? DEFAULT_WORKBENCH_WIDTH}px)` }}
+                aria-label="Right sidebar">
                 {fullView && <SwipeIndicator />}
-                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+                {(sidePane || openedWorkbench) && tabs.length > 0 &&
+                  <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench visible={sidePane} openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>}
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
-            </ResizablePanel>
-          </>}
+          </ResizablePanel>
         </ResizableGroup>
       </ResizablePanel>
       {dock && <>

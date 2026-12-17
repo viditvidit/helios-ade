@@ -48,6 +48,72 @@ fn within_project(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+// Reads a regular, non-linked project file with one of the given extensions, up to `limit` bytes.
+fn project_bytes(directory: &str, path: &str, extensions: &[&str], limit: u64, kind: &str) -> Result<Vec<u8>, String> {
+    let path = within_project(&project_root(directory)?, path)?;
+    let regular = format!("Choose a regular {kind} file.");
+    if !path.extension().and_then(OsStr::to_str).is_some_and(|ext| extensions.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)))
+        || !path.is_file()
+    {
+        return Err(regular);
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err(regular);
+    }
+    let too_large = || format!("The {kind} exceeds the {} MB preview limit.", limit / 1024 / 1024);
+    if metadata.len() > limit {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn project_pdf(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = project_bytes(&directory, &path, &["pdf"], 16 * 1024 * 1024, "PDF")?;
+        if !bytes[..bytes.len().min(1024)].windows(5).any(|header| header == b"%PDF-") {
+            return Err("This file does not contain a PDF document.".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_office(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project_bytes(&directory, &path, &["xlsx", "pptx"], 16 * 1024 * 1024, "Office document")
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_model(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project_bytes(&directory, &path, &["stl", "3mf", "obj", "glb"], 64 * 1024 * 1024, "model")
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn chat_image(
     directory: String,

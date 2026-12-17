@@ -49,6 +49,34 @@ async function editableFile(root, path) {
   } finally { await handle.close() }
 }
 
+// Returns a regular, non-linked project file as base64; the 32 MiB SSH reply buffer bounds `limit`.
+async function projectBytes(root, path, extension, limit, kind) {
+  if (typeof path !== 'string' || !extension.test(path) ||
+      path.split('/').some(part => !part || part === '.' || part === '..' || part === '.git')) {
+    throw Error(`Choose a ${kind} inside the selected folder.`)
+  }
+  const file = join(root, path)
+  if (await realpath(file) !== file) throw Error(`The ${kind} path cannot be a symbolic link.`)
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    const tooLarge = `The ${kind} exceeds the ${limit / 1024 / 1024} MB preview limit.`
+    if (!info.isFile()) throw Error(`Choose a regular ${kind} file.`)
+    if (info.size > limit) throw Error(tooLarge)
+    const chunks = []
+    for await (const chunk of handle.createReadStream({ start: 0, end: limit, autoClose: false })) chunks.push(chunk)
+    const bytes = Buffer.concat(chunks)
+    if (bytes.length > limit) throw Error(tooLarge)
+    return bytes
+  } finally { await handle.close() }
+}
+
+async function projectPdf(root, path) {
+  const bytes = await projectBytes(root, path, /\.pdf$/i, 16 * 1024 * 1024, 'PDF')
+  if (!bytes.subarray(0, 1024).includes('%PDF-')) throw Error('This file does not contain a PDF document.')
+  return bytes.toString('base64')
+}
+
 function fileHash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
 
 async function editFile(root) {
@@ -215,6 +243,9 @@ async function main() {
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   if (input.command === 'project_edit_file' || input.command === 'project_save_file') return editFile(root)
+  if (input.command === 'project_pdf') return projectPdf(root, input.path)
+  if (input.command === 'project_model') return (await projectBytes(root, input.path, /\.(?:stl|3mf|obj|glb)$/i, 20 * 1024 * 1024, 'model')).toString('base64')
+  if (input.command === 'project_office') return (await projectBytes(root, input.path, /\.(?:xlsx|pptx)$/i, 16 * 1024 * 1024, 'Office document')).toString('base64')
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
