@@ -1,5 +1,5 @@
 import { usePreference } from "@/shared/PreferencesProvider"
-import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
@@ -155,31 +155,38 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       },
     }
   }, [accessSplitRoot, activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
-  const openPreview: OpenPreview = (preview) => {
-    edit(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url: preview.url, preview }))
+  const openTabAndShow = useEffectEvent((tab: Parameters<typeof openWorkbenchTab>[1]) => {
+    edit(current => openWorkbenchTab(current, tab))
     showWorkbench()
-  }
+  })
+  const openPreview: OpenPreview = useCallback((preview) => {
+    openTabAndShow({ id: uid(), kind: "browser", url: preview.url, preview })
+  }, [])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   useLayoutEffect(() => { if (!sidePane) hideWindowBrowsers() }, [sidePane])
-  const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
+  const nameFor = useCallback((root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId, [delegationComputerName])
   const workingTree = trees[0]
   const changeCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? session.files : []), 0)
-  const openGitHub: OpenGitHub = (ref, root, threadId) => {
-    edit(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId }))
-    showWorkbench()
-  }
-  function openPlan(markdown: string) {
-    const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }))
-    showWorkbench()
-  }
-  function openFile(path: string, fileDirectory?: string, root?: FileRoot) {
-    const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory, root }))
-    showWorkbench()
-  }
-  const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
+  const openGitHub: OpenGitHub = useCallback((ref, root, threadId) => {
+    openTabAndShow({ id: uid(), kind: "github", ref, root, threadId })
+  }, [])
+  const openPlan = useCallback((markdown: string) => {
+    openTabAndShow({ id: uid(), kind: "plan", markdown })
+  }, [])
+  const openFile = useCallback((path: string, fileDirectory?: string, root?: FileRoot) => {
+    openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })
+  }, [])
+  const openRootFile = useCallback((root: FileRoot, path: string) => openFile(path, undefined, root), [openFile])
+  const offline = useCallback((root: FileRoot) => projectComputers?.find(target => target.id === root.computerId)?.available === false, [projectComputers])
+  const reveal = useCallback((root: FileRoot, path: string) => {
+    setRevealedFolder({ root, path })
+    openTabAndShow({ kind: "panel", id: "files" })
+  }, [])
+  const messageFilesDirectory = computer?.directory || commandComputer?.directory || directory
+  const messageFilesValue = useMemo(() => ({ directory: messageFilesDirectory, open: openFile }), [messageFilesDirectory, openFile])
+  const projectRootsValue = useMemo(() => ({ roots, workingTrees: trees, accessFor, nameFor, open: openRootFile, offline, reveal }), [roots, trees, accessFor, nameFor, openRootFile, offline, reveal])
+  const openedPlans = useMemo(() => new Set((session.workbenchTabs ?? []).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session.workbenchTabs])
   const hasSplit = Boolean(split)
   const contextPanel = usePanelRef()
   const chatGroup = useGroupRef()
@@ -323,11 +330,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       split.resize(0.5)
     }} />
 
-  return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
-    setRevealedFolder({ root, path })
-    edit(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
-    showWorkbench()
-  } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
+  return <ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={dock ? "38%" : 0}>
         <ResizableGroup data-split-area id={split?.side === "left" ? "chat-layout-left" : "chat-layout-right"} className="relative"
@@ -365,7 +368,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
               if (sidePane && size.inPixels > 0) workbenchPane.current?.style.setProperty("--workbench-width", `${size.inPixels}px`)
             }}>
               <aside ref={workbenchPane} inert={!sidePane} data-workbench-full-view={fullView || undefined}
-                className={`relative flex h-full min-h-0 min-w-0 flex-col bg-background ${sidePane ? "" : "invisible"}`}
+                className={`relative flex h-full min-h-0 min-w-0 flex-col bg-background [contain:layout_style] ${sidePane ? "" : "invisible"}`}
                 style={sidePane ? undefined : { minWidth: `var(--workbench-width, ${width ?? DEFAULT_WORKBENCH_WIDTH}px)` }}
                 aria-label="Right sidebar">
                 {fullView && <SwipeIndicator />}

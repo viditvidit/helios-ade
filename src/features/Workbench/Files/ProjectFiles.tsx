@@ -2,7 +2,7 @@ import { FileViewKey, useWorkbenchViewState } from "../useWorkbenchViewState"
 import { ArrowRight01Icon, ReloadIcon, TextWrapIcon } from "@hugeicons/core-free-icons"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { useReducedMotion } from "motion/react"
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -45,9 +45,10 @@ const FileEditor = lazy(() => import("./FileEditor"))
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expanded:visible data-expanded:grid-rows-[1fr] data-expanded:opacity-100 motion-safe:[transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_ease-out,visibility_0s_180ms] motion-safe:data-expanded:delay-0"
 
-export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, filesRevision, fragment, openFile, pinned, onSaved }: {
-  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; filesRevision: number; fragment?: string; openFile: (path: string, fragment?: string) => void; pinned: boolean; onSaved?: () => void
+export const ProjectFile = memo(function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, filesRevision, fragment, tabDirectory, tabRoot, openFile, pinned, onSaved }: {
+  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; filesRevision: number; fragment?: string; tabDirectory?: string; tabRoot?: FileRoot; openFile: (path: string, fragment?: string, directory?: string, root?: FileRoot) => void; pinned: boolean; onSaved?: () => void
 }) {
+  const openRelative = useCallback((nextPath: string, nextFragment?: string) => openFile(nextPath, nextFragment, tabDirectory, tabRoot), [openFile, tabDirectory, tabRoot])
   const access = useWorkspaceAccess()
   const { dark, preferences } = usePreferences()
   const defaultEdit = preferences.fileOpenMode === "edit"
@@ -160,16 +161,16 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>
         : !data.text ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Empty file.</p>
         : <Suspense fallback={loading}>{showNotebook
-            ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openFile} />
+            ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openRelative} />
             : showPreview && delimiter ? <FileDelimited text={data.text} delimiter={delimiter} tabId={tabId} truncated={data.truncated} />
             : showPreview && html ? <iframe title={`Preview of ${path}`} sandbox="" style={{ colorScheme: dark ? "dark" : "light" }} srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}</style>${data.text}`} className="min-h-0 w-full flex-auto border-0 bg-background" />
-            : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
+            : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openRelative} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}
       {!showDiff && data?.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Showing the first {notebook && !staged ? "16 MB" : "128 KB"}.</p>}
     </div></FileViewKey.Provider>
   </>
-}
+})
 
 function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded }: {
   directory: string; folder?: string; level?: number; openFile: (path: string) => void; expanded: ReadonlySet<string>

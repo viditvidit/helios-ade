@@ -11,8 +11,9 @@ const commands = [
 
 type CommandName = typeof commands[number]["name"]
 
-export function useComposerCommands({ session, model, canRun, nativeCommands, running, edit, send, setNotice }: {
+export function useComposerCommands({ session, draft = session.draft, model, canRun, nativeCommands, running, edit, send, setNotice }: {
   session: Session
+  draft?: string
   model?: Model
   canRun: boolean
   nativeCommands: boolean
@@ -21,7 +22,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   send: SendPrompt
   setNotice: (notice?: { text: string; error?: boolean }) => void
 }) {
-  const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
+  const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(draft)
   const available = model ? commands.filter(({ name }) => {
     if (name === "fast") return model.supportsFast
     if (name === "plan") return model.capabilities?.readOnlyPlan
