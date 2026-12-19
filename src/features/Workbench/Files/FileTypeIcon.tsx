@@ -4,6 +4,7 @@ import {
   MarkdownDark, MarkdownLight, Python, RDark, RLight, ReactDark, ReactLight, Ruby, RustDark, RustLight, Sass, Svelte, SVG, Swift, TypeScript, Vue,
 } from "@ridemountainpig/svgl-react"
 import type { ComponentType, SVGProps } from "react"
+import { cn } from "@/lib/utils"
 import { Icon } from "@/components/ui/icon"
 import { usePreference } from "@/shared/PreferencesProvider"
 
@@ -85,4 +86,17 @@ export function FileTypeIcon({ path }: { path: string }) {
   return Logo
     ? <Logo className="size-3.5 shrink-0 object-contain" width={14} height={14} aria-hidden="true" focusable="false" />
     : <Icon icon={glyph} className="size-3.5 shrink-0 object-contain text-muted-foreground" size={14} />
+}
+
+/** Keeps a path on one line, truncating middle directory segments so the start of the path and filename stay visible. */
+export function FilePath({ path, id, className, mutedDir = false }: {
+  path: string; id?: string; className?: string; mutedDir?: boolean
+}) {
+  const slash = path.lastIndexOf("/")
+  const dir = slash > 0 ? path.slice(0, slash) : ""
+  const name = slash > 0 ? path.slice(slash + 1) : path
+  return <bdi dir="ltr" id={id} title={path} className={cn("flex min-w-0 items-baseline whitespace-nowrap", className)}>
+    {dir && <span className={cn("min-w-0 truncate", mutedDir && "text-muted-foreground")}>{dir}</span>}
+    <span className="max-w-full min-w-0 shrink-0 truncate">{dir && <span className={mutedDir ? "text-muted-foreground" : undefined}>/</span>}{name}</span>
+  </bdi>
 }

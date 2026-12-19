@@ -1,8 +1,8 @@
 import syntax from "@/shared/highlightCode.module.css"
-import { createContext, lazy, Suspense, useContext, useMemo } from "react"
+import { createContext, lazy, Suspense, useContext, useMemo, useRef } from "react"
 import type { Components } from "react-markdown"
 import { CopyButton } from "@/components/CopyButton"
-import { renderCodeToken } from "@/components/CodeTokens"
+import { renderCodeToken, useCodeScrollPassthrough } from "@/components/CodeTokens"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { guessCodeLanguage, highlightCode } from "@/shared/highlightCode"
 import { GenerativeUiReply, generativeUiFences } from "../GenerativeUi/send"
@@ -34,8 +34,10 @@ export const MarkdownCodeBlock: NonNullable<Components["pre"]> = ({ node, childr
 
 function CodeBlock({ text, language }: { text: string; language?: string }) {
   const streaming = useContext(StreamingReply)
+  const preRef = useRef<HTMLPreElement>(null)
+  useCodeScrollPassthrough(preRef)
   const tokens = useMemo(() => highlightCode(text, language || (streaming ? undefined : guessCodeLanguage(text))), [text, language, streaming])
-  const code = <pre className="max-h-[300px] overflow-auto rounded-sm p-2 text-[length:12px] select-text" tabIndex={0} aria-label={language ? `${language} code` : "Code block"}><code>{tokens?.map((token, index) => renderCodeToken(token, index)) ?? text}</code></pre>
+  const code = <pre ref={preRef} className="max-h-[300px] overflow-auto overscroll-y-auto rounded-sm p-2 text-[length:12px] select-text" tabIndex={0} aria-label={language ? `${language} code` : "Code block"}><code>{tokens?.map((token, index) => renderCodeToken(token, index)) ?? text}</code></pre>
   return <div data-message-code className={`my-2 min-w-0 rounded-md border border-border/30 bg-muted ${syntax.syntax}`}>
     <div className="flex items-center justify-between gap-2 px-2 pt-1">
       <span className="min-w-0 truncate text-xs text-muted-foreground">{language || "Code"}</span>

@@ -98,10 +98,13 @@ export default function FileEditor({
     setFileEditDraft(tabId, { base: current.base, text: current.base.text })
   }
 
-  function update(text: string) {
+  const update = useCallback((text: string) => {
     const current = fileEditDraft(tabId)
     if (current && current.text !== text) setFileEditDraft(tabId, { ...current, text, saved: false })
-  }
+  }, [tabId])
+
+  const saveLatest = useEffectEvent(() => void save())
+  const handleSave = useCallback(() => saveLatest(), [])
 
   function find() {
     if (delimited?.preview) {
@@ -134,7 +137,7 @@ export default function FileEditor({
       </div>}
       {draft ? delimited?.preview ? <Suspense fallback={<p className="px-2 py-1 text-xs text-muted-foreground" role="status">Opening table…</p>}>
         <FileDelimited text={draft.text} delimiter={delimited.delimiter} tabId={tabId} onChange={update} onCellEditing={value => { editingCell.current = value }} />
-      </Suspense> : <CodeEditor path={path} text={draft.text} wrap={wrap} autoFocus={explicit} viewRef={view} onSave={() => void save()} onChange={update} />
+      </Suspense> : <CodeEditor path={path} text={draft.text} wrap={wrap} autoFocus={explicit} viewRef={view} onSave={handleSave} onChange={update} />
       : !readError && <p className="px-2 py-1 text-xs text-muted-foreground" role="status">Opening file…</p>}
     </div>
     <Dialog open={!!confirmAction} onOpenChange={open => { if (!open) setConfirmAction(undefined) }}>

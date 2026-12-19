@@ -1,7 +1,7 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
@@ -150,6 +150,10 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     focusTab.current = true
     edit(current => openWorkbenchTab(current, tab))
   }
+  const openLatest = useEffectEvent(open)
+  const openLinkedFile = useCallback((path: string, fragment?: string, tabDirectory?: string, tabRoot?: FileRoot) => {
+    openLatest({ id: uid(), kind: "file", path, directory: tabDirectory, root: tabRoot, fragment })
+  }, [])
 
   // Choosing from an empty New tab fills that tab. Command or Control keeps it and opens a new one.
   function launch(tab: WorkbenchTab, event?: { metaKey: boolean; ctrlKey: boolean }) {
@@ -455,8 +459,8 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
-          trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
+        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+          trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined, source: "turn" })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
         <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
@@ -474,8 +478,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
                 status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
                 report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
                 refreshKey={owner?.revision ?? 0} filesRevision={owner?.filesRevision ?? 0}
-                fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
-                  open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
+                fragment={active === tab.id ? tab.fragment : undefined} tabDirectory={tab.directory} tabRoot={tab.root} openFile={openLinkedFile} />
             </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
           </TabsContent>
         }

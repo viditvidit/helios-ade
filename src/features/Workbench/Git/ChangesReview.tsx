@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { WorkspaceAccessContext } from "@/features/Hub"
-import { summaryOf, type FileRoot, type Session, type TurnReview } from "@/features/Sessions"
+import { summaryOf, type FileRoot, type Session, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { turnFileChanges } from "@/shared/turnFileChanges"
@@ -28,8 +28,9 @@ const sources = [
 ] as const
 type Source = typeof sources[number]["id"] | ReviewCommit
 
-export function ChangesReview({ visible, session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+export function ChangesReview({ visible, tab, session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
   visible: boolean
+  tab?: Extract<WorkbenchTab, { kind: "panel"; id: "changes" }>
   chooseLastTurn: () => void
   session?: Session
   prWritingModelId?: string
@@ -37,7 +38,7 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
   runner?: WorkspaceRunner
   activeRoot?: FileRoot
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
-  const [choice, setChoice] = useState<{ review?: TurnReview; source: Source }>()
+  const [choice, setChoice] = useState<{ tab?: object; review?: TurnReview; source: Source }>()
   // A turn still editing counts once it has recorded files, so Last turn follows the agent live; until then the previous completed turn stays.
   const last = useMemo(() => {
     const turns = visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().filter(turn => !turn.pendingAdmission && !turn.error && !turn.stopped)
@@ -72,9 +73,9 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
   useEffect(() => { if (requestedKey) setRepositoryKey(requestedKey) }, [requestedKey, prRequest])
   const repository = repositories.find(tree => fileRootKey(tree.root) === (requestedKey ?? repositoryKey))
     ?? repositories.find(tree => activeRoot && fileRootKey(tree.root) === fileRootKey(activeRoot)) ?? repositories[0]
-  const candidate = choice?.review === review ? choice?.source : undefined
-  // A question or investigation records no files, so the default view shows the checkout's live changes when there are any.
-  const defaultSource = !review && !turnFiles.length && repositories.some(tree => tree.data?.entries.some(entry => changedFiles(entry).length)) ? "uncommitted" : "turn"
+  const candidate = choice?.tab === tab && choice?.review === review ? choice?.source : undefined
+  // Top-right Changes opens on live Uncommitted changes; reply cards and explicit Last turn switches open on Last turn.
+  const defaultSource = review || tab?.source === "turn" ? "turn" : "uncommitted"
   const source = typeof candidate === "object" && (candidate.rootKey !== (repository && fileRootKey(repository.root)) || candidate.branch !== repository?.data?.branch)
     ? defaultSource : candidate ?? defaultSource
   const commit = typeof source === "object" ? source : undefined
@@ -84,7 +85,7 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
   const turnRoot = selected && session && runner?.previewRunRoot?.(session.id, selected.id)
   const turnTree = turnRoot ? trees.find(tree => sameFileRoot(tree.root, turnRoot)) : undefined
   const select = (next: Source) => {
-    setChoice({ review, source: next })
+    setChoice({ tab, review, source: next })
   }
 
   function counts(id: Source) {
@@ -112,7 +113,7 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
         </Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><WorkspaceMenu align="start" variant="project" sideOffset={4}>
           <DropdownMenu.RadioGroup value={typeof source === "string" ? source : "commit"}>
-            {sources.map(option => <DropdownMenu.RadioItem key={option.id} value={option.id} onSelect={() => { if (option.id === "turn" && review) chooseLastTurn(); select(option.id) }} className="text-xs">
+            {sources.map(option => <DropdownMenu.RadioItem key={option.id} value={option.id} onSelect={() => { if (option.id === "turn" && review) chooseLastTurn(); else select(option.id) }} className="text-xs">
               <Icon icon={option.icon} size={14} />{option.label}{counts(option.id)}
               <DropdownMenu.ItemIndicator className="ms-auto"><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>)}
@@ -126,7 +127,7 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
           </DropdownMenu.Sub>
         </WorkspaceMenu></DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {!!repositories.length && <GitMenu side="bottom" trees={trees} activeTree={repository} onRepository={tree => { setRepositoryKey(fileRootKey(tree.root)); if (commit) select("turn") }} checkoutInUse={runner?.checkoutInUse} />}
+      {!!repositories.length && <GitMenu side="bottom" trees={trees} activeTree={repository} onRepository={tree => { setRepositoryKey(fileRootKey(tree.root)); if (commit) select(defaultSource) }} checkoutInUse={runner?.checkoutInUse} />}
       <div className="ms-auto flex items-center gap-0.5">
         {find.control}
         <IconButton size="icon-xs" label="Wrap lines" title="Wrap lines" aria-pressed={wrap} className="aria-pressed:bg-accent" onClick={() => setWrap(!wrap)}><Icon icon={TextWrapIcon} /></IconButton>

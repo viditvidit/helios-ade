@@ -262,8 +262,11 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       current = next
     }
     rendered.current = { text: value, tokenDeps }
+    const previousChips = chipHosts.current
+    const chipsChanged = mentions.length !== previousChips.length || mentions.some((entry, index) =>
+      entry.host !== previousChips[index]?.host || entry.mention.token !== previousChips[index]?.mention.token)
     chipHosts.current = mentions
-    setChips(mentions)
+    if (chipsChanged) setChips(mentions)
     const arrow = repairArrow.current
     repairArrow.current = undefined
     if (caret === undefined || document.activeElement !== editor) return

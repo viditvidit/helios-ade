@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils"
 import syntax from "@/shared/highlightCode.module.css"
 import { useFileScroll } from "../useWorkbenchViewState"
-import { useLayoutEffect, useRef } from "react"
+import { memo, useLayoutEffect, useRef } from "react"
 import type { CSSProperties, ReactNode } from "react"
 
 /** The scrolling review pane in Last turn, commit, and Changes reviews. */
@@ -17,7 +17,7 @@ export function markMatch(text: string, match?: SourceMatch, offset = 0) {
   return <>{text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}</>
 }
 
-export function CodeLines({ lines, view = "source", viewer = false, label, wrap, match, renderLine }: {
+export const CodeLines = memo(function CodeLines({ lines, view = "source", viewer = false, label, wrap, match, renderLine }: {
   lines: CodeLine[]
   view?: "source" | "diff"
   viewer?: boolean
@@ -71,7 +71,7 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
   const largest = lines.reduce((highest, line) => Math.max(highest, line.number ?? 0), 0)
   const gutter = Math.max(2, String(largest).length)
   let offset = 0
-  return <div ref={viewport} className={`select-text font-mono text-[length:12px]/[1.65] [tab-size:4] data-viewer:min-h-0 data-viewer:flex-auto data-viewer:overflow-auto data-viewer:overscroll-contain data-viewer:bg-background data-viewer:py-2 data-diff:max-w-full data-diff:bg-card! [&_mark]:rounded-[2px] [&_mark]:bg-accent [&_mark]:text-inherit ${!wrap && view === "diff" ? "overflow-x-auto overflow-y-hidden" : ""} ${syntax.syntax}`} data-viewer={viewer || undefined} data-diff={view === "diff" || undefined} style={{ "--code-gutter": `calc(${gutter}ch + 18px)` } as CSSProperties}
+  return <div ref={viewport} className={`select-text font-mono text-[length:12px]/[1.65] [tab-size:4] data-viewer:min-h-0 data-viewer:flex-auto data-viewer:overflow-auto data-viewer:overscroll-contain data-viewer:bg-background data-viewer:py-2 data-viewer:[contain:layout_style_paint] data-diff:max-w-full data-diff:bg-card! [&_mark]:rounded-[2px] [&_mark]:bg-accent [&_mark]:text-inherit ${!wrap && view === "diff" ? "overflow-x-auto overflow-y-hidden" : ""} ${syntax.syntax}`} data-viewer={viewer || undefined} data-diff={view === "diff" || undefined} style={{ "--code-gutter": `calc(${gutter}ch + 18px)` } as CSSProperties}
     data-wrap={wrap || undefined} tabIndex={0} role="region" aria-label={label}>
     <code className={cn("block bg-inherit [font:inherit]", wrap ? "w-full min-w-0" : "min-w-max")}>{lines.map((line, index) => {
       const start = offset
@@ -79,7 +79,7 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
       const hit = match && match.end > start && match.start < offset - 1
         ? { start: match.start - start, end: match.end - start }
         : undefined
-      if (line.kind === "gap") return <span key={index} className="mx-2 my-1.5 block rounded-md bg-muted px-2.5 py-1 font-sans text-xs text-muted-foreground">{markMatch(line.text, hit)}</span>
+      if (line.kind === "gap") return <span key={index} className="block border-y border-border/25 bg-muted/20 py-0.5 font-sans text-[11px] text-muted-foreground/75 select-none first:border-t-0 last:border-b-0"><span className={cn("inline-block px-3", !wrap && "sticky start-0")}>{markMatch(line.text, hit)}</span></span>
       return <span key={index} className={cn("grid min-h-[1lh] grid-cols-[var(--code-gutter)_minmax(0,1fr)] bg-inherit",
         view === "diff" && line.kind === "insert" && "bg-(--success-background)",
         view === "diff" && line.kind === "delete" && "bg-(--destructive-background)",
@@ -94,4 +94,4 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
       </span>
     })}</code>
   </div>
-}
+})

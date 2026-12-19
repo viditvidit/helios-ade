@@ -10,7 +10,7 @@ import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDispla
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { MessageFiles } from "./Transcript/MessageText"
@@ -304,7 +304,75 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     if (chatId !== session.id || !canAttach || sourceOnly) return "The original chat cannot accept attachments right now."
     return attachments.add([file])
   })
-  const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
+  // Keep typing local to the chat pane so keystrokes don't re-render Desktop, the sidebar, or open workbench files.
+  const [localDraft, setLocalDraft] = useState<{ id: string; text: string; base: string }>(() => ({
+    id: session.id, text: session.draft, base: session.draft,
+  }))
+  const pendingDraft = useRef<{ id: string; text: string; timer: number } | undefined>(undefined)
+  const flushedDraft = useRef<{ id: string; text: string } | undefined>(undefined)
+  const latestEdit = useRef(edit)
+  useLayoutEffect(() => { latestEdit.current = edit })
+  const matchesFlush = flushedDraft.current?.id === session.id && flushedDraft.current.text === session.draft
+  const draft = localDraft.id === session.id && (localDraft.base === session.draft || matchesFlush) ? localDraft.text : session.draft
+  const latestDraft = useRef(draft)
+  useLayoutEffect(() => { latestDraft.current = draft })
+  useEffect(() => {
+    if (localDraft.id === session.id && localDraft.base === session.draft) return
+    if (flushedDraft.current?.id === session.id && flushedDraft.current.text === session.draft) {
+      flushedDraft.current = undefined
+      setLocalDraft(current => current.id === session.id ? { ...current, base: session.draft } : { id: session.id, text: session.draft, base: session.draft })
+      return
+    }
+    if (pendingDraft.current?.id === session.id) {
+      window.clearTimeout(pendingDraft.current.timer)
+      pendingDraft.current = undefined
+    }
+    setLocalDraft({ id: session.id, text: session.draft, base: session.draft })
+  }, [session.id, session.draft, localDraft.id, localDraft.base])
+  const cancelPendingDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pendingDraft.current = undefined
+  }, [])
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pendingDraft.current = undefined
+    flushedDraft.current = { id: pending.id, text: pending.text }
+    latestEdit.current(current => current.draft === pending.text ? {} : { draft: pending.text })
+  }, [])
+  const setDraftImmediate = useCallback((next: string) => {
+    cancelPendingDraft()
+    flushedDraft.current = { id: session.id, text: next }
+    setLocalDraft({ id: session.id, text: next, base: session.draft })
+  }, [cancelPendingDraft, session.id, session.draft])
+  const updateDraft = useCallback((next: string) => {
+    setComposerNotice(undefined)
+    setLocalDraft({ id: session.id, text: next, base: session.draft })
+    cancelPendingDraft()
+    // ponytail: 300ms debounce avoids Desktop re-renders per keystroke; blur, send, and unmount flush immediately.
+    const timer = window.setTimeout(() => flushDraft(), 300)
+    pendingDraft.current = { id: session.id, text: next, timer }
+  }, [cancelPendingDraft, flushDraft, session.id, session.draft])
+  const editComposer = useCallback((update: Partial<Session>) => {
+    if ("draft" in update && update.draft !== undefined) setDraftImmediate(update.draft)
+    edit(update)
+  }, [edit, setDraftImmediate])
+  const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary) => {
+    if (keepDraft || (mode && !operation)) flushDraft()
+    else setDraftImmediate("")
+    return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary)
+  }, [flushDraft, send, setDraftImmediate])
+  useEffect(() => {
+    window.addEventListener("pagehide", flushDraft)
+    return () => {
+      window.removeEventListener("pagehide", flushDraft)
+      flushDraft()
+    }
+  }, [flushDraft, session.id])
+  const commands = useComposerCommands({ session, draft, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit: editComposer, send: sendPrompt, setNotice: setComposerNotice,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -312,26 +380,26 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const [dragging, setDragging] = useState(false)
   const currentComputerId = commandComputer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
   // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
-  const prompt = files.length ? session.draft : nativeCommandPrompt(session.draft)
+  const prompt = files.length ? draft : nativeCommandPrompt(draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
     name: "side", description: "Open a side chat", group: "Helios", select: () => {
-      edit({ draft: "" })
+      editComposer({ draft: "" })
       createSideChat(memberModel ?? models[0]?.id)
     },
   } : undefined
-  const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
+  const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
     : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
-    compareModelIds.length >= 2 && compareModelIds.length <= 4 && (session.draft.trim() || files.length))
+    compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
-    (submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(session.draft.trim() || files.length)))
+    (submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(draft.trim() || files.length)))
   // A side chat opened by Ask sends its question once it can run.
   useEffect(() => {
-    if (!session.autoSend || !canSend || !session.draft.trim()) return
+    if (!session.autoSend || !canSend || !draft.trim()) return
     edit({ autoSend: false })
-    void send(prompt, undefined, undefined, false, undefined).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
-  }, [session.autoSend, canSend, session.draft, prompt, edit, send])
+    void sendPrompt(prompt, undefined, undefined, false, undefined).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+  }, [session.autoSend, canSend, draft, prompt, edit, sendPrompt])
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
   const skillComputer = commandComputer?.id
@@ -375,7 +443,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const prWork = preferences.chatGitWork[session.id]
   const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
   const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && commandComputer?.projectId ? async () => {
-    edit({ draft: "" })
+    editComposer({ draft: "" })
     const { repo, number } = watchedRef
     try {
       await runner.readGitHub!({ projectId: commandComputer.projectId!, threadId: session.id, hostId: prWork.computerId, directory: prWork.directory, write: { kind: "watch", repo: repo!, number, enabled: true } })
@@ -384,9 +452,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
     delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
-    compare: canCompare && !compareActive ? () => { edit({ draft: "" }); setCompareActive(true) } : undefined,
+    compare: canCompare && !compareActive ? () => { editComposer({ draft: "" }); setCompareActive(true) } : undefined,
     device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
-    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { edit({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
+    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { editComposer({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
     watch: !childTask && !sideChat && watchPr ? () => void watchPr() : undefined,
   })]
   // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
@@ -427,7 +495,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     : undefined
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
-  const showResume = !running && !session.draft.trim() && !files.length
+  const showResume = !running && !draft.trim() && !files.length
   const heldTasks = lastTurn ? childTasks.filter(task => task.continuation === "held" && task.result !== undefined &&
     (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot) : []
   const resumableTasks = showResume ? heldTasks.filter(task => pausedThisSession(task.id)) : []
@@ -454,7 +522,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   }
   function resumeResponse(turnId: string) {
     setComposerNotice(undefined)
-    void send("", undefined, undefined, true, undefined, turnId).catch(error => {
+    void sendPrompt("", undefined, undefined, true, undefined, turnId).catch(error => {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     })
   }
@@ -466,7 +534,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       return
     }
     setComposerNotice(undefined)
-    const draft = session.draft
+    const submitted = draft
     const id = crypto.randomUUID()
     setSendingFollowUp(true)
     try {
@@ -477,7 +545,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       await flushScratchpads?.(followUp)
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp, attachments: files.length ? files : undefined })
       else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings, files.length ? files : undefined)
-      edit(current => current.draft === draft ? { draft: "", draftAttachments: undefined } : {})
+      if (latestDraft.current === submitted) {
+        setDraftImmediate("")
+        edit(current => current.draft === submitted || current.draft === session.draft ? { draft: "", draftAttachments: undefined } : {})
+      }
     } catch (error) {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally { setSendingFollowUp(false) }
@@ -485,12 +556,14 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
 
   async function restoreQueuedFollowUp(prompt: string, withdraw: () => Promise<void>, restored?: ChatAttachment[]) {
     if (sendingFollowUp || attachments.busy) throw new Error("Wait for the composer to finish its current action.")
-    if (session.draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
+    if (draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
 
     setSendingFollowUp(true)
     try {
       await withdraw()
-      edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${prompt}` : prompt, ...(restored?.length ? { draftAttachments: restored } : {}) }))
+      const next = latestDraft.current.trim() ? `${latestDraft.current}\n\n${prompt}` : prompt
+      setDraftImmediate(next)
+      edit({ draft: next, ...(restored?.length ? { draftAttachments: restored } : {}) })
       setComposerNotice(undefined)
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
     } finally { setSendingFollowUp(false) }
@@ -559,7 +632,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }), item.attachments)} />}
     </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
-      <form ref={form} className="@container/composer" aria-label="Prompt composer" onDragEnter={event => {
+      <form ref={form} className="@container/composer" aria-label="Prompt composer" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) flushDraft()
+      }} onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
         event.preventDefault()
         dragDepth.current++
@@ -585,11 +660,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         if (submitSide) sideCommand?.select()
         else if (!comparing && commands.submit) commands.submit()
         else if (comparing && canSendCompare && sendCompare) {
+          setDraftImmediate("")
           void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
             .then(() => setCompareActive(false))
             .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
         } else if (comparing) return
-        else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
+        else if (canSend) void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined)
         else if (running) void submitFollowUp(primaryFollowUp)
       }}>
         <input ref={picker} type="file" hidden multiple accept={attachmentAccept} aria-label="Select attachments" onChange={event => {
@@ -608,9 +684,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
-          value={session.draft} readOnly={sendingFollowUp}
+          value={draft} readOnly={sendingFollowUp}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
-          change={draft => { setComposerNotice(undefined); edit({ draft }) }}
+          change={updateDraft}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.altKey || composing) return
@@ -619,7 +695,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             if (event.shiftKey) {
               if (!modified || !empty || sideChat || running || !canSend || !canSubmit || commands.submit) return
               event.preventDefault()
-              if (!event.repeat) void send(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+              if (!event.repeat) void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
               return
             }
             if (running && modified && !comparing) {
@@ -648,7 +724,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
           {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
-            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />}
+            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? sendPrompt : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
@@ -713,11 +789,13 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   // Generative UI clicks send like the composer when idle; during a run they become a draft to queue or steer.
   const sendFromUi = session.importInfo || !runner ? undefined : (message: string) => {
     setComposerNotice(undefined)
-    if (canRun && !session.draft.trim() && !files.length) {
-      void send(message, undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+    if (canRun && !latestDraft.current.trim() && !files.length) {
+      void sendPrompt(message, undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
       return
     }
-    edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${message}` : message }))
+    const next = latestDraft.current.trim() ? `${latestDraft.current}\n\n${message}` : message
+    setDraftImmediate(next)
+    edit({ draft: next })
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
   }
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.

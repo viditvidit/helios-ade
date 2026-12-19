@@ -94,6 +94,10 @@
     font-size: 13px;
   }
 
+  :where(*) {
+    overscroll-behavior: none;
+  }
+
   :where(button, a[href], summary, select, input[type="button"], input[type="submit"],
     input[type="reset"], input[type="checkbox"], input[type="radio"],
     [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"],
@@ -107,11 +111,6 @@ body,
 #root {
   height: 100%;
   overflow: hidden;
-  overscroll-behavior: none;
-}
-
-/* Stop elastic scrolling and scroll chaining in every app-owned scroll container. */
-:where(*) {
   overscroll-behavior: none;
 }
 

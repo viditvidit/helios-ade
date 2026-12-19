@@ -4,7 +4,7 @@ import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { useFileScroll } from "../useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
-import { useLayoutEffect, useMemo, useRef } from "react"
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react"
 import type { ComponentPropsWithoutRef, RefObject } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
@@ -31,12 +31,12 @@ function splitTokens(tokens: CodeNode[]) {
   return lines
 }
 
-export function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
+export const FileSource = memo(function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
   const lines = useMemo(() => text.split("\n").map((text, index) => ({ text, number: index + 1 })), [text])
   return <HighlightedCodeLines lines={lines} grammar={grammar} viewer label="File source" wrap={wrap} match={match} />
-}
+})
 
-export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<ComponentPropsWithoutRef<typeof CodeLines>, "renderLine"> & {
+export const HighlightedCodeLines = memo(function HighlightedCodeLines({ grammar, diff, ...props }: Omit<ComponentPropsWithoutRef<typeof CodeLines>, "renderLine"> & {
   grammar?: string
   diff?: boolean
 }) {
@@ -63,7 +63,7 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
     return result
   }, [diff, grammar, lines])
 
-  return <CodeLines {...props} renderLine={(index, match) => {
+  const renderLine = useCallback((index: number, match?: SourceMatch) => {
     const lineTokens = tokens.get(index)
     if (!lineTokens) return
     const line: CodeLine = lines[index]
@@ -74,8 +74,10 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
       offset += token.text.length
       return <span key={index} className={token.classes}>{markMatch(token.text, match, start)}</span>
     })}</>
-  }} />
-}
+  }, [diff, lines, tokens])
+
+  return <CodeLines {...props} renderLine={renderLine} />
+})
 
 const markdownComponents = markdownCodeComponents
 
