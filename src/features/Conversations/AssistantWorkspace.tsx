@@ -6,7 +6,7 @@ import { requestPullRequest } from "@/features/Workbench"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type AgentCommand, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
@@ -314,7 +314,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
   const prompt = files.length ? session.draft : nativeCommandPrompt(session.draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
-    name: "side", description: "Open a side chat", select: () => {
+    name: "side", description: "Open a side chat", group: "Helios", select: () => {
       edit({ draft: "" })
       createSideChat(memberModel ?? models[0]?.id)
     },
@@ -345,13 +345,29 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const loadScratchpads = useCallback(() => listScratchpads!(skillProject!), [listScratchpads, skillProject])
   const flushScratchpads = useContext(FlushScratchpads)
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject, nativeSkills), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject, nativeSkills])
+  const [, setCommandRevision] = useState(0)
+  const latestSessionCommands = useRef<AgentCommand[] | undefined>(undefined)
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+    : undefined
+  latestSessionCommands.current = sessionCommands
+  // Refresh the slash menu immediately if a live session publishes available_commands_update.
+  useEffect(() => {
+    if (!native || !commandModel || !runner?.subscribe || !runner.commandsFor) return
+    return runner.subscribe(() => {
+      const next = runner.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+      if (next !== latestSessionCommands.current) setCommandRevision(revision => revision + 1)
+    })
+  }, [native, runner, directory, session.id, commandModel, session.participantId, commandComputer])
+  const agentGroup = commandModel
+    ? participantDisplayLabel(commandModel.providerKind === "acp" ? commandModel.provider : undefined, commandModel.providerKind)
     : undefined
   const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
     ? [antigravityPlanCommand, ...agentCommands] : agentCommands
-  const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
+  const availableCommands = native
+    ? providerCommands.map(command => ({ ...command, native: true, group: agentGroup }))
+    : providerCommands.map(command => ({ ...command, group: agentGroup }))
   const prWork = preferences.chatGitWork[session.id]
   const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
   const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && commandComputer?.projectId ? async () => {
@@ -584,7 +600,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} models={compareModels} chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} agentLabel={agentGroup} models={compareModels} chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
