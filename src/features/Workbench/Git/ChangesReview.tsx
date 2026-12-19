@@ -12,6 +12,7 @@ import { turnFileChanges } from "@/shared/turnFileChanges"
 import { IconButton } from "@/components/IconButton"
 import { ReviewDiff, ReviewFindContext, useReviewFind } from "./ReviewFind"
 import { CommitActions } from "./CommitActions"
+import { pendingPullRequest, usePullRequestRequests } from "./pullRequestRequests"
 import { fileRootKey, sameFileRoot } from "../projectRoots"
 import { Changes, changedFiles } from "./Changes"
 import { CommitMenuItems, useCommitFiles, type ReviewCommit } from "./CommitReview"
@@ -64,7 +65,12 @@ export function ChangesReview({ visible, session, prWritingModelId, review, runn
   }, [stableTrees, visible])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
-  const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
+  // `/pr` selects the chat's checkout so its Git action, and no other repository, picks up the request.
+  const prRequest = usePullRequestRequests()
+  const requestedRoot = session && pendingPullRequest(session.id)
+  const requestedKey = requestedRoot && repositories.some(tree => sameFileRoot(tree.root, requestedRoot)) ? fileRootKey(requestedRoot) : undefined
+  useEffect(() => { if (requestedKey) setRepositoryKey(requestedKey) }, [requestedKey, prRequest])
+  const repository = repositories.find(tree => fileRootKey(tree.root) === (requestedKey ?? repositoryKey))
     ?? repositories.find(tree => activeRoot && fileRootKey(tree.root) === fileRootKey(activeRoot)) ?? repositories[0]
   const candidate = choice?.review === review ? choice?.source : undefined
   // A question or investigation records no files, so the default view shows the checkout's live changes when there are any.

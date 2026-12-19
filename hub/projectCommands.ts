@@ -9,10 +9,14 @@ const maxCommands = 50
 
 /** Reads a checkout's project commands. A missing folder means none; the files are prompt text and are never run. */
 export function projectCommands(checkout: string): ProjectCommand[] {
-  let folder: string
-  try { folder = realpathSync(join(checkout, ".helios", "commands")) } catch { return [] }
-  if (!folder.startsWith(realpathSync(checkout) + "/")) return []
-  return readdirSync(folder).filter(file => /^[\w-]{1,80}\.md$/.test(file)).sort().slice(0, maxCommands).flatMap(file => {
+  let folder: string, files: string[]
+  // An unreadable folder, or a file where the folder should be, means no commands rather than a failed turn.
+  try {
+    folder = realpathSync(join(checkout, ".helios", "commands"))
+    if (!folder.startsWith(realpathSync(checkout) + "/")) return []
+    files = readdirSync(folder)
+  } catch { return [] }
+  return files.filter(file => /^[\w-]{1,80}\.md$/.test(file)).sort().slice(0, maxCommands).flatMap(file => {
     const path = join(folder, file)
     try {
       const stat = statSync(path)

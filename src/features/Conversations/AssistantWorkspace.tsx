@@ -368,6 +368,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const availableCommands = native
     ? providerCommands.map(command => ({ ...command, native: true, group: agentGroup }))
     : providerCommands.map(command => ({ ...command, group: agentGroup }))
+  // `/pr` acts on the chat's own worktree when it has one, otherwise on the checkout the next turn uses.
+  const chatTree = runner?.chatWorktree?.(session.id)
+  const prRoot = chatTree?.state === "ready" ? { computerId: chatTree.computerId, directory: chatTree.directory }
+    : commandComputer?.directory ? { computerId: commandComputer.id, directory: commandComputer.directory } : undefined
   const prWork = preferences.chatGitWork[session.id]
   const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
   const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && commandComputer?.projectId ? async () => {
@@ -382,7 +386,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
     compare: canCompare && !compareActive ? () => { edit({ draft: "" }); setCompareActive(true) } : undefined,
     device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
-    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest ? () => { edit({ draft: "" }); requestPullRequest(session.id); reviewChanges() } : undefined,
+    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { edit({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
     watch: !childTask && !sideChat && watchPr ? () => void watchPr() : undefined,
   })]
   // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.

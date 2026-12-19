@@ -116,11 +116,11 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
     setFeedback(chosen.push ? "Committed and pushed." : chosen.commit ? "Committed staged changes." : "Branch created.")
   }
 
-  // `/pr` from the chat runs Commit, Push & Create PR here once the checkout and its branches have loaded, showing progress in the popover.
+  // `/pr` from the chat runs Commit, Push & Create PR here, only on the checkout it named, once the checkout and its branches have loaded.
   const prRequest = usePullRequestRequests()
   const branchesRead = Boolean(remotes.data || remotes.error)
   useEffect(() => {
-    if (!threadId || !tree.data || tree.busy || !branchesRead || !takePullRequest(threadId)) return
+    if (!threadId || !tree.data || tree.busy || !branchesRead || !takePullRequest(threadId, tree.root)) return
     // With nothing to commit, the committed branch goes straight to a pull request.
     const chosen = tree.data.entries.length ? actions[2] : createPr
     setAction(chosen); setOpenedBranch(branch); setOpen(true)
