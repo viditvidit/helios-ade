@@ -17,6 +17,7 @@ import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
 import { modelCommand } from "../src/shared/heliosCommands.ts"
 import { modelCommandContext } from "./modelCommandContext.ts"
+import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
@@ -1150,11 +1151,19 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)
     const projectId = thread ? String(thread.project_id) : this.store.registeredProjectId(input.projectId, input.projectDirectory)
     if (!projectId) throw new Error("Open a registered project before loading skills")
-    const plugins = this.projectSkills(projectId)
-    // Only Codex lists native skills. Plugin skills reach every agent through the context bridge.
+    const plugins = [...this.localProjectCommands(input, projectId), ...this.projectSkills(projectId)]
+    // Only Codex lists native skills. Plugin skills and project commands reach every agent through the hub.
     if (input.native === false) return plugins
     try { return [...await this.nativeSkills(input, projectId), ...plugins] }
     catch (error) { if (plugins.length) return plugins; throw error }
+  }
+  /** Project commands from `.helios/commands` in the chat's checkout on this computer. */
+  private localProjectCommands(input: { threadId: string; computerId?: string; projectFolder?: string }, projectId: string) {
+    if (input.computerId && input.computerId !== "local") return []
+    const own = this.delegatedWorkspace(input.threadId) ?? this.chatWorktree(input.threadId)
+    let checkout: string
+    try { checkout = own?.computerId === "local" && own.directory ? own.directory : this.store.projectFolder(projectId, "local", input.projectFolder) } catch { return [] }
+    return projectCommands(checkout).map(({ name, description }) => ({ name, description: `Project command · ${description}` }))
   }
   private async nativeSkills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }, projectId: string) {
     const projectFolder = (hostId: string) => this.store.projectFolder(projectId, hostId, input.projectFolder)
@@ -1389,6 +1398,8 @@ export class Runtime {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
     const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
+      run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
+        projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
       run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
         { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`

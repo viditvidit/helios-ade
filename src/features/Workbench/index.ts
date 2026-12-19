@@ -1,5 +1,6 @@
 export { Workbench } from "./Workbench"
 export { GitMenu } from "./Git/GitMenu"
+export { requestPullRequest } from "./Git/pullRequestRequests"
 export { resolveBrowserAddress } from "./Browser/browserAddress"
 export { closeBrowser, discardBrowser, hideWindowBrowsers } from "./Browser/BrowserPane"
 export { clearHistory as clearBrowserHistory } from "./Browser/browserHistory"

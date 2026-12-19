@@ -2298,6 +2298,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
+                      chooseComputer={mainDelegation ? undefined : computer => setSelection({ projectId, computer })}
                       onCloseSideChat={discardEmptySideChat}
                       scratchpads={scratchpads}
                       onDeleteScratchpad={async id => {
