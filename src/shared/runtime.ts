@@ -27,7 +27,16 @@ export function participantDisplayLabel(name?: string, provider?: ProviderKind) 
 }
 
 export type AgentMode = { id: string; name: string }
-export type AgentCommand = { name: string; description: string }
+export type AgentCommand = { name: string; description: string; hint?: string }
+export const agentCommandName = /^[\w-](?:[\w.:-]{0,78}[\w-])?$/
+export function leadingSlashCommand(prompt: string): { name: string; text: string } | undefined {
+  const trimmed = prompt.trimStart()
+  // Dotted or namespaced commands only dispatch natively when inserted by the picker (`/$`), so typed paths like `/a.b` stay normal prompts.
+  const marked = /^\/\$([\w-](?:[\w.:-]{0,78}[\w-])?)(?=\s|$)/.exec(trimmed)
+  if (marked) return { name: marked[1], text: "/" + trimmed.slice(2) }
+  const plain = /^\/([\w-]{1,80})(?=\s|$)/.exec(trimmed)
+  if (plain) return { name: plain[1], text: trimmed }
+}
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { autoReview?: boolean; readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; currentMode?: string; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[] }

@@ -15,6 +15,9 @@ import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivi
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
+import { modelCommand } from "../src/shared/heliosCommands.ts"
+import { modelCommandContext } from "./modelCommandContext.ts"
+import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
@@ -56,7 +59,7 @@ import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
@@ -916,10 +919,10 @@ export class Runtime {
             account.acpAuthMethods = authMethods
           }
           await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
-          if (account.providerKind === "acp") await agent.waitForCatalog()
           // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
           // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
           if (subscription) await agent.claudeUsage(8_000).catch(() => {})
+          await agent.waitForCatalog(1_500, account.providerKind !== "acp")
           return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
@@ -1148,11 +1151,19 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)
     const projectId = thread ? String(thread.project_id) : this.store.registeredProjectId(input.projectId, input.projectDirectory)
     if (!projectId) throw new Error("Open a registered project before loading skills")
-    const plugins = this.projectSkills(projectId)
-    // Only Codex lists native skills. Plugin skills reach every agent through the context bridge.
+    const plugins = [...this.localProjectCommands(input, projectId), ...this.projectSkills(projectId)]
+    // Only Codex lists native skills. Plugin skills and project commands reach every agent through the hub.
     if (input.native === false) return plugins
     try { return [...await this.nativeSkills(input, projectId), ...plugins] }
     catch (error) { if (plugins.length) return plugins; throw error }
+  }
+  /** Project commands from `.helios/commands` in the chat's checkout on this computer. */
+  private localProjectCommands(input: { threadId: string; computerId?: string; projectFolder?: string }, projectId: string) {
+    if (input.computerId && input.computerId !== "local") return []
+    const own = this.delegatedWorkspace(input.threadId) ?? this.chatWorktree(input.threadId)
+    let checkout: string
+    try { checkout = own?.computerId === "local" && own.directory ? own.directory : this.store.projectFolder(projectId, "local", input.projectFolder) } catch { return [] }
+    return projectCommands(checkout).map(({ name, description }) => ({ name, description: `Project command · ${description}` }))
   }
   private async nativeSkills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }, projectId: string) {
     const projectFolder = (hostId: string) => this.store.projectFolder(projectId, hostId, input.projectFolder)
@@ -1386,7 +1397,11 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
-    const plugins = [this.pluginContext(run), this.delegationContext(run)].filter(Boolean).join("\n")
+    const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
+      run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
+        projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
+      run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
+        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
@@ -1549,8 +1564,10 @@ export class Runtime {
       run.turn.reasoningEffort = account.providerKind === "acp" ? agent.reasoningOptions.defaultReasoningEffort
         : run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       const input = run.resumeInput ?? run.request
-      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
-      if (account.providerKind === "acp" && commandName && agent.commands === undefined) await agent.waitForCatalog()
+      const trimmedPrompt = input.prompt.trimStart()
+      const command = !input.attachments?.length || !trimmedPrompt.startsWith("/$") ? leadingSlashCommand(trimmedPrompt) : undefined
+      const commandName = command?.name
+      if (commandName && agent.commands === undefined) await agent.waitForCatalog(1_500, true)
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.turn.commands = agent.commands
       const advertised = agent.commands ?? (commandName && !run.assignmentId
@@ -1558,7 +1575,7 @@ export class Runtime {
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !modelCommand(input.prompt) && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
@@ -1568,7 +1585,7 @@ export class Runtime {
       const omittedPadImages = !nativeCommand && !agent.capabilities.images && run.scratchpadImages?.length
         ? `[Note: ${run.scratchpadImages.length} scratchpad image(s) omitted because this agent does not accept image inputs.]` : ""
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
-      const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
+      const prompt = nativeCommand ? [{ type: "text", text: command!.text }] : [
         { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
       if (!captureRoots.some(overlapping)) {
@@ -1577,6 +1594,7 @@ export class Runtime {
         if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
       }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.turn.commands = agent.commands
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)

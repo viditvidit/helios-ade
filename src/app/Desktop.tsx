@@ -57,11 +57,11 @@ import { useSplitChatDrag } from "./useSplitChatDrag"
 import { useSideChatRoute } from "./useSideChatRoute"
 import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
-import type { ComposerOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
+import type { ComposerOperation, Mode, Model, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
-import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
+import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ModelMentionCatalog, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, summaryOf, uid, workbenchTabs,
@@ -92,6 +92,7 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon, splitView: LayoutRightIcon, focusPrimaryPane: BubbleChatIcon, focusSecondaryPane: BubbleChatIcon, navigateBack: ArrowLeft01Icon, navigateForward: ArrowRight01Icon }
 
 const emptyDelegations: readonly DelegationView[] = []
+const noModels: readonly Model[] = []
 
 const appearanceModes = [
   { value: "light", label: "Light mode", icon: Sun01Icon, keywords: ["bright", "day"] },
@@ -2278,7 +2279,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                 {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
                 {!workbenchHeader && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory
-                  ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ModelMentionCatalog.Provider value={runner?.models ?? noModels}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
@@ -2297,6 +2298,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
+                      chooseComputer={mainDelegation ? undefined : computer => setSelection({ projectId, computer })}
                       onCloseSideChat={discardEmptySideChat}
                       scratchpads={scratchpads}
                       onDeleteScratchpad={async id => {
@@ -2331,7 +2333,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       judgeCompare={runner?.delegations?.judgePrompt ? (groupId, modelId) => judgeCompare(session, groupId, modelId) : undefined}
                       editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => stopChat(session)}
                       showChanges={showChanges}
-                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ChatMentionCatalog.Provider>
+                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ModelMentionCatalog.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
                         <div className="flex flex-1 flex-col items-center px-5 pt-16 pb-8">

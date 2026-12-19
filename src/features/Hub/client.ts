@@ -185,11 +185,11 @@ export class HubClient implements WorkspaceRunner {
     const host = accountDevice(account)?.hostId ?? "local"
     if (computer?.available === false || (computer?.id ?? "local") !== host) return
     const child = this.delegations.views().find(task => task.child.id === threadId)
-    const checkout = child?.directory ?? computer?.directory ?? (host === "local" ? directory : undefined)
+    const checkout = child?.directory ?? this.chatWorktree(threadId)?.directory ?? computer?.directory ?? (host === "local" ? directory : undefined)
     if (!checkout) return
     const matches = this.chatRuns(threadId).filter(run => run.accountId === account &&
       (!participantId || run.participantId === participantId) && !run.assignmentId && run.nativeThreadId &&
-      (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
+      (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? run.projectDirectory ?? directory) === checkout).reverse()
     const latest = matches[0]
     return latest && matches.find(run => run.participantId === latest.participantId &&
       run.nativeThreadId === latest.nativeThreadId && run.commands !== undefined)?.commands

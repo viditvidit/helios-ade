@@ -1,11 +1,12 @@
 import type { TurnReview } from "@/features/Sessions"
 import { PreviewLinks } from "@/shared/previewLinks"
 import { GitHubLinks } from "@/shared/githubLinks"
-import type { GitHubRef } from "@/shared/github"
+import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { requestPullRequest } from "@/features/Workbench"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type AgentCommand, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
@@ -51,6 +52,7 @@ import type { ChatAttachment } from "@/shared/chatAttachments"
 import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
+import { heliosMenuCommands } from "./Composer/heliosCommands"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
@@ -108,12 +110,14 @@ type Props = {
   stop: () => void
   reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
+  /** Switches this chat's next turn to another computer, as the dock's computer selector does. */
+  chooseComputer?: (computer: import("@/shared/hosts").WorkspaceComputer) => void
   isSideChat?: boolean
   splitPane?: boolean
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
+export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -378,7 +382,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
   const prompt = files.length ? draft : nativeCommandPrompt(draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
-    name: "side", description: "Open a side chat", select: () => {
+    name: "side", description: "Open a side chat", group: "Helios", select: () => {
       editComposer({ draft: "" })
       createSideChat(memberModel ?? models[0]?.id)
     },
@@ -409,14 +413,52 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const loadScratchpads = useCallback(() => listScratchpads!(skillProject!), [listScratchpads, skillProject])
   const flushScratchpads = useContext(FlushScratchpads)
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject, nativeSkills), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject, nativeSkills])
+  const [, setCommandRevision] = useState(0)
+  const latestSessionCommands = useRef<AgentCommand[] | undefined>(undefined)
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+    : undefined
+  latestSessionCommands.current = sessionCommands
+  // Refresh the slash menu immediately if a live session publishes available_commands_update.
+  useEffect(() => {
+    if (!native || !commandModel || !runner?.subscribe || !runner.commandsFor) return
+    return runner.subscribe(() => {
+      const next = runner.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+      if (next !== latestSessionCommands.current) setCommandRevision(revision => revision + 1)
+    })
+  }, [native, runner, directory, session.id, commandModel, session.participantId, commandComputer])
+  const agentGroup = commandModel
+    ? participantDisplayLabel(commandModel.providerKind === "acp" ? commandModel.provider : undefined, commandModel.providerKind)
     : undefined
   const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
     ? [antigravityPlanCommand, ...agentCommands] : agentCommands
-  const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
-  const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
+  const availableCommands = native
+    ? providerCommands.map(command => ({ ...command, native: true, group: agentGroup }))
+    : providerCommands.map(command => ({ ...command, group: agentGroup }))
+  // `/pr` acts on the chat's own worktree when it has one, otherwise on the checkout the next turn uses.
+  const chatTree = runner?.chatWorktree?.(session.id)
+  const prRoot = chatTree?.state === "ready" ? { computerId: chatTree.computerId, directory: chatTree.directory }
+    : commandComputer?.directory ? { computerId: commandComputer.id, directory: commandComputer.directory } : undefined
+  const prWork = preferences.chatGitWork[session.id]
+  const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
+  const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && commandComputer?.projectId ? async () => {
+    editComposer({ draft: "" })
+    const { repo, number } = watchedRef
+    try {
+      await runner.readGitHub!({ projectId: commandComputer.projectId!, threadId: session.id, hostId: prWork.computerId, directory: prWork.directory, write: { kind: "watch", repo: repo!, number, enabled: true } })
+      setComposerNotice({ text: `Watching ${repo}#${number}. Helios wakes this chat when CI fails, the branch conflicts, or someone comments.` })
+    } catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
+  } : undefined
+  const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
+    delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
+    compare: canCompare && !compareActive ? () => { editComposer({ draft: "" }); setCompareActive(true) } : undefined,
+    device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
+    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { editComposer({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
+    watch: !childTask && !sideChat && watchPr ? () => void watchPr() : undefined,
+  })]
+  // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
+  const menuCommands = [...heliosCommands, ...availableCommands.filter(command => native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase()))]
   const queued = session.queued
   const readOnlyPlan = !native && session.mode === "plan"
   const permission = turnPermission(commandModel, session.permission)
@@ -638,7 +680,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} agentLabel={agentGroup} models={compareModels} chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}

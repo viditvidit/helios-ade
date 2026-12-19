@@ -11,11 +11,14 @@ import { composerArrow, PromptEditor } from "./PromptEditor"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
-import type { AppMention, Skill, WorkspaceRunner } from "@/shared/runner"
+import type { AppMention, Model, Skill, WorkspaceRunner } from "@/shared/runner"
+import { modelCommandQuery } from "@/shared/heliosCommands"
+import { accountDevice } from "@/shared/devices"
+import { AgentIcon } from "@/components/AgentIcon"
 import type { ScratchpadMention } from "@/shared/scratchpads"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
+type Command = { name: string; description: string; hint?: string; native?: boolean; group?: string; token?: string; select?: () => void; selectInline?: (draft: string) => boolean }
 
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
@@ -26,19 +29,26 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   value: string
   change: (value: string) => void
   commands?: Command[]
+  agentLabel?: string
   loadSkills?: () => Promise<Skill[]>
   loadApps?: () => Promise<AppMention[]>
   loadScratchpads?: () => Promise<ScratchpadMention[]>
   recentFiles?: () => ProjectReference[]
+  /** Models offered after `/delegate`, `/consult` and `/review`. */
+  models?: readonly Model[]
+  /** Switches the chat's computer; `/device` lists computers to choose. */
+  chooseComputer?: (computer: WorkspaceComputer) => void
 }
 
-type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+type Option = { key?: string; group?: string; label: string; path: string; detail: string; hint?: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+const optionKey = (option: Option) => option.key ?? option.token
+const optionId = (base: string, key: string) => `${base}-${encodeURIComponent(key)}`
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
 function slashRank(name: string, query: string) {
   const full = name.toLowerCase()
   const label = full.slice(full.lastIndexOf(":") + 1)
   if (!query || label === query || full === query) return 0
-  if (label.startsWith(query)) return 1
+  if (label.startsWith(query) || full.startsWith(query)) return 1
   if (label.split(/[.-]/).includes(query)) return 2
   if (full.includes(query)) return 3
   return Infinity
@@ -48,7 +58,7 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, loadScratchpads, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, chooseComputer, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -85,12 +95,14 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || props.readOnly ? undefined : value.slice(0, caret)
-  const strictMention = prefix === undefined ? null
+  const modelQuery = prefix === undefined || !models?.length || caret !== value.length ? undefined : modelCommandQuery(prefix)
+  const deviceQuery = prefix === undefined || !chooseComputer || caret !== value.length ? null : /^\s*\/device\s([^\s@]*)$/i.exec(prefix)
+  const strictMention = prefix === undefined || modelQuery || deviceQuery ? null
     : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix)
       ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
   const activeStrictMention = strictMention && caret !== undefined && dismissedAt === caret - strictMention[1].length - 1 ? null : strictMention
   const rawSlash = prefix === undefined || activeStrictMention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
-  const rawMention = strictMention ?? (prefix === undefined || rawSlash ? null
+  const rawMention = strictMention ?? (prefix === undefined || rawSlash || modelQuery || deviceQuery ? null
     : /(?:^|\s)@((?!(?:device|file|folder|project-file|project-folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix))
   const mentionStart = rawMention && caret !== undefined ? caret - rawMention[1].length - 1 : undefined
   const mention = mentionStart !== undefined && dismissedAt === mentionStart ? null : rawMention
@@ -98,8 +110,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const slash = slashStart !== undefined && dismissedAt === slashStart ? null : rawSlash
   const slashQuery = slash?.[1].toLowerCase() ?? ""
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
-  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
-  const triggerStart = trigger ? (mention ? mentionStart : slashStart) : undefined
+  const modelStart = modelQuery && caret !== undefined ? caret - modelQuery.term.length - 1 : undefined
+  const modelTrigger = modelQuery && dismissedAt !== modelStart ? ["", modelQuery.term] as const : null
+  const deviceStart = deviceQuery && caret !== undefined ? caret - deviceQuery[1].length - 1 : undefined
+  const deviceTrigger = deviceQuery && dismissedAt !== deviceStart ? ["", deviceQuery[1]] as const : null
+  const pickerTrigger = modelTrigger ?? deviceTrigger
+  const trigger = mention ?? pickerTrigger ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
+  const triggerStart = trigger ? (mention ? mentionStart : modelTrigger ? modelStart : deviceTrigger ? deviceStart : slashStart) : undefined
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
@@ -116,10 +133,11 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const { project, result, matches: found, typedMatch, typedPending } = useMentionMatches({
     directory, computerId: currentComputerId, projectId, term, kind: filter, browsing, within, recentFiles,
   })
-  const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers && projectId)
+  const showDevices = Boolean((deviceTrigger || (mention && !within && (!filter || filter === "device"))) && computers && projectId)
   const listing = devices?.projectId === projectId ? devices : undefined
+  const deviceNeedle = deviceTrigger ? deviceTrigger[1].toLowerCase() : needle
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
-    device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
+    device.name.toLowerCase().includes(deviceNeedle) || device.id.toLowerCase().includes(deviceNeedle)).slice(0, deviceTrigger ? 12 : 4) : []
   const matchingChats = mention && !within && (filter === "chat" || !filter && needle) ? [...listChats().values()]
     .filter(chat => chat.id !== chatId && chat.title.toLowerCase().includes(needle))
     .sort((a, b) => Number(b.currentProject) - Number(a.currentProject) ||
@@ -159,25 +177,48 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   })
   const typedOption = typedMatch && fileOption(typedMatch)
   const fileOptions = browsing ? matchingPaths.map(fileOption).filter(option => option.token !== typedOption?.token) : []
-  const commandOptions: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
-      slashRank(command.name, slashQuery) < Infinity).map(command => ({
-      label: "/" + command.name, path: "", detail: command.description,
+  const matchingCommands = slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
+    slashRank(command.name, slashQuery) < Infinity) : []
+  const toCommandOption = (command: Command, group: string): Option => {
+    const token = command.token ?? (command.native ? "/$" : "/") + command.name
+    return {
+      key: `${group}:${token}`, group, label: "/" + command.name, hint: command.hint, path: "", detail: command.description,
+      title: [("/" + command.name), command.hint, command.description].filter(Boolean).join(" — "),
       icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
-      token: (command.native ? "/$" : "/") + command.name, select: command.select,
-      selectInline: commandSlash ? undefined : command.selectInline,
-    })) : []),
-    ...(wantSkills ? (skillList?.entries ?? [])
-      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
-      .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
-        const separator = skill.name.lastIndexOf(":")
-        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
-      }) : []),
-  ]
-  if (slashQuery) commandOptions.sort((a, b) =>
-    slashRank(a.token.replace(/^\/?\$?/, ""), slashQuery) - slashRank(b.token.replace(/^\/?\$?/, ""), slashQuery))
-  const options: Option[] = [
+      token, select: command.select, selectInline: commandSlash ? undefined : command.selectInline,
+    }
+  }
+  const sortGroup = <T extends { name: string }>(entries: T[]) => slashQuery
+    ? entries.slice().sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)) : entries
+  const agentCommandGroup = agentLabel || "Agent"
+  const agentOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) !== "Helios"))
+    .map(command => toCommandOption(command, command.group ?? agentCommandGroup))
+  const heliosOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) === "Helios"))
+    .map(command => toCommandOption(command, "Helios"))
+  const skillOptions: Option[] = wantSkills ? (skillList?.entries ?? [])
+    .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
+    .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
+      const separator = skill.name.lastIndexOf(":")
+      const label = "/" + skill.name.slice(separator + 1)
+      return {
+        key: `Skills:$${skill.name}`, group: "Skills", label, author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+        path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name,
+      }
+    }) : []
+  const commandOptions: Option[] = [...agentOptions, ...heliosOptions, ...skillOptions]
+  const modelNeedle = modelTrigger?.[1].toLowerCase() ?? ""
+  const modelOptions: Option[] = modelTrigger ? (models ?? []).filter(model => !modelNeedle ||
+    model.name.toLowerCase().includes(modelNeedle) || (model.provider ?? "").toLowerCase().includes(modelNeedle)).slice(0, 12).map(model => {
+    const computer = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
+    return { label: model.name, path: "", detail: [model.provider, computer === currentComputerId ? undefined : computerName?.(computer) ?? computer].filter(Boolean).join(" · "),
+      icon: <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} />, token: (modelQuery?.after ? "" : " ") + "@model:" + model.id }
+  }) : []
+  const deviceOptions: Option[] = deviceTrigger ? matchingDevices.map(device => ({
+    label: device.name, path: "", detail: device.available && device.directory ? "Run the next turn here" : "Unavailable",
+    icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
+    select: () => { change(""); chooseComputer?.(device) },
+  })) : []
+  const options: Option[] = modelTrigger ? modelOptions : deviceTrigger ? deviceOptions : [
     ...commandOptions,
     ...(typedOption ? [typedOption] : []),
     ...fileOptions.filter(option => option.change),
@@ -207,18 +248,26 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       icon: <Icon icon={BubbleChatIcon} size={14} />, token: `@chat:{${chat.id}}`,
     })),
   ]
-  const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
+  const activeFound = active !== undefined && options.some(option => optionKey(option) === active)
+  const index = options.length ? (activeFound ? options.findIndex(option => optionKey(option) === active) : 0) : -1
+  const activeOptionKey = index >= 0 ? optionKey(options[index]) : undefined
   const loading = Boolean((browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList))
   const hasError = Boolean((browsing && result?.errors) || (showDevices && listing?.error) || (wantScratchpads && scratchpadList?.error) || (wantSkills && skillList?.error))
   const menuOpen = Boolean(trigger && (options.length > 0 || loading || hasError || within))
+
+  // Pin active selection to its stable key so late command updates above it do not change what Enter inserts.
+  useEffect(() => {
+    if (!menuOpen) { if (active !== undefined) setActive(undefined); return }
+    if (activeOptionKey && !activeFound) setActive(activeOptionKey)
+  }, [menuOpen, active, activeFound, activeOptionKey])
 
   useEffect(() => {
     if (slashStart !== undefined && menu.current) menu.current.scrollTop = 0
   }, [slashStart, slashQuery])
 
   useEffect(() => {
-    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart) setDismissedAt(null)
-  }, [dismissedAt, mentionStart, slashStart])
+    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart && dismissedAt !== modelStart && dismissedAt !== deviceStart) setDismissedAt(null)
+  }, [dismissedAt, mentionStart, slashStart, modelStart, deviceStart])
 
   useEffect(() => {
     // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
@@ -285,7 +334,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     }
     if (option.select) { option.select(); return }
     const { token } = option
-    if (token === "@chat:" || token === "@scratchpad:") {
+    // A prefix such as `@chat:` or `@device:` keeps the caret after it so its list opens.
+    if (token.endsWith(":")) {
       nextCaret.current = start + token.length
       change(before + token + suffix)
       setCaret(nextCaret.current)
@@ -317,36 +367,54 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
         </span>
       </div>}
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
-        {options.map((option, position) => <div
-          id={`${id}-${position}`} key={option.token}
-          className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
-          role="option" aria-selected={index === position}
-          aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
-          aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
-          onPointerMove={event => { if (event.pointerType === "mouse") setActive(option.token) }} onClick={() => insert(option)}>
-          {option.icon}
-          <span className="grid min-w-0 flex-1">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="min-w-0 truncate">{option.label}</span>
-              {option.author && <small className="truncate text-[length:11px] text-muted-foreground">{option.author}</small>}
+      <div id={id} role="listbox" aria-label={modelTrigger ? "Models" : deviceTrigger ? "Computers" : slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
+        {(() => {
+          const renderOption = (option: Option, position: number) => {
+            const key = optionKey(option)
+            return <div
+            id={optionId(id, key)} key={key}
+            className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
+            role="option" aria-selected={index === position}
+            aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
+            aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
+            onPointerMove={event => { if (event.pointerType === "mouse") setActive(key) }} onClick={() => insert(option)}>
+            {option.icon}
+            <span className="grid min-w-0 flex-1">
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="min-w-0 truncate">{option.label}</span>
+                {(option.hint || option.author) && <small className="truncate text-[length:11px] text-muted-foreground">{option.hint ?? option.author}</small>}
+              </span>
+              {!mention && option.detail && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
+              {(option.change || option.path.includes("/")) && <small className="truncate text-[length:11px] text-muted-foreground">
+                {[option.change, option.path.slice(0, Math.max(0, option.path.lastIndexOf("/")))].filter(Boolean).join(" · ")}
+              </small>}
             </span>
-            {!mention && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
-            {(option.change || option.path.includes("/")) && <small className="truncate text-[length:11px] text-muted-foreground">
-              {[option.change, option.path.slice(0, Math.max(0, option.path.lastIndexOf("/")))].filter(Boolean).join(" · ")}
-            </small>}
-          </span>
-          {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
-          {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
-            onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
-        </div>)}
+            {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
+            {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
+              onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
+          </div>
+          }
+          if (!slash) return options.map(renderOption)
+          const groups: { label: string; items: { option: Option; position: number }[] }[] = []
+          for (let position = 0; position < options.length; position++) {
+            const option = options[position]
+            const label = option.group ?? ""
+            const current = groups.at(-1)
+            if (current && current.label === label) current.items.push({ option, position })
+            else groups.push({ label, items: [{ option, position }] })
+          }
+          return groups.map((group, groupIndex) => <div key={group.label || groupIndex} role="group" aria-labelledby={group.label ? `${id}-group-${groupIndex}` : undefined}>
+            {group.label && <div id={`${id}-group-${groupIndex}`} className={`px-2 pb-0.5 text-[length:11px] font-medium text-muted-foreground ${groupIndex === 0 ? "pt-1" : "pt-2"}`}>{group.label}</div>}
+            {group.items.map(({ option, position }) => renderOption(option, position))}
+          </div>)
+        })()}
       </div>
       {browsing && Boolean(result?.errors) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
       {showDevices && listing?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {loading ? "Searching…" : "No visible files or folders"}
+        {loading ? (slash ? "Loading…" : "Searching…") : modelTrigger ? "No matching models" : deviceTrigger ? "No matching computers" : slash ? "No matching commands" : "No visible files or folders"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
@@ -354,7 +422,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
       aria-controls={menuOpen ? id : undefined}
-      aria-activedescendant={menuOpen && index >= 0 ? `${id}-${index}` : undefined}
+      aria-activedescendant={menuOpen && activeOptionKey ? optionId(id, activeOptionKey) : undefined}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (menuOpen && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -374,8 +442,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
             event.preventDefault()
             if (index >= 0) {
               const next = (index + (arrow === "ArrowDown" ? 1 : -1) + options.length) % options.length
-              setActive(options[next].token)
-              document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" })
+              const nextKey = optionKey(options[next])
+              setActive(nextKey)
+              document.getElementById(optionId(id, nextKey))?.scrollIntoView({ block: "nearest" })
             }
             return
           }
