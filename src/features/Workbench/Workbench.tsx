@@ -459,8 +459,8 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
-          trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
+        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+          trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined, source: "turn" })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
         <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}

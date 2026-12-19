@@ -40,7 +40,7 @@ export type FileRoot = { computerId: string; directory: string }
 export type TurnReview = { turnId: string; path: string }
 
 export type WorkbenchTab =
-  | { id: "changes"; kind: "panel"; chatId?: string; review?: TurnReview }
+  | { id: "changes"; kind: "panel"; chatId?: string; review?: TurnReview; source?: "turn" | "uncommitted" }
   | { id: "files"; kind: "panel" }
   | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
   | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute

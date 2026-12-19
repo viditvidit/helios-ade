@@ -10,7 +10,7 @@ import {
   TreeExpander, TreeIcon, TreeLabel, TreeNode, TreeNodeContent, TreeNodeTrigger,
   TreeProvider, TreeView,
 } from "@/components/ui/file-tree"
-import { FileTypeIcon, fileType } from "./FileTypeIcon"
+import { FilePath, FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
 import { OpenInEditor } from "./OpenInEditor"
 import { DiffSource, useFileDiff } from "./FileDiff"
@@ -97,7 +97,7 @@ export const ProjectFile = memo(function ProjectFile({ tabId, active, directory,
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
-  const headerPath = <><FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span></>
+  const headerPath = <><FileTypeIcon path={path} /><FilePath path={path} className="flex-[1_1_5rem] text-foreground" /></>
   const headerClass = "flex min-h-[38px] shrink-0 items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]"
   const diffButton = revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>
   const previewButton = (markdown || html || delimiter) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={delimiter ? undefined : showPreview} onClick={() => setPreview(!preview)}>{delimiter ? preview ? "Source" : "Table" : "Preview"}</Button>

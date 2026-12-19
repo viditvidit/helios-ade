@@ -79,7 +79,7 @@ export const CodeLines = memo(function CodeLines({ lines, view = "source", viewe
       const hit = match && match.end > start && match.start < offset - 1
         ? { start: match.start - start, end: match.end - start }
         : undefined
-      if (line.kind === "gap") return <span key={index} className="mx-2 my-1.5 block rounded-md bg-muted px-2.5 py-1 font-sans text-xs text-muted-foreground">{markMatch(line.text, hit)}</span>
+      if (line.kind === "gap") return <span key={index} className="block border-y border-border/25 bg-muted/20 py-0.5 font-sans text-[11px] text-muted-foreground/75 select-none first:border-t-0 last:border-b-0"><span className={cn("inline-block px-3", !wrap && "sticky start-0")}>{markMatch(line.text, hit)}</span></span>
       return <span key={index} className={cn("grid min-h-[1lh] grid-cols-[var(--code-gutter)_minmax(0,1fr)] bg-inherit",
         view === "diff" && line.kind === "insert" && "bg-(--success-background)",
         view === "diff" && line.kind === "delete" && "bg-(--destructive-background)",

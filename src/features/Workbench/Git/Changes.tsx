@@ -14,7 +14,7 @@ import type { FileRoot } from "@/features/Sessions"
 import type { Change } from "@/shared/runner"
 import { ReviewDiff } from "./ReviewFind"
 import type { ChangeStage, FileRevision } from "../Files/FileDiff"
-import { FileTypeIcon, fileName } from "../Files/FileTypeIcon"
+import { FilePath, FileTypeIcon, fileName } from "../Files/FileTypeIcon"
 import type { Counts, GitChange, GitChanges, IndexAction, WorkingTree } from "./projectGit"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "../Files/ProjectSearch"
 
@@ -80,7 +80,6 @@ function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey,
 }) {
   const id = useId()
   const name = fileName(entry.path)
-  const folder = entry.path.slice(0, entry.path.length - name.length)
   const pathHint = entry.revision.previousPath ? entry.revision.previousPath + " → " + entry.path : entry.path
   const staged = entry.revision.stage === "staged"
   const reveal = "opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100"
@@ -91,15 +90,13 @@ function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey,
       <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5 select-none text-xs">
         <Icon icon={ArrowRight01Icon} size={12} className={`shrink-0 text-muted-foreground ${expanded ? "rotate-90" : ""}`} />
         <FileTypeIcon path={entry.path} />
-        <bdi dir="ltr" id={id + "-name"} className="min-w-0 wrap-anywhere">
-          {folder && <span className="text-muted-foreground">{folder}</span>}{name}
-        </bdi>
+        <FilePath id={id + "-name"} path={entry.path} mutedDir />
       </span>
-      <span className={`relative ${reveal}`}><CopyButton content="file path" text={entry.path} /></span>
-      {entry.canOpen && <IconButton data-change-action className="relative z-1 [&:not(:hover,:focus-visible)]:text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:opacity-0" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
+      <span className={`relative shrink-0 ${reveal}`}><CopyButton content="file path" text={entry.path} /></span>
+      {entry.canOpen && <IconButton data-change-action className="relative z-1 shrink-0 [&:not(:hover,:focus-visible)]:text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:opacity-0" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
         <Icon icon={ArrowUpRight01Icon} size={14} />
       </IconButton>}
-      {entry.canOpen && <span className={`relative flex items-center has-[[role=alert]]:opacity-100 ${reveal}`}>
+      {entry.canOpen && <span className={`relative flex shrink-0 items-center has-[[role=alert]]:opacity-100 ${reveal}`}>
         <OpenInEditor compact directory={directory} path={entry.path} />
       </span>}
       <span className="pointer-events-none relative ms-auto flex shrink-0 items-center gap-[7px] ps-2">
