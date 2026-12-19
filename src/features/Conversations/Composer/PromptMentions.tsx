@@ -11,11 +11,14 @@ import { composerArrow, PromptEditor } from "./PromptEditor"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
-import type { AppMention, Skill, WorkspaceRunner } from "@/shared/runner"
+import type { AppMention, Model, Skill, WorkspaceRunner } from "@/shared/runner"
+import { modelCommandQuery } from "@/shared/heliosCommands"
+import { accountDevice } from "@/shared/devices"
+import { AgentIcon } from "@/components/AgentIcon"
 import type { ScratchpadMention } from "@/shared/scratchpads"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
+type Command = { name: string; description: string; native?: boolean; token?: string; select?: () => void; selectInline?: (draft: string) => boolean }
 
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
@@ -30,6 +33,8 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   loadApps?: () => Promise<AppMention[]>
   loadScratchpads?: () => Promise<ScratchpadMention[]>
   recentFiles?: () => ProjectReference[]
+  /** Models offered after `/delegate`, `/consult` and `/review`. */
+  models?: readonly Model[]
 }
 
 type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
@@ -48,7 +53,7 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, loadScratchpads, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, loadScratchpads, recentFiles, models, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -85,12 +90,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || props.readOnly ? undefined : value.slice(0, caret)
-  const strictMention = prefix === undefined ? null
+  const modelQuery = prefix === undefined || !models?.length || caret !== value.length ? undefined : modelCommandQuery(prefix)
+  const strictMention = prefix === undefined || modelQuery ? null
     : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix)
       ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
   const activeStrictMention = strictMention && caret !== undefined && dismissedAt === caret - strictMention[1].length - 1 ? null : strictMention
   const rawSlash = prefix === undefined || activeStrictMention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
-  const rawMention = strictMention ?? (prefix === undefined || rawSlash ? null
+  const rawMention = strictMention ?? (prefix === undefined || rawSlash || modelQuery ? null
     : /(?:^|\s)@((?!(?:device|file|folder|project-file|project-folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix))
   const mentionStart = rawMention && caret !== undefined ? caret - rawMention[1].length - 1 : undefined
   const mention = mentionStart !== undefined && dismissedAt === mentionStart ? null : rawMention
@@ -98,8 +104,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const slash = slashStart !== undefined && dismissedAt === slashStart ? null : rawSlash
   const slashQuery = slash?.[1].toLowerCase() ?? ""
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
-  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
-  const triggerStart = trigger ? (mention ? mentionStart : slashStart) : undefined
+  const modelStart = modelQuery && caret !== undefined ? caret - modelQuery.term.length - 1 : undefined
+  const modelTrigger = modelQuery && dismissedAt !== modelStart ? ["", modelQuery.term] as const : null
+  const trigger = mention ?? modelTrigger ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
+  const triggerStart = trigger ? (mention ? mentionStart : modelTrigger ? modelStart : slashStart) : undefined
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
@@ -164,7 +172,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       slashRank(command.name, slashQuery) < Infinity).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
       icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
-      token: (command.native ? "/$" : "/") + command.name, select: command.select,
+      token: command.token ?? (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
     ...(wantSkills ? (skillList?.entries ?? [])
@@ -177,7 +185,14 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   ]
   if (slashQuery) commandOptions.sort((a, b) =>
     slashRank(a.token.replace(/^\/?\$?/, ""), slashQuery) - slashRank(b.token.replace(/^\/?\$?/, ""), slashQuery))
-  const options: Option[] = [
+  const modelNeedle = modelTrigger?.[1].toLowerCase() ?? ""
+  const modelOptions: Option[] = modelTrigger ? (models ?? []).filter(model => !modelNeedle ||
+    model.name.toLowerCase().includes(modelNeedle) || (model.provider ?? "").toLowerCase().includes(modelNeedle)).slice(0, 12).map(model => {
+    const computer = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
+    return { label: model.name, path: "", detail: [model.provider, computer === currentComputerId ? undefined : computerName?.(computer) ?? computer].filter(Boolean).join(" · "),
+      icon: <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} />, token: (modelQuery?.after ? "" : " ") + "@model:" + model.id }
+  }) : []
+  const options: Option[] = modelTrigger ? modelOptions : [
     ...commandOptions,
     ...(typedOption ? [typedOption] : []),
     ...fileOptions.filter(option => option.change),
@@ -217,8 +232,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   }, [slashStart, slashQuery])
 
   useEffect(() => {
-    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart) setDismissedAt(null)
-  }, [dismissedAt, mentionStart, slashStart])
+    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart && dismissedAt !== modelStart) setDismissedAt(null)
+  }, [dismissedAt, mentionStart, slashStart, modelStart])
 
   useEffect(() => {
     // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
@@ -285,7 +300,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     }
     if (option.select) { option.select(); return }
     const { token } = option
-    if (token === "@chat:" || token === "@scratchpad:") {
+    // A prefix such as `@chat:` or `@device:` keeps the caret after it so its list opens.
+    if (token.endsWith(":")) {
       nextCaret.current = start + token.length
       change(before + token + suffix)
       setCaret(nextCaret.current)
@@ -317,7 +333,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
         </span>
       </div>}
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
+      <div id={id} role="listbox" aria-label={modelTrigger ? "Models" : slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token}
           className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
@@ -346,7 +362,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {loading ? "Searching…" : "No visible files or folders"}
+        {loading ? "Searching…" : modelTrigger ? "No matching models" : "No visible files or folders"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}

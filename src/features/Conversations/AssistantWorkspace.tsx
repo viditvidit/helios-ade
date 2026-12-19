@@ -51,6 +51,7 @@ import type { ChatAttachment } from "@/shared/chatAttachments"
 import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
+import { heliosMenuCommands } from "./Composer/heliosCommands"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
@@ -348,7 +349,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
     ? [antigravityPlanCommand, ...agentCommands] : agentCommands
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
-  const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
+  const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
+    delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
+    compare: canCompare && !compareActive ? () => { edit({ draft: "" }); setCompareActive(true) } : undefined,
+  })]
+  // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
+  const menuCommands = [...heliosCommands, ...availableCommands.filter(command => native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase()))]
   const queued = session.queued
   const readOnlyPlan = !native && session.mode === "plan"
   const permission = turnPermission(commandModel, session.permission)
@@ -562,7 +568,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} models={compareModels} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}

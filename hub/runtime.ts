@@ -15,6 +15,8 @@ import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivi
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
+import { modelCommand } from "../src/shared/heliosCommands.ts"
+import { modelCommandContext } from "./modelCommandContext.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
@@ -1386,7 +1388,9 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
-    const plugins = [this.pluginContext(run), this.delegationContext(run)].filter(Boolean).join("\n")
+    const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
+      run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
+        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
@@ -1558,7 +1562,7 @@ export class Runtime {
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !modelCommand(input.prompt) && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")

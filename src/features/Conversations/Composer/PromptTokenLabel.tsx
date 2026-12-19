@@ -3,6 +3,8 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
+import { ModelMentionCatalog } from "./modelMentionCatalog"
+import { AgentIcon } from "@/components/AgentIcon"
 import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon, QuoteDownIcon, Cursor01Icon, GithubIcon, GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -42,11 +44,21 @@ function QuoteLabel({ text, kind }: { text: string; kind: "quote" | "element" | 
   </span>
 }
 
+/** A model chosen for a Helios command: its agent icon and name. */
+function ModelLabel({ id }: { id: string }) {
+  const model = useContext(ModelMentionCatalog).find(entry => entry.id === id)
+  return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="model" title={model ? `${model.name} · ${model.provider ?? model.providerKind ?? ""}` : id}>
+    {model && <span className="me-1 inline-block align-[-0.15em]"><AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} /></span>}
+    {model?.name ?? id.split("/").at(-1)}
+  </span>
+}
+
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
+  if (kind === "model") return <ModelLabel id={name} />
   if (kind === "quote" || kind === "element" || kind === "github") return <QuoteLabel text={name} kind={kind} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon
