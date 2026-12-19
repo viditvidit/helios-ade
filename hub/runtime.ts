@@ -56,7 +56,7 @@ import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
@@ -916,10 +916,10 @@ export class Runtime {
             account.acpAuthMethods = authMethods
           }
           await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
-          if (account.providerKind === "acp") await agent.waitForCatalog()
           // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
           // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
           if (subscription) await agent.claudeUsage(8_000).catch(() => {})
+          await agent.waitForCatalog(1_500, account.providerKind !== "acp")
           return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
@@ -1549,8 +1549,10 @@ export class Runtime {
       run.turn.reasoningEffort = account.providerKind === "acp" ? agent.reasoningOptions.defaultReasoningEffort
         : run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       const input = run.resumeInput ?? run.request
-      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
-      if (account.providerKind === "acp" && commandName && agent.commands === undefined) await agent.waitForCatalog()
+      const trimmedPrompt = input.prompt.trimStart()
+      const command = !input.attachments?.length || !trimmedPrompt.startsWith("/$") ? leadingSlashCommand(trimmedPrompt) : undefined
+      const commandName = command?.name
+      if (commandName && agent.commands === undefined) await agent.waitForCatalog(1_500, true)
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.turn.commands = agent.commands
       const advertised = agent.commands ?? (commandName && !run.assignmentId
@@ -1568,7 +1570,7 @@ export class Runtime {
       const omittedPadImages = !nativeCommand && !agent.capabilities.images && run.scratchpadImages?.length
         ? `[Note: ${run.scratchpadImages.length} scratchpad image(s) omitted because this agent does not accept image inputs.]` : ""
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
-      const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
+      const prompt = nativeCommand ? [{ type: "text", text: command!.text }] : [
         { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
       if (!captureRoots.some(overlapping)) {
@@ -1577,6 +1579,7 @@ export class Runtime {
         if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
       }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.turn.commands = agent.commands
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)

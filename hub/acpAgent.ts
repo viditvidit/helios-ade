@@ -11,7 +11,7 @@ import { claudeEnvironment, claudePlan, claudeQuestion, claudeSteer, claudeUsage
 import { cursorApproval, cursorItem } from "./acpCursor.ts"
 import { acpToolFields } from "./acpToolAction.ts"
 import type { AcpApproval } from "./acp.ts"
-import { isAcpKind } from "../src/shared/runtime.ts"
+import { agentCommandName, isAcpKind } from "../src/shared/runtime.ts"
 import { resolveAcpMode } from "../src/shared/acpMode.ts"
 import type { ChatPermission } from "../src/shared/runner.ts"
 import type { AccountView, AcpProviderKind, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
@@ -108,9 +108,11 @@ export class AcpAgent {
       if (message.method === "session/update") {
         const update = record(params.update)
         if (update.sessionUpdate === "available_commands_update") {
-          this.commands = records(update.availableCommands).slice(0, 100).flatMap(command =>
-            typeof command.name === "string" && /^[\w-]{1,80}$/.test(command.name) && command.name !== "logout"
-              ? [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400) }] : [])
+          this.commands = records(update.availableCommands).slice(0, 100).flatMap(command => {
+            if (typeof command.name !== "string" || !agentCommandName.test(command.name) || command.name === "logout") return []
+            const hint = string(record(command.input).hint)?.trim().slice(0, 120)
+            return [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400), ...(hint ? { hint } : {}) }]
+          })
         }
         if (update.sessionUpdate === "config_option_update") this.config = records(update.configOptions)
         if (update.sessionUpdate === "config_option_update" || update.sessionUpdate === "available_commands_update") this.catalogChanged?.()
@@ -213,15 +215,14 @@ export class AcpAgent {
     return this.sessionId!
   }
 
-  async waitForCatalog(timeout = 1_500) {
-    if (this.commands !== undefined && this.models.some(model => model.id !== "default")) return
+  async waitForCatalog(timeout = 1_500, commandsOnly = false) {
+    const ready = () => this.commands !== undefined && (commandsOnly || this.models.some(model => model.id !== "default"))
+    if (ready()) return
     let timer: ReturnType<typeof setTimeout> | undefined
     let unsubscribe = () => {}
     try {
       await new Promise<void>(resolve => {
-        this.catalogChanged = () => {
-          if (this.commands !== undefined && this.models.some(model => model.id !== "default")) resolve()
-        }
+        this.catalogChanged = () => { if (ready()) resolve() }
         unsubscribe = this.rpc.onDisconnect(resolve)
         timer = setTimeout(resolve, timeout)
       })

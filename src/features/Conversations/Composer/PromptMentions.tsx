@@ -15,7 +15,7 @@ import type { AppMention, Skill, WorkspaceRunner } from "@/shared/runner"
 import type { ScratchpadMention } from "@/shared/scratchpads"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
+type Command = { name: string; description: string; hint?: string; native?: boolean; group?: string; select?: () => void; selectInline?: (draft: string) => boolean }
 
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
@@ -26,19 +26,22 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   value: string
   change: (value: string) => void
   commands?: Command[]
+  agentLabel?: string
   loadSkills?: () => Promise<Skill[]>
   loadApps?: () => Promise<AppMention[]>
   loadScratchpads?: () => Promise<ScratchpadMention[]>
   recentFiles?: () => ProjectReference[]
 }
 
-type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+type Option = { key?: string; group?: string; label: string; path: string; detail: string; hint?: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+const optionKey = (option: Option) => option.key ?? option.token
+const optionId = (base: string, key: string) => `${base}-${encodeURIComponent(key)}`
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
 function slashRank(name: string, query: string) {
   const full = name.toLowerCase()
   const label = full.slice(full.lastIndexOf(":") + 1)
   if (!query || label === query || full === query) return 0
-  if (label.startsWith(query)) return 1
+  if (label.startsWith(query) || full.startsWith(query)) return 1
   if (label.split(/[.-]/).includes(query)) return 2
   if (full.includes(query)) return 3
   return Infinity
@@ -48,7 +51,7 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, loadScratchpads, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -159,24 +162,35 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   })
   const typedOption = typedMatch && fileOption(typedMatch)
   const fileOptions = browsing ? matchingPaths.map(fileOption).filter(option => option.token !== typedOption?.token) : []
-  const commandOptions: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
-      slashRank(command.name, slashQuery) < Infinity).map(command => ({
-      label: "/" + command.name, path: "", detail: command.description,
+  const matchingCommands = slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
+    slashRank(command.name, slashQuery) < Infinity) : []
+  const toCommandOption = (command: Command, group: string): Option => {
+    const token = (command.native ? "/$" : "/") + command.name
+    return {
+      key: `${group}:${token}`, group, label: "/" + command.name, hint: command.hint, path: "", detail: command.description,
+      title: [("/" + command.name), command.hint, command.description].filter(Boolean).join(" — "),
       icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
-      token: (command.native ? "/$" : "/") + command.name, select: command.select,
-      selectInline: commandSlash ? undefined : command.selectInline,
-    })) : []),
-    ...(wantSkills ? (skillList?.entries ?? [])
-      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
-      .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
-        const separator = skill.name.lastIndexOf(":")
-        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
-      }) : []),
-  ]
-  if (slashQuery) commandOptions.sort((a, b) =>
-    slashRank(a.token.replace(/^\/?\$?/, ""), slashQuery) - slashRank(b.token.replace(/^\/?\$?/, ""), slashQuery))
+      token, select: command.select, selectInline: commandSlash ? undefined : command.selectInline,
+    }
+  }
+  const sortGroup = <T extends { name: string }>(entries: T[]) => slashQuery
+    ? entries.slice().sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)) : entries
+  const agentCommandGroup = agentLabel || "Agent"
+  const agentOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) !== "Helios"))
+    .map(command => toCommandOption(command, command.group ?? agentCommandGroup))
+  const heliosOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) === "Helios"))
+    .map(command => toCommandOption(command, "Helios"))
+  const skillOptions: Option[] = wantSkills ? (skillList?.entries ?? [])
+    .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
+    .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
+      const separator = skill.name.lastIndexOf(":")
+      const label = "/" + skill.name.slice(separator + 1)
+      return {
+        key: `Skills:$${skill.name}`, group: "Skills", label, author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+        path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name,
+      }
+    }) : []
+  const commandOptions: Option[] = [...agentOptions, ...heliosOptions, ...skillOptions]
   const options: Option[] = [
     ...commandOptions,
     ...(typedOption ? [typedOption] : []),
@@ -207,10 +221,18 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       icon: <Icon icon={BubbleChatIcon} size={14} />, token: `@chat:{${chat.id}}`,
     })),
   ]
-  const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
+  const activeFound = active !== undefined && options.some(option => optionKey(option) === active)
+  const index = options.length ? (activeFound ? options.findIndex(option => optionKey(option) === active) : 0) : -1
+  const activeOptionKey = index >= 0 ? optionKey(options[index]) : undefined
   const loading = Boolean((browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList))
   const hasError = Boolean((browsing && result?.errors) || (showDevices && listing?.error) || (wantScratchpads && scratchpadList?.error) || (wantSkills && skillList?.error))
   const menuOpen = Boolean(trigger && (options.length > 0 || loading || hasError || within))
+
+  // Pin active selection to its stable key so late command updates above it do not change what Enter inserts.
+  useEffect(() => {
+    if (!menuOpen) { if (active !== undefined) setActive(undefined); return }
+    if (activeOptionKey && !activeFound) setActive(activeOptionKey)
+  }, [menuOpen, active, activeFound, activeOptionKey])
 
   useEffect(() => {
     if (slashStart !== undefined && menu.current) menu.current.scrollTop = 0
@@ -318,35 +340,53 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
         </span>
       </div>}
       <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
-        {options.map((option, position) => <div
-          id={`${id}-${position}`} key={option.token}
-          className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
-          role="option" aria-selected={index === position}
-          aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
-          aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
-          onPointerMove={event => { if (event.pointerType === "mouse") setActive(option.token) }} onClick={() => insert(option)}>
-          {option.icon}
-          <span className="grid min-w-0 flex-1">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="min-w-0 truncate">{option.label}</span>
-              {option.author && <small className="truncate text-[length:11px] text-muted-foreground">{option.author}</small>}
+        {(() => {
+          const renderOption = (option: Option, position: number) => {
+            const key = optionKey(option)
+            return <div
+            id={optionId(id, key)} key={key}
+            className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
+            role="option" aria-selected={index === position}
+            aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
+            aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
+            onPointerMove={event => { if (event.pointerType === "mouse") setActive(key) }} onClick={() => insert(option)}>
+            {option.icon}
+            <span className="grid min-w-0 flex-1">
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="min-w-0 truncate">{option.label}</span>
+                {(option.hint || option.author) && <small className="truncate text-[length:11px] text-muted-foreground">{option.hint ?? option.author}</small>}
+              </span>
+              {!mention && option.detail && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
+              {(option.change || option.path.includes("/")) && <small className="truncate text-[length:11px] text-muted-foreground">
+                {[option.change, option.path.slice(0, Math.max(0, option.path.lastIndexOf("/")))].filter(Boolean).join(" · ")}
+              </small>}
             </span>
-            {!mention && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
-            {(option.change || option.path.includes("/")) && <small className="truncate text-[length:11px] text-muted-foreground">
-              {[option.change, option.path.slice(0, Math.max(0, option.path.lastIndexOf("/")))].filter(Boolean).join(" · ")}
-            </small>}
-          </span>
-          {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
-          {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
-            onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
-        </div>)}
+            {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
+            {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
+              onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
+          </div>
+          }
+          if (!slash) return options.map(renderOption)
+          const groups: { label: string; items: { option: Option; position: number }[] }[] = []
+          for (let position = 0; position < options.length; position++) {
+            const option = options[position]
+            const label = option.group ?? ""
+            const current = groups.at(-1)
+            if (current && current.label === label) current.items.push({ option, position })
+            else groups.push({ label, items: [{ option, position }] })
+          }
+          return groups.map((group, groupIndex) => <div key={group.label || groupIndex} role="group" aria-labelledby={group.label ? `${id}-group-${groupIndex}` : undefined}>
+            {group.label && <div id={`${id}-group-${groupIndex}`} className={`px-2 pb-0.5 text-[length:11px] font-medium text-muted-foreground ${groupIndex === 0 ? "pt-1" : "pt-2"}`}>{group.label}</div>}
+            {group.items.map(({ option, position }) => renderOption(option, position))}
+          </div>)
+        })()}
       </div>
       {browsing && Boolean(result?.errors) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
       {showDevices && listing?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {loading ? "Searching…" : "No visible files or folders"}
+        {loading ? (slash ? "Loading…" : "Searching…") : slash ? "No matching commands" : "No visible files or folders"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
@@ -354,7 +394,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
       aria-controls={menuOpen ? id : undefined}
-      aria-activedescendant={menuOpen && index >= 0 ? `${id}-${index}` : undefined}
+      aria-activedescendant={menuOpen && activeOptionKey ? optionId(id, activeOptionKey) : undefined}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (menuOpen && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -374,8 +414,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
             event.preventDefault()
             if (index >= 0) {
               const next = (index + (arrow === "ArrowDown" ? 1 : -1) + options.length) % options.length
-              setActive(options[next].token)
-              document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" })
+              const nextKey = optionKey(options[next])
+              setActive(nextKey)
+              document.getElementById(optionId(id, nextKey))?.scrollIntoView({ block: "nearest" })
             }
             return
           }

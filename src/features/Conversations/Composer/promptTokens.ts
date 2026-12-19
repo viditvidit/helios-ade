@@ -50,6 +50,7 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
 
 export function nativeCommandPrompt(value: string) {
   const prompt = value.trimStart()
+  // Keep the `/$` marker on dotted/namespaced commands so the hub only dispatches picker-selected ones natively.
   const command = /^\/\$[\w-]+(?=\s|$)/.exec(prompt)
   return command ? "/" + prompt.slice(2) : value
 }

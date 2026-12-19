@@ -33,7 +33,7 @@ function mentionLinks(skillNames?: readonly string[]) {
         let offset = 0
         for (const mention of promptTokens(value, skillNames)) {
           if (mention.start > offset) children.push({ type: "text", value: value.slice(offset, mention.start) })
-          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.kind === "skill" ? "$" + mention.name : mention.token)}`, children: [{ type: "text", value: mention.token }] })
+          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.kind === "skill" ? (mention.token.startsWith("/$") ? mention.token : "$" + mention.name) : mention.token)}`, children: [{ type: "text", value: mention.token }] })
           offset = mention.start + mention.token.length
         }
         if (offset < value.length) children.push({ type: "text", value: value.slice(offset) })
