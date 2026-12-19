@@ -1,6 +1,7 @@
 import { chatMentions } from "@/shared/chatMentions"
 import { scratchpadMentions } from "@/shared/scratchpadMentions"
 import { skillMentions } from "@/shared/skillMentions"
+import { modelMentions } from "@/shared/heliosCommands"
 import { codeFences } from "@/shared/codeFences"
 import { qualifiedProjectMentions, type ProjectReference } from "@/shared/projectReference"
 
@@ -42,7 +43,7 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
   // Text inside a quote, element, or GitHub pill belongs to it, so a mention written there is not a second token.
   const pills = quotes.map(({ start, token }) => ({ start, end: start + token.length }))
   const outside = (entry: { start: number }) => !pills.some(({ start, end }) => entry.start > start && entry.start < end)
-  const references = [...legacy, ...qualified, ...chatMentions(value), ...scratchpadMentions(value), ...apps].filter(outside).concat(quotes)
+  const references = [...legacy, ...qualified, ...chatMentions(value), ...scratchpadMentions(value), ...apps, ...modelMentions(value)].filter(outside).concat(quotes)
   const skills = skillMentions(value).filter(({ token, name }) => token.includes("$") || skillNames?.includes(name))
     .filter(skill => !references.some(entry => skill.start >= entry.start && skill.start < entry.start + entry.token.length))
   return [...references, ...skills].sort((a, b) => a.start - b.start)
@@ -50,6 +51,7 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
 
 export function nativeCommandPrompt(value: string) {
   const prompt = value.trimStart()
+  // Keep the `/$` marker on dotted/namespaced commands so the hub only dispatches picker-selected ones natively.
   const command = /^\/\$[\w-]+(?=\s|$)/.exec(prompt)
   return command ? "/" + prompt.slice(2) : value
 }

@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type FormEvent } from "react"
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react"
 import { DropdownMenu, Popover } from "radix-ui"
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
@@ -12,6 +12,7 @@ import { GitHubLinks } from "@/shared/githubLinks"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { useProjectRead } from "../useProjectRead"
 import { commitMessage } from "./commitMessage"
+import { takePullRequest, usePullRequestRequests } from "./pullRequestRequests"
 import type { GitBranches, WorkingTree } from "./projectGit"
 
 // A pull request needs a feature branch, so committing for one on a default branch starts `helios/<subject>` from it.
@@ -114,6 +115,17 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
     setName("")
     setFeedback(chosen.push ? "Committed and pushed." : chosen.commit ? "Committed staged changes." : "Branch created.")
   }
+
+  // `/pr` from the chat runs Commit, Push & Create PR here, only on the checkout it named, once the checkout and its branches have loaded.
+  const prRequest = usePullRequestRequests()
+  const branchesRead = Boolean(remotes.data || remotes.error)
+  useEffect(() => {
+    if (!threadId || !tree.data || tree.busy || !branchesRead || !takePullRequest(threadId, tree.root)) return
+    // With nothing to commit, the committed branch goes straight to a pull request.
+    const chosen = tree.data.entries.length ? actions[2] : createPr
+    setAction(chosen); setOpenedBranch(branch); setOpen(true)
+    void run(chosen)
+  }, [prRequest, threadId, tree.data, tree.busy, branchesRead]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (event: FormEvent) => { event.preventDefault(); void run() }
   const progress = action.pr ? "Committing and creating the pull request…" : action.push ? "Committing and pushing…" : "Committing…"
