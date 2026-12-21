@@ -24,24 +24,24 @@ function SourceLabel({ root, computer, source }: TerminalSourceOption) {
 }
 
 /** Lists every folder a terminal can open in, for a multi-folder project's empty dock. */
-export function TerminalSourceChoices({ options, disabled, open }: {
-  options: TerminalSourceOption[]; disabled: boolean; open: (source: TerminalSource) => void
+export function TerminalSourceChoices({ options, open }: {
+  options: TerminalSourceOption[]; open: (source: TerminalSource) => void
 }) {
   return <div role="group" aria-label="Open a terminal in" className="flex flex-col gap-1 px-2 py-1">
     <p className="px-2 text-xs text-muted-foreground">Open a terminal in</p>
     {options.map(option => <Button key={fileRootKey(option.root)} variant="ghost" className="h-auto justify-start gap-2 py-1.5 text-left font-normal"
-      disabled={disabled || !option.source} title={option.root.directory} onClick={() => { if (option.source) open(option.source) }}>
+      disabled={!option.source} title={option.root.directory} onClick={() => { if (option.source) open(option.source) }}>
       <SourceLabel {...option} />
     </Button>)}
   </div>
 }
 
-export function TerminalSourceMenu({ options, disabled, open }: {
-  options: TerminalSourceOption[]; disabled: boolean; open: (source: TerminalSource) => void
+export function TerminalSourceMenu({ options, open }: {
+  options: TerminalSourceOption[]; open: (source: TerminalSource) => void
 }) {
   const available = options.some(option => option.source)
   const onlySource = options.length === 1 ? options[0].source : undefined
-  const button = <IconButton label="New terminal tab" disabled={disabled || !available} onClick={onlySource ? () => open(onlySource) : undefined}>
+  const button = <IconButton label="New terminal tab" disabled={!available} onClick={onlySource ? () => open(onlySource) : undefined}>
     <Icon icon={Add01Icon} />
   </IconButton>
   if (options.length <= 1) return button

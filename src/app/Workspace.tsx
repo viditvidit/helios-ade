@@ -29,6 +29,7 @@ import { ComposerSlot, MessageFiles } from "@/features/Conversations"
 import type { TerminalTabs } from "@/features/Terminal"
 
 const DEFAULT_WORKBENCH_WIDTH = 494
+const DEFAULT_TERMINAL_HEIGHT = 190
 const chatPaneClass = "relative flex h-full min-h-0 min-w-0 flex-col"
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
@@ -269,7 +270,21 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const setup = runtimeRequests?.setups?.find(job => job.state === "running")
   const [hiddenSetup, setHiddenSetup] = useState<string>()
   const dock = terminal || Boolean(setup && hiddenSetup !== setup.attempt)
-  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: dock ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const terminalPanel = usePanelRef()
+  const terminalPane = useRef<HTMLDivElement>(null)
+  const terminalHeightKey = ownChatWindow ? `helios:terminal-height:${ownChatWindow}` : "helios:terminal-height"
+  const [terminalHeight, setTerminalHeight] = useState(() => {
+    try { return Number(localStorage.getItem(terminalHeightKey)) || undefined } catch { return undefined }
+  })
+  const [openedTerminal, setOpenedTerminal] = useState(dock ? session.id : undefined)
+  useLayoutEffect(() => { setOpenedTerminal(current => dock ? session.id : current === session.id ? current : undefined) }, [dock, session.id])
+  useLayoutEffect(() => {
+    const panel = terminalPanel.current
+    if (!dock || !panel) return
+    const pixels = terminalHeight ?? DEFAULT_TERMINAL_HEIGHT
+    if (Math.abs(panel.getSize().inPixels - pixels) > 1) panel.resize(pixels)
+  }, [dock, terminalPanel, terminalHeight])
+  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: ["workspace", "terminal"], onlySaveAfterUserInteractions: true })
   const swipePane = fullView ? undefined : split?.activePane ?? "primary"
 
   const primaryLeads = split?.side !== "left"
@@ -335,7 +350,14 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     }} />
 
   return <ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
-    <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
+    <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={(layout, meta) => {
+      terminalLayout.onLayoutChanged(layout, meta)
+      if (!meta.isUserInteraction || !dock) return
+      const pixels = terminalPanel.current?.getSize().inPixels
+      if (!pixels || pixels <= 0) return
+      setTerminalHeight(pixels)
+      try { localStorage.setItem(terminalHeightKey, String(pixels)) } catch { /* Keep the in-memory height. */ }
+    }}>
       <ResizablePanel id="workspace" minSize={dock ? "38%" : 0}>
         <ResizableGroup data-split-area id={split?.side === "left" ? "chat-layout-left" : "chat-layout-right"} className="relative"
           groupRef={chatGroup} defaultLayout={splitLayout} orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
@@ -383,14 +405,22 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           </ResizablePanel>
         </ResizableGroup>
       </ResizablePanel>
-      {dock && <>
-        <WorkspaceDivider aria-label="Resize terminal" />
-        <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
-          <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
-            <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />
-          </Suspense>
-        </ResizablePanel>
-      </>}
+      {dock && <WorkspaceDivider aria-label="Resize terminal" />}
+      {/* Keep the mounted terminal clipped at its laid-out height so hiding and reopening stay instant. */}
+      <ResizablePanel id="terminal" className={!dock ? "overflow-hidden!" : undefined} panelRef={terminalPanel}
+        defaultSize={dock ? terminalHeight ?? DEFAULT_TERMINAL_HEIGHT : 0} minSize={dock ? "105px" : 0}
+        maxSize={dock ? "60%" : 0} groupResizeBehavior="preserve-pixel-size"
+        onResize={size => {
+          if (dock && size.inPixels > 0) terminalPane.current?.style.setProperty("--terminal-height", `${size.inPixels}px`)
+        }}>
+        <div ref={terminalPane} inert={!dock} className={`flex h-full min-h-0 min-w-0 flex-col ${dock ? "" : "invisible"}`}
+          style={dock ? undefined : { minHeight: `var(--terminal-height, ${terminalHeight ?? DEFAULT_TERMINAL_HEIGHT}px)` }}>
+          {(dock || openedTerminal === session.id) &&
+            <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
+              <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />
+            </Suspense>}
+        </div>
+      </ResizablePanel>
     </ResizableGroup>
   </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider>
 }
