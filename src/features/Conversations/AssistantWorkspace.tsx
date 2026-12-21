@@ -2,7 +2,7 @@ import type { TurnReview } from "@/features/Sessions"
 import { PreviewLinks } from "@/shared/previewLinks"
 import { GitHubLinks } from "@/shared/githubLinks"
 import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
-import { requestPullRequest } from "@/features/Workbench"
+import { requestPullRequest, TurnDiffTotals } from "@/features/Workbench"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
@@ -24,8 +24,7 @@ import { DelegationCard } from "./Transcript/DelegationControls"
 import { CompareCard } from "./Transcript/CompareCard"
 import { AgentIcon } from "@/components/AgentIcon"
 import type { ReactNode } from "react"
-import { turnFileChanges } from "@/shared/turnFileChanges"
-import { TurnChangeCounts } from "./Transcript/TurnFiles"
+import { replyFileChanges } from "./Transcript/TurnFiles"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -150,7 +149,6 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const lastTurn = session.turns.at(-1)
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
-  const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined || file.deletions !== undefined), [lastTurn])
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const slot = useContext(ComposerSlot)
   const [expandedChat, setExpandedChat] = useState<string>()
@@ -489,6 +487,11 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
+  // Include adjacent continuations under the same prompt, just like the reply's files card.
+  let responseStart = session.turns.length - 1
+  while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
+  const responseFiles = useMemo(() => replyFileChanges(session.turns.slice(responseStart)), [session.turns, responseStart])
+  const latestDiff = (!nativeRunning || parentExecuting || parked) && responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
@@ -877,12 +880,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
     <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
-      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running || latestDiff ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
-        {running && latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
-        {!running && <Icon icon={ArrowDown02Icon} />}
+        {latestDiff && <TurnDiffTotals files={responseFiles} compact />}
+        {!running && !latestDiff && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}

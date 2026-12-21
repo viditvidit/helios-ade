@@ -51,7 +51,7 @@ import { codexTurnFiles } from "./codexTurnDiff.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
-import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
+import { captureTurnFiles, captureTurnStart, type TurnSnapshot } from "./turnSnapshots.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments, type ChatAttachment } from "../src/shared/chatAttachments.ts"
 import { chatPermissions } from "../src/shared/runner.ts"
@@ -60,7 +60,7 @@ import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, nativeToolAction, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
@@ -144,6 +144,7 @@ class ObservedMap<K, V> extends Map<K, V> {
 const ACP_DISCOVERY_TTL = 30_000
 
 export class Runtime {
+  private turnSnapshots = new WeakMap<StoredRun, TurnSnapshot>()
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
   projectContext: (run: StoredRun) => string = () => ""
@@ -350,6 +351,8 @@ export class Runtime {
   }
   private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
+      this.cancelTurnDiff(run)
+      this.turnSnapshots.delete(run)
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
     }
@@ -1442,8 +1445,59 @@ export class Runtime {
     }
     const account = this.accounts().find(account => account.id === run.accountId)
     if (!account) throw new Error("The selected account is unavailable")
+    // The owning computer takes one baseline for the prompt, before either provider starts.
+    if (!run.request.operation && (run.request.mode === "build" || isAcp(account))) {
+      const roots = run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]
+      if (!this.overlapsTurn(run, roots)) {
+        const before = await captureTurnStart(roots)
+        if (run.state !== "starting") return
+        if (before) this.turnSnapshots.set(run, before)
+      }
+    }
     if (!previous) run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
     return this.adapter(run.turn.providerKind).start({ run, member, account, importedNativeId })
+  }
+  private overlapsTurn(run: StoredRun, roots: string[]) {
+    for (const other of this.runs.values()) {
+      if (other === run || other.hostId !== run.hostId) continue
+      if (!activeRun(other.state) && (other.turn.startedAt ?? 0) < (run.turn.startedAt ?? 0)) continue
+      if (roots.some(root => runOverlaps(other, root))) return true
+    }
+    return false
+  }
+  private async turnFiles(run: StoredRun, final: boolean) {
+    const save = final ? (bytes: Buffer) => ({ runId: run.id, hash: this.store.putArtifact(bytes) }) : undefined
+    const latest = this.turnDiffs.get(run)
+    const reported = latest && (!run.nativeTurnId || latest.turnId === run.nativeTurnId) ? codexTurnFiles(latest.diff, save) : undefined
+    const before = this.turnSnapshots.get(run)
+    if (!before) return reported
+    const roots = before.map(snapshot => snapshot.directory)
+    if (this.overlapsTurn(run, roots)) return reported
+    const changes = await captureTurnFiles(before, reported, save)
+    if (!changes || this.overlapsTurn(run, roots)) return reported
+    return changes.length || reported ? changes : undefined
+  }
+  private cancelTurnDiff(run: StoredRun) {
+    clearTimeout(this.turnDiffTimers.get(run))
+    this.turnDiffTimers.delete(run)
+  }
+  private scheduleTurnDiff(run: StoredRun, item?: NativeItem) {
+    if (run.state !== "running" || run.stopRequested) return
+    if (item) {
+      if (!this.turnSnapshots.has(run)) return
+      const kind = nativeToolAction(item)?.kind
+      if (!item.editedPaths?.length && kind !== "edit" && kind !== "move" && kind !== "delete" && kind !== "execute") return
+    }
+    this.cancelTurnDiff(run)
+    const timer = setTimeout(async () => {
+      const files = await this.turnFiles(run, false)
+      // A later edit or completion supersedes this read even if Git was still running.
+      if (this.turnDiffTimers.get(run) !== timer || run.state !== "running") return
+      if (JSON.stringify(files) === JSON.stringify(run.turn.fileChanges)) return
+      run.turn.fileChanges = files
+      this.persist(run)
+    }, 300)
+    this.turnDiffTimers.set(run, timer)
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
@@ -1539,12 +1593,6 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
-    const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
-      .filter((root, index, roots) => roots.indexOf(root) === index)
-    let before: NonNullable<Awaited<ReturnType<typeof captureAcpTurnStart>>>[] | undefined
-    const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
-      runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const priorSession = run.nativeThreadId
       const sessionId = await agent.open(cwd, [mcp], priorSession, this.agentSetup.authMethod(account)).catch(error => {
@@ -1599,33 +1647,16 @@ export class Runtime {
       const prompt = nativeCommand ? [{ type: "text", text: command!.text }] : [
         { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
-      if (!captureRoots.some(overlapping)) {
-        const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
-        // Partial coverage would hide edits from uncovered folders, so fall back to the provider's edit receipts.
-        if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
-      }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.turn.commands = agent.commands
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)
-      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !captureRoots.some(overlapping)) {
-        const snapshots = before
-        const results = await Promise.all(captureRoots.map((root, index) =>
-          captureAcpTurnFiles(root, snapshots[index], bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))))
-        if (!run.stopRequested && run.state === "running" && !captureRoots.some(overlapping) && results.every(files => files !== undefined)) {
-          const captured = new Set<string>()
-          const changes = results.flatMap((files, index) => files.flatMap(file => {
-            const absolute = join(captureRoots[index], file.path)
-            if (captured.has(absolute)) return []
-            captured.add(absolute)
-            return [index === 0 ? file : { ...file, path: absolute }]
-          }))
-          if (changes.length) run.turn.fileChanges = changes
-        }
-      }
+      this.cancelTurnDiff(run)
+      const files = stopReason !== "cancelled" && stopReason !== "refusal" ? await this.turnFiles(run, true) : undefined
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
       if (run.state === "running") {
+        run.turn.fileChanges = run.stopRequested ? undefined : files
         if (!nativeCommand) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
         run.acpOutcome = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
         this.persist(run)
@@ -1744,6 +1775,7 @@ export class Runtime {
       const index = run.items.findIndex(previous => previous.id === item.id)
       if (index < 0) run.items.push(item)
       else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      if (item.status === "completed") this.scheduleTurnDiff(run, item)
       run.turn.parts = itemParts(run.items)
     }
     if (!item && run.turn.commands === agent.commands) return
@@ -1827,7 +1859,7 @@ export class Runtime {
     run.turn.nativeTitle = text
     return true
   }
-  private receive(accountId: string, frame: Frame) {
+  private async receive(accountId: string, frame: Frame) {
     if (frame.method === "account/login/completed") {
       const login = this.logins.get(accountId)
       if (login && frame.params?.loginId === login.loginId) login.ended = true
@@ -1854,13 +1886,7 @@ export class Runtime {
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
-        clearTimeout(this.turnDiffTimers.get(run))
-        this.turnDiffTimers.set(run, setTimeout(() => {
-          const latest = this.turnDiffs.get(run)
-          if (!latest || !activeRun(run.state) || (run.nativeTurnId && run.nativeTurnId !== latest.turnId)) return
-          const files = codexTurnFiles(latest.diff)
-          if (files) { run.turn.fileChanges = files; this.persist(run) }
-        }, 300))
+        this.scheduleTurnDiff(run)
       }
       return
     }
@@ -1930,14 +1956,12 @@ export class Runtime {
         run.items[index] = { ...previous, ...item }
       }
       this.recordAsyncQuestions(run, item)
+      if (frame.method === "item/completed") this.scheduleTurnDiff(run, item)
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
-      const latest = this.turnDiffs.get(run)
-      clearTimeout(this.turnDiffTimers.get(run))
-      if (turn.status !== "completed" && !limit) delete run.turn.fileChanges
-      if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+      this.cancelTurnDiff(run)
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1947,6 +1971,9 @@ export class Runtime {
         }
         this.finishGoal(run)
       } else {
+        const files = turn.status === "completed" || limit ? await this.turnFiles(run, true) : undefined
+        if (!activeRun(run.state) || run.nativeTurnId !== turn.id) return
+        run.turn.fileChanges = files
         run.state = turn.status === "completed" || limit ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
         if (run.state === "interrupted") run.turn.stopped = true
       }
