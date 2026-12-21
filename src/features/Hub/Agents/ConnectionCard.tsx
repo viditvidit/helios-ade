@@ -13,8 +13,8 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import type { AccountView } from "@/shared/runtime"
 
-export function ConnectionCard({ account, busy, active, signingIn, rename, signIn, deviceSignIn, remove, setup, changeHome }: {
-  account: AccountView; busy: boolean; active: boolean; signingIn: boolean
+export function ConnectionCard({ account, alsoOn, busy, active, signingIn, rename, signIn, deviceSignIn, remove, setup, changeHome }: {
+  account: AccountView; alsoOn?: { host: string; name: string }[]; busy: boolean; active: boolean; signingIn: boolean
   rename: (name: string) => Promise<void>; signIn: () => void; deviceSignIn?: () => void; remove: () => void; setup?: ReactNode
   changeHome?: (home: string) => Promise<void>
 }) {
@@ -36,6 +36,7 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
         </span>
         <span className={`mt-1 block wrap-anywhere text-sm ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</span>
         {account.identity && account.error && <span role="alert" className="mt-1 block wrap-anywhere text-sm text-destructive">{account.error}</span>}
+        {alsoOn && alsoOn.length > 0 && <span className="mt-1 block text-xs text-muted-foreground">Same account on {alsoOn.map(entry => entry.name === account.name ? entry.host : `${entry.host} (as “${entry.name}”)`).join(", ")}</span>}
         <span className="mt-1 block text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? "Uses your existing Claude Code login." : account.providerKind === "acp" ? account.registryId ? "ACP Registry" : "Custom ACP command" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</span>
       </span>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />

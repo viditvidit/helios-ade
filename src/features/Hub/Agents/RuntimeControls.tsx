@@ -15,14 +15,13 @@ import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
 const AcpSignInTerminal = lazy(() => import("./AcpSignInTerminal"))
 
 export function useRuntimeControls(client?: HubClient) {
-  const [removed, setRemoved] = useState<AccountView>()
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState("")
   const [devices, setDevices] = useState<DeviceCatalog>({ devices: [], workspaces: [] })
@@ -43,21 +42,16 @@ export function useRuntimeControls(client?: HubClient) {
       throw error
     } finally { setChecking(false) }
   }
-  async function changeAccount(id: string, remove: boolean) {
+  async function removeAccount(id: string) {
     if (!client) return
-    await client.api(remove ? "/accounts/remove" : "/accounts/restore", { id })
-    setRemoved(remove ? catalog.accounts.find(account => account.id === id) : undefined)
-    if (remove) client.models = client.models.filter(model => !model.id.startsWith(`${id}/`))
+    await client.api("/accounts/remove", { id })
+    client.models = client.models.filter(model => !model.id.startsWith(`${id}/`))
     setLogin(current => current?.accountId === id ? undefined : current)
-    setCatalog(current => {
-      const accounts = [...current.accounts, ...(current.removedAccounts ?? [])]
-      const moved = accounts.find(account => account.id === id)
-      return {
-        ...current, models: client.models,
-        accounts: [...current.accounts.filter(a => a.id !== id), ...(!remove && moved ? [moved] : [])],
-        removedAccounts: [...(current.removedAccounts ?? []).filter(a => a.id !== id), ...(remove && moved ? [moved] : [])]
-      }
-    })
+    setCatalog(current => ({
+      ...current, models: client.models,
+      accounts: current.accounts.filter(a => a.id !== id),
+      removedAccounts: []
+    }))
     await refresh()
   }
   async function renameAccount(id: string, name: string) {
@@ -111,7 +105,7 @@ export function useRuntimeControls(client?: HubClient) {
     }
     return map
   }, [view, client])
-  return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
+  return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, removeAccount, renameAccount }
 }
 
 export type Controls = ReturnType<typeof useRuntimeControls>
@@ -126,7 +120,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
   const checkingLogin = useRef(false)
   const [name, setName] = useState("")
   const [selected, setSelected] = useState("local")
-  const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, changeAccount, renameAccount, removed, setRemoved } = controls
+  const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, removeAccount, renameAccount } = controls
   const hostId = client.hosts.hosts.some(host => host.id === selected) ? selected : "local"
   const local = hostId === "local"
   const action = (fn: () => Promise<unknown>) => runAction(fn, hostId)
@@ -220,19 +214,30 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
           {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
           {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
           {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
-          {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
+          {accounts.map(account => {
+            const loginKey = account.usageAccountKey ? `key:${account.providerKind ?? "codex"}:${account.usageAccountKey}`
+              : account.identity?.includes("@") ? `email:${account.providerKind ?? "codex"}:${account.identity.toLowerCase()}` : undefined
+            const alsoOn = loginKey ? catalog.accounts
+              .filter(other => other.id !== account.id && (other.hostId ?? "local") !== (account.hostId ?? "local") && (
+                (other.usageAccountKey && `key:${other.providerKind ?? "codex"}:${other.usageAccountKey}` === loginKey) ||
+                (!other.usageAccountKey && other.identity?.includes("@") && `email:${other.providerKind ?? "codex"}:${other.identity.toLowerCase()}` === loginKey) ||
+                (account.identity?.includes("@") && other.identity?.includes("@") && other.providerKind === account.providerKind && other.identity.toLowerCase() === account.identity.toLowerCase())
+              ))
+              .map(other => ({ host: other.hostName ?? "This computer", name: other.name })) : undefined
+            return <ConnectionCard key={account.id} account={account} alsoOn={alsoOn} busy={busy}
             active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
             setup={account.providerKind === "acp" ? <AcpAccountSetup key={account.id} account={account} client={client} refresh={refresh}
               disabled={busy || Boolean(login) || view.runs.some(run => run.accountId === account.id && activeRun(run.state))}
               signIn={mode => void action(() => beginLogin(account.id, account.name, mode))} /> : account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
               disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
-            rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
+            rename={name => renameAccount(account.id, name)} remove={() => void action(() => removeAccount(account.id))}
             changeHome={local && account.providerKind === "codex" ? async home => {
               await client.api("/accounts/configure", { id: account.id, settings: { action: "codexHome", home } })
               await refresh().catch(() => {}) // The catalog reports refresh errors independently of the saved location.
             } : undefined}
             signIn={() => void action(() => beginLogin(account.id, account.name))}
-            deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />)}
+            deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />
+          })}
           {local && detection?.antigravity && !accounts.some(account => account.providerKind === "antigravity" && (account.identity || account.source === "managed")) &&
             <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
               <AgentIcon agent="antigravity" compact />
@@ -300,11 +305,6 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
               </div>
             </form>
           </details>}
-        {removed && (local ? !removed.hostId : removed.hostId === hostId) && <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span role="status" className="min-w-0 flex-1 wrap-anywhere">{removed.name} removed.</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void action(() => changeAccount(removed.id, false))}>Undo</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRemoved(undefined)}>Dismiss</Button>
-        </div>}
         {(checkError || error) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || checkError}</p>}
 
       </TabsContent>

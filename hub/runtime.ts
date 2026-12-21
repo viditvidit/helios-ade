@@ -15,6 +15,7 @@ import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivi
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
+import { resolveAcpMode } from "../src/shared/acpMode.ts"
 import { modelCommand } from "../src/shared/heliosCommands.ts"
 import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
@@ -249,6 +250,9 @@ export class Runtime {
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
+    for (const row of store.db.prepare("SELECT account_id FROM removed_accounts").all()) {
+      this.deleteAccountRecord(String(row.account_id))
+    }
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
@@ -527,7 +531,7 @@ export class Runtime {
       throw new Error("Choose an existing Codex home folder that the user running Helios can read and write")
     }
     if (this.accountAtHome(home, this.accounts(true).filter(account => account.id !== accountId))) {
-      throw new Error("This Codex home is already registered. Restore the existing connection if it was removed.")
+      throw new Error("This Codex home is already registered.")
     }
     return home
   }
@@ -701,6 +705,16 @@ export class Runtime {
     this.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(name.trim(), id)
     return { id, name: name.trim() }
   }
+  private deleteAccountRecord(id: string) {
+    let hadSecret = false
+    this.store.transaction(() => {
+      this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
+      this.store.db.prepare("DELETE FROM account_sources WHERE account_id=?").run(id)
+      hadSecret = this.agentSetup.deleteRows(id)
+      this.store.db.prepare("DELETE FROM accounts WHERE id=?").run(id)
+    })
+    if (hadSecret) this.agentSetup.removeSecret(id)
+  }
   async removeAccount(id: unknown) {
     if (typeof id === "string" && this.changingCodexHomes.has(id)) throw new Error("Wait for the Codex home update to finish")
     if (typeof id === "string" && this.logins.has(id)) throw new Error("Cancel sign-in before removing this account")
@@ -710,8 +724,7 @@ export class Runtime {
     if (this.agentSetup.signingIn(id) || this.cursorUsageAuth.active(id)) throw new Error("Finish the current sign-in before removing this account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
-    // Retain native bindings and credentials; removed accounts require explicit restoration.
-    this.store.db.prepare("INSERT OR IGNORE INTO removed_accounts VALUES (?)").run(id)
+    this.deleteAccountRecord(id)
     this.removing.add(id)
     const pending = this.processes.get(id)
     try { if (pending) await (await pending.catch(() => undefined))?.close() }
@@ -720,14 +733,6 @@ export class Runtime {
       this.removing.delete(id)
     }
     return { removed: true }
-  }
-  async restoreAccount(id: unknown) {
-    const remote = typeof id === "string" && accountDevice(id)
-    if (remote) return this.devices!.call(remote.hostId, "/accounts/restore", { id: remote.accountId })
-    if (typeof id === "string" && this.removing.has(id)) throw new Error("Account removal is still finishing. Try restoring it shortly.")
-    if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
-    this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
-    return { restored: true }
   }
   async writePullRequest(input: { modelId: string; evidence: string }) {
     if (typeof input.modelId !== "string" || typeof input.evidence !== "string" || !input.evidence.trim() || input.evidence.length > 70_000) throw new Error("Missing or invalid pull request writing context.")
@@ -974,7 +979,8 @@ export class Runtime {
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
-      removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
+      // Keep the catalog field for CATALOG_VERSION compatibility.
+      removedAccounts: [] }
   }
   stopRegistryInstalls() { for (const operation of this.registryOperations.values()) operation.controller?.abort() }
   get signingIn() { return this.logins.size > 0 || [...this.registryOperations.values()].some(operation => operation.controller) || this.agentSetup.active() || this.cursorUsageAuth.active() }
@@ -1397,11 +1403,16 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
+    const modelCaps = this.catalogModels.find(entry => entry.id === run.request.modelId)?.capabilities
+    const expectedAgentMode = run.agentMode ?? (isAcpKind(run.turn.providerKind)
+      ? (run.turn.providerKind === "acp" ? run.request.agentMode ?? modelCaps?.currentMode
+        : resolveAcpMode(run.turn.providerKind, modelCaps?.modes ?? [], run.request.permission, run.request.agentMode) ?? run.request.agentMode ?? modelCaps?.currentMode ?? "default")
+      : undefined)
     const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
       run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
         projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
       run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
-        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run) })].filter(Boolean).join("\n")
+        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run, expectedAgentMode) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")

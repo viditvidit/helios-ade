@@ -1,5 +1,5 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ComponentProps } from "react"
 import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
@@ -11,10 +11,12 @@ import { composerArrow, PromptEditor } from "./PromptEditor"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
-import type { AppMention, Model, Skill, WorkspaceRunner } from "@/shared/runner"
-import { modelCommandQuery } from "@/shared/heliosCommands"
+import { effortLabel, reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
+import { modelCommandQuery, modelCommands } from "@/shared/heliosCommands"
 import { accountDevice } from "@/shared/devices"
 import { AgentIcon } from "@/components/AgentIcon"
+import type { UsageSource } from "@/shared/usage"
+import { resolveReasoningEffort, type AppMention, type Model, type Skill, type WorkspaceRunner } from "@/shared/runner"
 import type { ScratchpadMention } from "@/shared/scratchpads"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
@@ -36,11 +38,55 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   recentFiles?: () => ProjectReference[]
   /** Models offered after `/delegate`, `/consult` and `/review`. */
   models?: readonly Model[]
+  usage?: UsageSource
+  /** Switches this chat's model via `/model`. */
+  switchModel?: { models: readonly Model[]; current?: string; choose: (modelId: string) => void }
+  /** Switches this chat's reasoning effort via `/reasoning`. */
+  switchReasoning?: { model: Model; current?: string; choose: (effort?: string) => void }
   /** Switches the chat's computer; `/device` lists computers to choose. */
   chooseComputer?: (computer: WorkspaceComputer) => void
 }
 
-type Option = { key?: string; group?: string; label: string; path: string; detail: string; hint?: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+type Option = { key?: string; group?: string; label: string; path: string; detail: string; hint?: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch; chooseEffort?: Model } & Pick<Command, "select" | "selectInline">
+const inlineHeliosCommands = new Set<string>([...modelCommands, "model", "reasoning"])
+const inlineModelCommand = (command: Command) => !command.select && inlineHeliosCommands.has(command.name)
+const effortOptionKey = (effort?: string) => `effort:${effort ?? "default"}`
+const noSubscription = () => () => {}
+const noSnapshot = () => undefined
+function modelAccount(model: Model) {
+  return model.id.includes("/") ? model.id.split("/", 1)[0] : ""
+}
+function dedupeModelsByAccount(list: readonly Model[], identities: Map<string, string | undefined>, preferredHostId: string, preferredModelId?: string) {
+  const chosen = new Map<string, Model>()
+  const score = (model: Model) => (model.id === preferredModelId ? 2 : 0) + ((accountDevice(modelAccount(model))?.hostId ?? "local") === preferredHostId ? 1 : 0)
+  for (const model of list) {
+    const account = modelAccount(model)
+    const key = `${model.providerKind ?? "codex"}/${identities.get(account) ?? account}/${model.id.slice(account.length + 1)}`
+    const existing = chosen.get(key)
+    if (!existing || score(model) > score(existing)) chosen.set(key, model)
+  }
+  return [...chosen.values()]
+}
+function multiAccountProviders(list: readonly Model[], identities: Map<string, string | undefined>) {
+  const byKind = new Map<string, Set<string>>()
+  for (const model of list) {
+    const kind = model.providerKind ?? "codex"
+    const account = modelAccount(model)
+    const accounts = byKind.get(kind) ?? new Set<string>()
+    accounts.add(identities.get(account) ?? account)
+    byKind.set(kind, accounts)
+  }
+  return new Set([...byKind].filter(([, accounts]) => accounts.size > 1).map(([kind]) => kind))
+}
+const dedupeOptions = (entries: Option[]) => {
+  const seen = new Set<string>()
+  return entries.filter(entry => {
+    const key = optionKey(entry)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 const optionKey = (option: Option) => option.key ?? option.token
 const optionId = (base: string, key: string) => `${base}-${encodeURIComponent(key)}`
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
@@ -58,8 +104,10 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, chooseComputer, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, usage, switchModel, switchReasoning, chooseComputer, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
+  const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
+  const accountIdentities = useMemo(() => new Map(usageAccounts?.map(account => [account.id, account.accountKey])), [usageAccounts])
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
@@ -90,19 +138,22 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [dismissedAt, setDismissedAt] = useState<number | null>(null)
   const [active, setActive] = useState<string>()
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
+  const [effortPicker, setEffortPicker] = useState<{ anchor: string; model: Model }>()
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || props.readOnly ? undefined : value.slice(0, caret)
-  const modelQuery = prefix === undefined || !models?.length || caret !== value.length ? undefined : modelCommandQuery(prefix)
+  const modelQuery = prefix === undefined || !models?.length ? undefined : modelCommandQuery(prefix)
+  const switchModelQuery = prefix === undefined || !switchModel?.models.length ? null : /(?:^|\s)\/model\s([^\s@]*)$/i.exec(prefix)
+  const switchReasoningQuery = prefix === undefined || !switchReasoning ? null : /(?:^|\s)\/reasoning\s([^\s@]*)$/i.exec(prefix)
   const deviceQuery = prefix === undefined || !chooseComputer || caret !== value.length ? null : /^\s*\/device\s([^\s@]*)$/i.exec(prefix)
-  const strictMention = prefix === undefined || modelQuery || deviceQuery ? null
+  const strictMention = prefix === undefined || modelQuery || switchModelQuery || switchReasoningQuery || deviceQuery ? null
     : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix)
       ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
   const activeStrictMention = strictMention && caret !== undefined && dismissedAt === caret - strictMention[1].length - 1 ? null : strictMention
   const rawSlash = prefix === undefined || activeStrictMention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
-  const rawMention = strictMention ?? (prefix === undefined || rawSlash || modelQuery || deviceQuery ? null
+  const rawMention = strictMention ?? (prefix === undefined || rawSlash || modelQuery || switchModelQuery || switchReasoningQuery || deviceQuery ? null
     : /(?:^|\s)@((?!(?:device|file|folder|project-file|project-folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix))
   const mentionStart = rawMention && caret !== undefined ? caret - rawMention[1].length - 1 : undefined
   const mention = mentionStart !== undefined && dismissedAt === mentionStart ? null : rawMention
@@ -112,11 +163,16 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const modelStart = modelQuery && caret !== undefined ? caret - modelQuery.term.length - 1 : undefined
   const modelTrigger = modelQuery && dismissedAt !== modelStart ? ["", modelQuery.term] as const : null
+  const choosingEffort = modelTrigger && effortPicker && effortPicker.anchor === prefix ? effortPicker.model : undefined
+  const switchModelStart = switchModelQuery && caret !== undefined ? caret - switchModelQuery[1].length - 1 : undefined
+  const switchModelTrigger = switchModelQuery && dismissedAt !== switchModelStart ? ["", switchModelQuery[1]] as const : null
+  const switchReasoningStart = switchReasoningQuery && caret !== undefined ? caret - switchReasoningQuery[1].length - 1 : undefined
+  const switchReasoningTrigger = switchReasoningQuery && dismissedAt !== switchReasoningStart ? ["", switchReasoningQuery[1]] as const : null
   const deviceStart = deviceQuery && caret !== undefined ? caret - deviceQuery[1].length - 1 : undefined
   const deviceTrigger = deviceQuery && dismissedAt !== deviceStart ? ["", deviceQuery[1]] as const : null
-  const pickerTrigger = modelTrigger ?? deviceTrigger
-  const trigger = mention ?? pickerTrigger ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
-  const triggerStart = trigger ? (mention ? mentionStart : modelTrigger ? modelStart : deviceTrigger ? deviceStart : slashStart) : undefined
+  const pickerTrigger = modelTrigger ?? switchModelTrigger ?? switchReasoningTrigger ?? deviceTrigger
+  const trigger = mention ?? pickerTrigger ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline || inlineModelCommand(command)) ? slash : null)
+  const triggerStart = trigger ? (mention ? mentionStart : modelTrigger ? modelStart : switchModelTrigger ? switchModelStart : switchReasoningTrigger ? switchReasoningStart : deviceTrigger ? deviceStart : slashStart) : undefined
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
@@ -177,7 +233,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   })
   const typedOption = typedMatch && fileOption(typedMatch)
   const fileOptions = browsing ? matchingPaths.map(fileOption).filter(option => option.token !== typedOption?.token) : []
-  const matchingCommands = slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
+  const matchingCommands = slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline || inlineModelCommand(command)) &&
     slashRank(command.name, slashQuery) < Infinity) : []
   const toCommandOption = (command: Command, group: string): Option => {
     const token = command.token ?? (command.native ? "/$" : "/") + command.name
@@ -191,34 +247,108 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const sortGroup = <T extends { name: string }>(entries: T[]) => slashQuery
     ? entries.slice().sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)) : entries
   const agentCommandGroup = agentLabel || "Agent"
-  const agentOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) !== "Helios"))
-    .map(command => toCommandOption(command, command.group ?? agentCommandGroup))
-  const heliosOptions = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) === "Helios"))
-    .map(command => toCommandOption(command, "Helios"))
-  const skillOptions: Option[] = wantSkills ? (skillList?.entries ?? [])
+  const agentCommands = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) !== "Helios"))
+  const heliosMatched = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) === "Helios"))
+  const skillMatched = wantSkills ? (skillList?.entries ?? [])
     .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
-    .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
-      const separator = skill.name.lastIndexOf(":")
-      const label = "/" + skill.name.slice(separator + 1)
+    .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12) : []
+  const agentOptions = dedupeOptions(agentCommands.map(command => toCommandOption(command, command.group ?? agentCommandGroup)))
+  const heliosOptions = dedupeOptions(heliosMatched.map(command => toCommandOption(command, "Helios")))
+  const skillOptions: Option[] = skillMatched.map(skill => {
+    const separator = skill.name.lastIndexOf(":")
+    const label = "/" + skill.name.slice(separator + 1)
+    return {
+      key: `Skills:$${skill.name}`, group: "Skills", label, author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+      path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name,
+    }
+  })
+  const bestRank = (entries: readonly { name: string }[]) => entries.reduce((best, entry) => Math.min(best, slashRank(entry.name, slashQuery)), Infinity)
+  const orderedGroups = slashQuery
+    ? [
+        { order: 0, rank: bestRank(agentCommands), options: agentOptions },
+        { order: 1, rank: bestRank(heliosMatched), options: heliosOptions },
+        { order: 2, rank: bestRank(skillMatched), options: skillOptions },
+      ].sort((a, b) => a.rank - b.rank || a.order - b.order)
+    : [{ options: agentOptions }, { options: heliosOptions }, { options: skillOptions }]
+  const commandOptions: Option[] = orderedGroups.flatMap(group => group.options)
+  const modelNeedle = modelTrigger?.[1].toLowerCase() ?? ""
+  const commandPool = useMemo(() => modelTrigger ? dedupeModelsByAccount(models ?? [], accountIdentities, currentComputerId) : [], [modelTrigger, models, accountIdentities, currentComputerId])
+  const commandMultiAccounts = modelTrigger ? multiAccountProviders(commandPool, accountIdentities) : undefined
+  const modelOptions: Option[] = choosingEffort
+    ? reasoningEffortOptions(choosingEffort).map(effort => ({
+        key: effortOptionKey(effort),
+        label: effortLabel(effort, choosingEffort.reasoningEffortLabels),
+        hint: effort && effort === choosingEffort.defaultReasoningEffort ? "Default" : undefined,
+        path: "",
+        detail: "",
+        icon: null,
+        token: (modelQuery?.after ? "" : " ") + "@model:" + choosingEffort.id + (effort ? "#" + effort : ""),
+      }))
+    : modelTrigger ? commandPool.filter(model => !modelNeedle ||
+      model.name.toLowerCase().includes(modelNeedle) || (model.provider ?? "").toLowerCase().includes(modelNeedle)).slice(0, 12).map(model => {
+      const computer = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
+      const remote = computer === currentComputerId ? undefined : computerName?.(computer) ?? computer
+      const efforts = reasoningEffortOptions(model)
+      const showAccount = commandMultiAccounts!.has(model.providerKind ?? "codex")
       return {
-        key: `Skills:$${skill.name}`, group: "Skills", label, author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-        path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name,
+        key: model.id,
+        label: model.name,
+        hint: showAccount ? [model.provider, remote].filter(Boolean).join(" · ") || undefined : undefined,
+        path: "",
+        detail: "",
+        title: [model.name, model.provider, remote].filter(Boolean).join(" · "),
+        icon: <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} />,
+        token: (modelQuery?.after ? "" : " ") + "@model:" + model.id,
+        chooseEffort: efforts.length > 1 ? model : undefined,
       }
     }) : []
-  const commandOptions: Option[] = [...agentOptions, ...heliosOptions, ...skillOptions]
-  const modelNeedle = modelTrigger?.[1].toLowerCase() ?? ""
-  const modelOptions: Option[] = modelTrigger ? (models ?? []).filter(model => !modelNeedle ||
-    model.name.toLowerCase().includes(modelNeedle) || (model.provider ?? "").toLowerCase().includes(modelNeedle)).slice(0, 12).map(model => {
-    const computer = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
-    return { label: model.name, path: "", detail: [model.provider, computer === currentComputerId ? undefined : computerName?.(computer) ?? computer].filter(Boolean).join(" · "),
-      icon: <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} />, token: (modelQuery?.after ? "" : " ") + "@model:" + model.id }
-  }) : []
+  const removeSlashCommand = (match: RegExpExecArray) => {
+    if (caret === undefined) return
+    const cmdStart = match.index + match[0].indexOf("/")
+    const before = value.slice(0, cmdStart)
+    const after = value.slice(caret).replace(/^[\w.:-]*/, "")
+    const next = before.endsWith(" ") && after.startsWith(" ") ? before + after.slice(1) : before + after
+    nextCaret.current = cmdStart
+    change(next)
+  }
+  const switchModelNeedle = switchModelTrigger?.[1].toLowerCase() ?? ""
+  const switchPool = useMemo(() => switchModelTrigger && switchModel ? dedupeModelsByAccount(switchModel.models, accountIdentities, currentComputerId, switchModel.current) : [], [switchModelTrigger, switchModel, accountIdentities, currentComputerId])
+  const switchMultiAccounts = switchModelTrigger && switchModel ? multiAccountProviders(switchPool, accountIdentities) : undefined
+  const switchModelOptions: Option[] = switchModelTrigger && switchModel ? switchPool
+    .filter(model => !switchModelNeedle || model.name.toLowerCase().includes(switchModelNeedle) || (model.provider ?? "").toLowerCase().includes(switchModelNeedle))
+    .slice(0, 24).map(model => ({
+      key: model.id,
+      label: model.name,
+      hint: [switchMultiAccounts!.has(model.providerKind ?? "codex") ? model.provider : undefined, model.id === switchModel.current ? "Current" : undefined].filter(Boolean).join(" · ") || undefined,
+      path: "",
+      detail: "",
+      title: [model.name, model.provider].filter(Boolean).join(" · "),
+      icon: <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} />,
+      token: model.id,
+      select: () => { removeSlashCommand(switchModelQuery!); switchModel.choose(model.id) },
+    })) : []
+  const switchReasoningNeedle = switchReasoningTrigger?.[1].toLowerCase() ?? ""
+  const switchReasoningEffective = switchReasoning ? resolveReasoningEffort(switchReasoning.model, switchReasoning.current) : undefined
+  const switchReasoningOptions: Option[] = switchReasoningTrigger && switchReasoning ? reasoningEffortOptions(switchReasoning.model)
+    .filter(effort => {
+      const label = effortLabel(effort, switchReasoning.model.reasoningEffortLabels).toLowerCase()
+      return !switchReasoningNeedle || label.includes(switchReasoningNeedle) || (effort ?? "default").toLowerCase().includes(switchReasoningNeedle)
+    }).map(effort => ({
+      key: effortOptionKey(effort),
+      label: effortLabel(effort, switchReasoning.model.reasoningEffortLabels),
+      hint: effort === switchReasoningEffective ? "Current" : effort && effort === switchReasoning.model.defaultReasoningEffort ? "Default" : undefined,
+      path: "",
+      detail: "",
+      icon: null,
+      token: effort ?? "default",
+      select: () => { removeSlashCommand(switchReasoningQuery!); switchReasoning.choose(effort) },
+    })) : []
   const deviceOptions: Option[] = deviceTrigger ? matchingDevices.map(device => ({
     label: device.name, path: "", detail: device.available && device.directory ? "Run the next turn here" : "Unavailable",
     icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
     select: () => { change(""); chooseComputer?.(device) },
   })) : []
-  const options: Option[] = modelTrigger ? modelOptions : deviceTrigger ? deviceOptions : [
+  const options: Option[] = modelTrigger ? modelOptions : switchModelTrigger ? switchModelOptions : switchReasoningTrigger ? switchReasoningOptions : deviceTrigger ? deviceOptions : [
     ...commandOptions,
     ...(typedOption ? [typedOption] : []),
     ...fileOptions.filter(option => option.change),
@@ -266,8 +396,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   }, [slashStart, slashQuery])
 
   useEffect(() => {
-    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart && dismissedAt !== modelStart && dismissedAt !== deviceStart) setDismissedAt(null)
-  }, [dismissedAt, mentionStart, slashStart, modelStart, deviceStart])
+    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart && dismissedAt !== modelStart && dismissedAt !== switchModelStart && dismissedAt !== switchReasoningStart && dismissedAt !== deviceStart) setDismissedAt(null)
+  }, [dismissedAt, mentionStart, slashStart, modelStart, switchModelStart, switchReasoningStart, deviceStart])
 
   useEffect(() => {
     // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
@@ -315,15 +445,31 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     if (position !== caret) {
       setActive(undefined)
       setNavigation(undefined)
+      setEffortPicker(undefined)
     }
     setCaret(position)
   }
 
+  function insertToken(token: string, start: number, afterCaret: string) {
+    const suffix = mention && closedQuote ? afterCaret
+      : afterCaret.replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
+    const before = value.slice(0, start)
+    const separator = /^\s/.test(suffix) ? "" : " "
+    nextCaret.current = start + token.length + separator.length
+    change(before + token + separator + suffix)
+  }
+
   function insert(option: Option) {
     if (!trigger || caret === undefined) return
+    if (option.chooseEffort) {
+      setEffortPicker({ anchor: prefix ?? "", model: option.chooseEffort })
+      setActive(effortOptionKey(resolveReasoningEffort(option.chooseEffort)))
+      return
+    }
     const start = caret - trigger[1].length - 1
     setDismissedAt(option.select ? start : null)
     setNavigation(undefined)
+    setEffortPicker(undefined)
     const afterCaret = value.slice(caret)
     const suffix = mention && closedQuote ? afterCaret
       : afterCaret.replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
@@ -341,9 +487,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       setCaret(nextCaret.current)
       return
     }
-    const separator = /^\s/.test(suffix) ? "" : " "
-    nextCaret.current = start + token.length + separator.length
-    change(before + token + separator + suffix)
+    insertToken(token, start, afterCaret)
   }
 
   function enterFolder(folder: MentionMatch) {
@@ -367,7 +511,14 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
         </span>
       </div>}
-      <div id={id} role="listbox" aria-label={modelTrigger ? "Models" : deviceTrigger ? "Computers" : slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
+      {choosingEffort && <div className="sticky -top-1 z-1 flex items-center gap-1.5 bg-popover px-1 py-0.5">
+        <IconButton label="Back to models" title="Back (←)" size="icon-xs" tabIndex={-1}
+          onClick={() => { setEffortPicker(undefined); setActive(choosingEffort.id) }}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>
+        <AgentIcon agent={choosingEffort.providerKind ?? "codex"} identity={choosingEffort.agentId ?? choosingEffort.provider} compact size={14} />
+        <span className="truncate text-xs font-semibold">{choosingEffort.name}</span>
+        <span className="text-[11px] text-muted-foreground">Reasoning</span>
+      </div>}
+      <div id={id} role="listbox" aria-label={choosingEffort ? `Reasoning effort for ${choosingEffort.name}` : switchReasoningTrigger ? "Reasoning effort" : modelTrigger || switchModelTrigger ? "Models" : deviceTrigger ? "Computers" : slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
         {(() => {
           const renderOption = (option: Option, position: number) => {
             const key = optionKey(option)
@@ -414,7 +565,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {loading ? (slash ? "Loading…" : "Searching…") : modelTrigger ? "No matching models" : deviceTrigger ? "No matching computers" : slash ? "No matching commands" : "No visible files or folders"}
+        {loading ? (slash ? "Loading…" : "Searching…") : switchReasoningTrigger ? "No matching reasoning levels" : modelTrigger || switchModelTrigger ? "No matching models" : deviceTrigger ? "No matching computers" : slash ? "No matching commands" : "No visible files or folders"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
@@ -433,9 +584,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
             enterFolder(folder)
             return
           }
-          if (arrow === "ArrowLeft" && within) {
+          if (arrow === "ArrowLeft" && (within || choosingEffort)) {
             event.preventDefault()
-            leaveFolder()
+            if (choosingEffort) { setEffortPicker(undefined); setActive(choosingEffort.id) }
+            else leaveFolder()
             return
           }
           if (arrow === "ArrowUp" || arrow === "ArrowDown") {
@@ -450,8 +602,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           }
           if (event.key === "Escape" || ((event.key === "Enter" || event.key === "Tab") && index >= 0)) {
             event.preventDefault()
-            if (event.key === "Escape") { setDismissedAt(triggerStart ?? null); setNavigation(undefined) }
-            else insert(options[index])
+            if (event.key === "Escape") {
+              if (choosingEffort && caret !== undefined) {
+                const start = caret - (modelTrigger?.[1].length ?? 0) - 1
+                setEffortPicker(undefined)
+                insertToken((modelQuery?.after ? "" : " ") + "@model:" + choosingEffort.id, start, value.slice(caret))
+              } else { setDismissedAt(triggerStart ?? null); setNavigation(undefined); setEffortPicker(undefined) }
+            } else insert(options[index])
             return
           }
         }

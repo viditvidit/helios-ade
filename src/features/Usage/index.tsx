@@ -24,7 +24,8 @@ const accountMessages: Record<Exclude<AccountUsage["status"], "ready">, string> 
   "update-required": "Update Antigravity in Settings → Agents to read its quota here.",
 }
 
-function DeviceCount({ devices }: { devices: AccountUsage["devices"] }) {
+function DeviceCount({ devices, accountName }: { devices: AccountUsage["devices"]; accountName: string }) {
+  const labels = [...devices].map(([id, entry]) => ({ id, text: entry.name && entry.name !== accountName ? `${entry.computer} · ${entry.name}` : entry.computer }))
   return <Tooltip.Root>
     <Tooltip.Trigger asChild>
       <Badge className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" tabIndex={0} role="img" aria-label={devices.size === 1 ? "1 device" : `${devices.size} devices`}>
@@ -32,8 +33,8 @@ function DeviceCount({ devices }: { devices: AccountUsage["devices"] }) {
       </Badge>
     </Tooltip.Trigger>
     <Tooltip.Portal>
-      <Tooltip.Content className="z-50 max-w-[min(18rem,var(--radix-tooltip-content-available-width))] rounded-lg border bg-popover px-2.5 py-1.5 text-xs wrap-anywhere text-popover-foreground" align="end" sideOffset={6} aria-label={[...devices.values()].join(", ")}>
-        <ul className="space-y-1">{[...devices].map(([id, name]) => <li key={id}>{name}</li>)}</ul>
+      <Tooltip.Content className="z-50 max-w-[min(18rem,var(--radix-tooltip-content-available-width))] rounded-lg border bg-popover px-2.5 py-1.5 text-xs wrap-anywhere text-popover-foreground" align="end" sideOffset={6} aria-label={labels.map(item => item.text).join(", ")}>
+        <ul className="space-y-1">{labels.map(item => <li key={item.id}>{item.text}</li>)}</ul>
       </Tooltip.Content>
     </Tooltip.Portal>
   </Tooltip.Root>
@@ -50,7 +51,7 @@ function AccountLimits({ account, usage }: { account: AccountUsage; usage: Usage
   return <section className="mt-3.5 grid gap-3 border-t pt-3.5" aria-label={account.name}>
     <div className="flex items-center justify-between gap-3">
       <h4 className="font-medium">{account.name}</h4>
-      <DeviceCount devices={account.devices} />
+      <DeviceCount devices={account.devices} accountName={account.name} />
     </div>
     {[...groups.entries()].map(([group, limits]) => <div className="grid gap-3" key={group ?? ""}>
       {group && <h5 className="text-xs font-medium text-muted-foreground">{group}</h5>}

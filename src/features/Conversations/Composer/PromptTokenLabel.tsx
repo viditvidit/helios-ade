@@ -5,6 +5,8 @@ import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
 import { ModelMentionCatalog } from "./modelMentionCatalog"
 import { AgentIcon } from "@/components/AgentIcon"
+import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
+import { parseModelMention } from "@/shared/heliosCommands"
 import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon, QuoteDownIcon, Cursor01Icon, GithubIcon, GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -44,12 +46,15 @@ function QuoteLabel({ text, kind }: { text: string; kind: "quote" | "element" | 
   </span>
 }
 
-/** A model chosen for a Helios command: its agent icon and name. */
-function ModelLabel({ id }: { id: string }) {
+/** A model chosen for a Helios command: its agent icon, name, and optional reasoning effort. */
+function ModelLabel({ raw }: { raw: string }) {
+  const { id, effort } = parseModelMention(raw)
   const model = useContext(ModelMentionCatalog).find(entry => entry.id === id)
-  return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="model" title={model ? `${model.name} · ${model.provider ?? model.providerKind ?? ""}` : id}>
+  const effortText = effort ? effortLabel(effort, model?.reasoningEffortLabels) : undefined
+  return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="model" title={model ? [model.name, effortText, model.provider ?? model.providerKind].filter(Boolean).join(" · ") : raw}>
     {model && <span className="me-1 inline-block align-[-0.15em]"><AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} /></span>}
     {model?.name ?? id.split("/").at(-1)}
+    {effortText && <span className="ms-1 font-normal text-muted-foreground">{effortText}</span>}
   </span>
 }
 
@@ -58,7 +63,7 @@ export function PromptTokenLabel({ mention, computerName, interactive }: { menti
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
-  if (kind === "model") return <ModelLabel id={name} />
+  if (kind === "model") return <ModelLabel raw={name} />
   if (kind === "quote" || kind === "element" || kind === "github") return <QuoteLabel text={name} kind={kind} />
   const label = kind === "skill" ? (mention.token.startsWith("/$") ? name : name.split(":").at(-1))
     : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)

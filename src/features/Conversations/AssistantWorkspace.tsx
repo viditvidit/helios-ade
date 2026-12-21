@@ -53,6 +53,8 @@ import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { heliosMenuCommands } from "./Composer/heliosCommands"
+import { modelCommand } from "@/shared/heliosCommands"
+import { reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
@@ -389,7 +391,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommand(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
     compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
@@ -452,6 +454,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
     delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
+    model: Boolean(models.length && !sourceOnly),
+    reasoning: Boolean(selectedModel && reasoningEffortOptions(selectedModel).length > 1),
     compare: canCompare && !compareActive ? () => { editComposer({ draft: "" }); setCompareActive(true) } : undefined,
     device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
     pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { editComposer({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
@@ -680,7 +684,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} agentLabel={agentGroup} models={compareModels} chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} agentLabel={agentGroup} models={compareModels} usage={runner?.usage}
+          switchModel={models.length && !sourceOnly ? { models, current: memberModel, choose: modelId => { if (modelId !== session.modelId) chooseModel(modelId) } } : undefined}
+          switchReasoning={selectedModel && reasoningEffortOptions(selectedModel).length > 1 ? { model: selectedModel, current: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) } : undefined}
+          chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}

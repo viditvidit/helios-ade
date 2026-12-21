@@ -3,7 +3,6 @@ import { Popover } from "radix-ui"
 import type { UsageSource } from "@/shared/usage"
 import { useState, useSyncExternalStore } from "react"
 import { AgentIcon } from "../AgentIcon"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Icon } from "@/components/ui/icon"
@@ -139,21 +138,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content side="top" align={inline ? "end" : "start"} sideOffset={8} collisionPadding={12} aria-label={comparing ? "Choose 2 to 4 models to compare" : "Choose a model"}
-        className={`z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] ${tabs.length ? "grid-cols-[3.5rem_minmax(0,1fr)]" : "grid-cols-1"} max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
-        {tabs.length > 0 && <nav aria-label="Agent accounts" className="flex min-h-0 flex-col items-center justify-center-safe gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
-          {tabs.map(tab => {
-            const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
-            const tabSelectedCount = comparing ? tab.models.filter(item => compare!.selected.includes(item.id)).length : 0
-            return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab?.key} aria-label={name} title={name}
-              onClick={() => setAccountTab(tab.key)} className="relative flex min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-md py-1 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent">
-              <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact />
-              {tabSelectedCount > 0 && <span className="absolute top-0.5 end-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-medium text-primary-foreground">{tabSelectedCount}</span>}
-              {tab.multiple && <Badge className="max-w-full min-h-0 px-1.5 py-0 text-[10px]/[14px]">
-                <span className="truncate">{tab.name}</span>
-              </Badge>}
-            </button>
-          })}
-        </nav>}
+        className="z-50 flex w-[19.5rem] max-w-[calc(100vw-1.5rem)] max-h-(--radix-popover-content-available-height) flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
         <div className="min-h-0 overflow-y-auto overscroll-contain">
           {compare && <div className="flex items-center justify-between gap-2 border-b border-border/30 px-2 py-1.5" role="group" aria-label="Model selection mode">
             <div className="inline-flex rounded-md bg-muted/70 p-0.5 text-xs">
@@ -166,6 +151,19 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
           </div>}
           <Command className="h-auto min-w-0 rounded-none p-1">
             <CommandInput placeholder="Search models…" aria-label="Search models" />
+            {tabs.length > 1 && <nav aria-label="Agent accounts" className="no-scrollbar flex items-start justify-center-safe gap-1 overflow-x-auto overscroll-contain px-1.5 pt-2 pb-1">
+              {tabs.map(tab => {
+                const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
+                const tabSelectedCount = comparing ? tab.models.filter(item => compare!.selected.includes(item.id)).length : 0
+                return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab?.key} aria-label={name} title={name}
+                  onClick={() => setAccountTab(tab.key)}
+                  className="relative flex min-w-8 shrink-0 flex-col items-center justify-start gap-0.5 rounded-md px-1.5 py-1 text-muted-foreground opacity-55 hover:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:opacity-100">
+                  <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact size={18} />
+                  {tabSelectedCount > 0 && <span className="absolute top-0 end-0 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-medium text-primary-foreground">{tabSelectedCount}</span>}
+                  {tab.multiple && <span className="max-w-12 truncate text-[10px]/[12px] font-medium">{tab.name}</span>}
+                </button>
+              })}
+            </nav>}
             <CommandList className="max-h-48 overscroll-contain">
               <CommandEmpty>{activeTab ? "No matching models." : "No connected agents on this computer."}</CommandEmpty>
               {!inline && !comparing && <CommandGroup><CommandItem value={inheritLabel} data-checked={!model} onSelect={() => select()}>{inheritLabel}</CommandItem></CommandGroup>}
