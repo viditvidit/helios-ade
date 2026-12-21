@@ -268,7 +268,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "in-[html:not([data-preview-pointer])]:hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
       )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-selected={selected || undefined} data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
-      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={movable?.(session)} splittable={canSplit}
+      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={!isCurrent && movable?.(session)} splittable={!isCurrent && !inSplit && canSplit}
         completable={activityRow?.canComplete}
         bulkCompletion={bulk ? { count: selectedCompletable.length, clear: selection.clear } : undefined}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import type { SavedTerminalTab } from "@/features/Terminal"
 import type { RetainedTree } from "@/shared/worktrees"
@@ -9,20 +10,25 @@ export function WorktreeSettings({ client, terminals }: { client: HubClient; ter
   const [selected, select] = useState<string[]>([])
   const [accepted, accept] = useState<string[]>([])
   const [results, report] = useState<string[]>([])
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState("")
   const [review, confirm] = useState(false)
   async function refresh() {
     setBusy(true)
+    setError("")
     select([])
     accept([])
     confirm(false)
     try {
       const list = await client.api<RetainedTree[]>("/worktrees/list", {})
-      setRows(list.sort((a,b) => (a.computerId + a.checkout).localeCompare(b.computerId + b.checkout)))
-    } catch (error) { report(prev => [...prev, String(error)]) }
+      setRows(list.sort((a, b) => a.computerId.localeCompare(b.computerId) || a.checkout.localeCompare(b.checkout)))
+    } catch (error) { setError(String(error)) }
     finally { setBusy(false) }
   }
   useEffect(() => { void refresh() }, [])
+  if (busy && !rows.length) return <div role="status" aria-label="Loading worktrees" className="pointer-events-none absolute inset-0 grid place-items-center">
+    <HeliosMark cubesOnly size={64} decorative loading monochrome />
+  </div>
   const chosen = rows.filter(row => selected.includes(row.threadId))
   const local = terminals.filter(tab => tab.computerId === "local").map(tab => tab.directory)
   async function apply(trees: RetainedTree[]) {
@@ -39,9 +45,13 @@ export function WorktreeSettings({ client, terminals }: { client: HubClient; ter
     await refresh()
   }
   return <section className="space-y-3 text-sm">
-    <Button variant="outline" disabled={busy} onClick={() => void refresh()}>Refresh worktrees</Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={busy} onClick={() => void refresh()}>{busy ? "Refreshing…" : "Refresh worktrees"}</Button>
+      {!review && rows.length > 0 && <Button disabled={busy || !chosen.length} onClick={() => { accept([]); confirm(true) }}>Review removal ({chosen.length})</Button>}
+    </div>
+    {error && <p role="alert" className="wrap-anywhere text-destructive">{error}</p>}
     {results.map(result => <p key={result} role="status" className="wrap-anywhere">{result}</p>)}
-    {!busy && !rows.length && <p>No recorded worktrees.</p>}
+    {!error && !rows.length && <p>No recorded worktrees.</p>}
     {(review ? chosen : rows).map((tree, index, list) => {
       const { threadId, directory, checkout, computerId, branch } = tree
       const prior = list[index - 1]
@@ -62,10 +72,12 @@ export function WorktreeSettings({ client, terminals }: { client: HubClient; ter
         </div>
       </div>
     })}
-    {review ? <>
+    {review && <>
       <p>Removal deletes the selected folders, including ignored files. Branches and chat history stay available.</p>
-      <Button disabled={busy} variant="outline" onClick={() => confirm(false)}>Cancel</Button>
-      <Button disabled={busy || chosen.some(tree => tree.ignored.length && !accepted.includes(tree.threadId))} onClick={() => void apply(chosen)}>Remove selected worktrees</Button>
-    </> : <Button disabled={busy || !chosen.length} onClick={() => { accept([]); confirm(true) }}>Review removal ({chosen.length})</Button>}
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} variant="outline" onClick={() => confirm(false)}>Cancel</Button>
+        <Button disabled={busy || chosen.some(tree => tree.ignored.length && !accepted.includes(tree.threadId))} onClick={() => void apply(chosen)}>Remove selected worktrees</Button>
+      </div>
+    </>}
   </section>
 }

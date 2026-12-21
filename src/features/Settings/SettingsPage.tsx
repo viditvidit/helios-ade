@@ -110,7 +110,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
   const heading = useRef<HTMLHeadingElement>(null)
   const [visitedPanels, setVisitedPanels] = useState<SettingsSection[]>([])
   if (!active && visitedPanels.length) setVisitedPanels([])
-  if (active && (activeSection === "devices" || activeSection === "imports") && !visitedPanels.includes(activeSection)) {
+  if (active && ["devices", "imports", "worktrees", "updates"].includes(activeSection) && !visitedPanels.includes(activeSection)) {
     setVisitedPanels([...visitedPanels, activeSection])
   }
 

@@ -185,7 +185,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     openTabAndShow({ kind: "panel", id: "files" })
   }, [])
   const messageFilesDirectory = computer?.directory || commandComputer?.directory || directory
-  const messageFilesValue = useMemo(() => ({ directory: messageFilesDirectory, open: openFile }), [messageFilesDirectory, openFile])
+  const messageFilesValue = useMemo(() => ({
+    directory: messageFilesDirectory, open: openFile,
+    rootForRun: (runId?: string) => (runId && runner?.previewRunRoot?.(session.id, runId)) || activeRoot,
+  }), [messageFilesDirectory, openFile, runner, session.id, activeRoot])
   const projectRootsValue = useMemo(() => ({ roots, workingTrees: trees, accessFor, nameFor, open: openRootFile, offline, reveal }), [roots, trees, accessFor, nameFor, openRootFile, offline, reveal])
   const openedPlans = useMemo(() => new Set((session.workbenchTabs ?? []).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session.workbenchTabs])
   const hasSplit = Boolean(split)

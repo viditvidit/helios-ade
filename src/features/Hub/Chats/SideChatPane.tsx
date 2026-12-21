@@ -56,13 +56,10 @@ export function SideChatPane({ session, source, split, projectRoots, delegation,
   }
   const files = checkout && project ? {
     directory: checkout.directory,
-    open(path: string, directory?: string) {
+    rootForRun: (runId?: string) => (runId && workspace.runner?.previewRunRoot?.(session.id, runId)) || checkout,
+    open(path: string, directory?: string, root = checkout) {
       setFileError("")
-      if (!directory) return project.open(checkout, path)
-      const absolute = directory.replace(/\/$/, "") + "/" + path
-      const root = project.roots.filter(root => root.computerId === checkout.computerId && absolute.startsWith(root.directory + "/"))
-        .sort((a, b) => b.directory.length - a.directory.length)[0]
-      if (root) project.open(root, absolute.slice(root.directory.length + 1))
+      if (root && !directory) project.open(root, path)
       else setFileError("This file is outside the registered folders on the side chat’s computer.")
     },
   } : undefined

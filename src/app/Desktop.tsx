@@ -2045,7 +2045,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     ] : [],
     ...isTauri() && persistence && !connecting ? [{ id: "new-window", label: "New Window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["workspace"], run: () => moveToWindow() }] : [],
     ...inChat && selectedSession ? [{ id: "open-split", label: "Open chat in split view", icon: <Icon icon={LayoutRightIcon} />, run: () => runSpotlight("open-split") }] : [],
-    ...inChat && selectedSession && chatMovable(selectedSession) ? [{ id: "window", label: "Move chat to new window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["window", "detach", "separate"], run: () => moveToWindow(selectedSession.id) }] : [],
     ...inHome ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
     ...(["navigateBack", "navigateForward"] as const).map(id => ({
       id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
@@ -2056,7 +2055,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       id: `mode:${value}`, label, icon: <Icon icon={icon} />, hint: preferences.theme === value ? "Current" : undefined,
       keywords: ["appearance", "theme", "mode", ...keywords], run: () => updatePreferences({ theme: value }),
     })),
-    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, shortcut: chordLabel(shortcutKey("theme", preferences.shortcuts)), keywords: ["appearance", "color", "dark", "light", "mode", "auto"], run: () => setThemeSheet(true) },
+    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, shortcut: chordLabel(shortcutKey("theme", preferences.shortcuts)), keywords: ["appearance", "color", "palette"], run: () => setThemeSheet(true) },
     { id: "project", label: "Open project", icon: <Icon icon={Folder01Icon} />, shortcut: chordLabel("mod+shift+o"), keywords: ["folder", "add"], run: () => runSpotlight("project") },
     ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention", "fullView", "splitView", "focusPrimaryPane", "focusSecondaryPane"] as const).map(id => ({
       id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
@@ -2203,8 +2202,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       : undefined}
     chatMenu={project && session && project.sessions.some(chat => chat.id === session.id) ? {
       archived: preferences.archivedChats.includes(session.id),
-      movable: chatMovable(session),
-      splittable: canSplit(session, project),
       pin: session.temporary || preferences.expiresAt[session.id] ? undefined : {
         pinned: preferences.pinnedChats.includes(session.id),
         // Pinning moves a manually completed chat out of Completed and into Pinned, as in the sidebar.
@@ -2427,13 +2424,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <SettingsPage active={settingsOpen} activeSection={settingsSection} selectSection={setSettingsSection} runner={runner}
             sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
             header={<><DestinationHeader nativeOverlay={nativeOverlay} />{settingsOpen && <SwipeIndicator />}</>}
-            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : []) : undefined} />
+            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" || settingsSection === "worktrees" ? settingsTerminalTabs() : []) : undefined} />
         </main>}
       </div>
       {dragOverlay}
       <ThemeSheet open={themeSheet} onClose={() => setThemeSheet(false)} />
       <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setDestination("home"); void selectSidebarChat(id) }}
-        splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && (!splitSearch || chat.id !== visibleChatId))}
+        splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && chat.id !== visibleChatId && (!splitVisible || chat.id !== splitChat?.id))}
         selectSplit={id => void openSplit(id)} openSettings={section => {
         searchOpenedSettings.current = true
         openSettings(section)

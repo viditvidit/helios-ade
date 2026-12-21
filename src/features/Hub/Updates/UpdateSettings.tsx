@@ -17,7 +17,7 @@ import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 export function UpdateSettings({ client, controls, terminals }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[] }) {
   type Update = { id: string; name: string; kind: "runtime" | "codex"; version?: string }
   const [confirmation, setConfirmation] = useState<Update>()
-  const [busy, setBusy] = useState("")
+  const [busy, setBusy] = useState("open")
   const [error, setError] = useState<{ message: string; hostId?: string }>()
   const [revision, setRevision] = useState(0)
   const { catalog, devices, refresh, setDevices, view } = controls
@@ -33,7 +33,8 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
     try {
       if (action) await action()
       await check()
-      setRevision(value => value + 1)
+      // The agent rows already check on mount.
+      if (operation !== "open") setRevision(value => value + 1)
     } catch (cause) {
       setError({ hostId, message: cause instanceof Error ? cause.message : String(cause) })
       if (action) await check().catch(() => {})
@@ -48,7 +49,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
       { ...(codex ? { id: target.id, version: target.version } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)), target.id)
   }
 
-  const checkOnOpen = useEffectEvent(() => { void perform("check") })
+  const checkOnOpen = useEffectEvent(() => { void perform("open") })
   useEffect(() => { checkOnOpen() }, [client])
 
   const computers = [{ id: "local", name: "This computer" }, ...client.hosts.hosts]
@@ -58,7 +59,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
         <Switch id="auto-update" checked={preferences.autoUpdate} onCheckedChange={autoUpdate => update({ autoUpdate })} />
       </SettingRow>
     </div>
-    <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "check" ? "Checking…" : "Check for updates"}</Button>
+    <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "open" || busy === "check" ? "Checking…" : "Check for updates"}</Button>
     {!devices.expectedCatalogVersion && !busy && <p className="text-sm text-muted-foreground">Restart the hub from the current local build to enable device update checks.</p>}
     {error && !error.hostId && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
     {computers.map(({ id, name }) => {

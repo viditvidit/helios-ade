@@ -1,21 +1,20 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { OpenUpdates } from "@/features/Settings"
 import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
-import { AcpAccountSetup, AcpSetup } from "./AcpSetup"
+import { AcpAccountSetup } from "./AcpSetup"
+import { AddAgentDialog } from "./AddAgentDialog"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { AgentLogin, Catalog, LoginStatus, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
@@ -111,14 +110,10 @@ export function useRuntimeControls(client?: HubClient) {
 export type Controls = ReturnType<typeof useRuntimeControls>
 
 export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
-  const [kind, setKind] = useState<ProviderKind>("codex")
-  const [key, setKey] = useState("")
-  const [home, setHome] = useState("")
   const [loginCode, setLoginCode] = useState("")
   const [loginError, setLoginError] = useState("")
   const [loginEnded, setLoginEnded] = useState(false)
   const checkingLogin = useRef(false)
-  const [name, setName] = useState("")
   const [selected, setSelected] = useState("local")
   const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, removeAccount, renameAccount } = controls
   const hostId = client.hosts.hosts.some(host => host.id === selected) ? selected : "local"
@@ -201,17 +196,19 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       </div>
       <TabsContent key={hostId} value={hostId} className="flex flex-col gap-4">
         <section className="rounded-lg border bg-(--settings-surface) divide-y divide-border [&>p]:p-3">
-          <div className="flex items-center gap-3 p-3">
+          <div className="flex flex-wrap items-center gap-3 p-3">
             <strong className="text-sm">Accounts</strong>
             {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Check failed" || detection?.error ? "error" : "neutral"} aria-live="polite">
               {(checking || deviceChecking) && <Spinner />} {status}
             </Badge>}
+            <AddAgentDialog client={client} hostId={hostId} disabled={busy || (!local && device?.status !== "connected")}
+              allowAcp={local || device?.runtimeUpdate === "current"} onAdded={() => void action(refresh)} />
           </div>
           {!local && (device?.runtimeUpdate === "available" || device?.runtimeUpdate === "newer" || detection?.codexUpdate) && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
             <span>{device?.runtimeUpdate === "newer" ? "A newer local Helios build is needed." : "An update is available on this computer."}</span><OpenUpdates />
           </div>}
           {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
-          {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
+          {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Choose Add agent to sign in.</p>}
           {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
           {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
           {accounts.map(account => {
@@ -273,38 +270,6 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             </div>
           </div>}
         </section>
-        {(local || device?.status === "connected" && device.runtimeUpdate === "current") && <AcpSetup key={hostId} client={client} hostId={hostId} busy={busy} refresh={refresh} />}
-          {(local || device?.status === "connected") && <details className="rounded-lg border bg-(--settings-surface) p-4 text-sm">
-            <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
-            <form className="mt-3 flex flex-col gap-3" onSubmit={event => {
-              event.preventDefault()
-              void action(async () => {
-                await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined,
-                  home: local && kind === "codex" ? home.trim() || undefined : undefined })
-                setName(""); setKey(""); setHome(""); await refresh()
-              })
-            }}>
-              <Label htmlFor="agent-kind">Coding agent</Label>
-              <Select value={kind} disabled={busy} onValueChange={value => { setKind(value as ProviderKind); setKey(""); setHome("") }}>
-                <SelectTrigger id="agent-kind" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="codex">Codex</SelectItem>
-                  <SelectItem value="cursor">Cursor</SelectItem>
-                  <SelectItem value="antigravity">Antigravity</SelectItem>
-                </SelectContent>
-              </Select>
-              {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
-              {local && kind === "codex" && <>
-                <Label htmlFor="new-codex-home">Existing Codex home folder (optional)</Label>
-                <Input id="new-codex-home" autoComplete="off" placeholder="/Users/name/.codex" value={home} onChange={event => setHome(event.currentTarget.value)} />
-              </>}
-              <Label htmlFor="codex-account-name">Account name</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
-                <Button size="sm" disabled={busy || !name.trim()}>Add account</Button>
-              </div>
-            </form>
-          </details>}
         {(checkError || error) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || checkError}</p>}
 
       </TabsContent>

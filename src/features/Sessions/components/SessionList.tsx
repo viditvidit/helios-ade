@@ -64,6 +64,7 @@ const settingsIcons = { general: Settings01Icon, appearance: PaintBoardIcon, age
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
 function spotlightFilter(value: string, search: string, keywords?: string[]) {
   const command = value.startsWith("command:")
+  if (command && keywords?.[0]?.toLowerCase().startsWith(search.trim().toLowerCase())) return 1
   const score = defaultFilter(command ? value.slice(8) : value, search, keywords)
   return score ? score / 2 + (command ? 0.5 : 0) : 0
 }
