@@ -69,20 +69,23 @@ function FilesPage({ visible, route, view, read, page, revision, loaded, failed 
   return null
 }
 
-function PullFiles(props: { visible: boolean; route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; revision: number }) {
+const PullFiles = memo(function PullFiles(props: { visible: boolean; route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; revision: number }) {
   const [pages, setPages] = useState<(Files | undefined)[]>([undefined])
   const [error, setError] = useState<string>()
   const last = pages.at(-1)
   const files = useMemo(() => pages.flatMap(page => page?.rows ?? []), [pages])
+  const loadMore = useCallback(() => {
+    setError(undefined)
+    setPages(current => [...current, undefined])
+  }, [])
   return <>
     {pages.map((_, index) => <FilesPage key={index} {...props} page={index + 1} failed={setError}
-      loaded={value => setPages(current => current.map((page, i) => i === index ? value : page))} />)}
+      loaded={value => setPages(current => current[index] === value ? current : current.map((page, i) => i === index ? value : page))} />)}
     {!pages[0] ? error ? <p role="alert" className="p-3 text-sm text-destructive">{error}</p> : <GitHubLoading /> :
-      <GitHubFiles files={files} more={last?.more} loading={!last}
-        loadMore={() => { setError(undefined); setPages(current => [...current, undefined]) }} />}
+      <GitHubFiles files={files} more={last?.more} loading={!last} loadMore={loadMore} />}
     {pages[0] && error && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{error}</p>}
   </>
-}
+})
 
 /** One commit's description and files, read through the cache and shown with the same review controls as Files. */
 function CommitFiles({ route, repo, sha, read, revision }: { route: GitHubRoute; repo: string; sha: string; read: ReadGitHub; revision: number }) {
@@ -160,7 +163,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ visible, tab, projectId, r
   const description = useGitHubEdit(`${tab.id}:edit:item`)
   const taskEdits = useRef<{ source: string; body: string; queue: Promise<unknown> }>(undefined)
   const commentBox = useRef<HTMLDivElement>(null)
-  const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
+  const route: GitHubRoute = useMemo(() => ({ projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }), [projectId, tab.threadId, tab.root.computerId, tab.root.directory])
   const { hostId, directory } = route
   const loadImage = useCallback((url: string) => readGitHubImage(read, { projectId, threadId: tab.threadId, hostId, directory }, url), [read, projectId, tab.threadId, hostId, directory])
   // Open items re-read every minute so new comments appear; a merged or closed one stops polling.
@@ -173,8 +176,52 @@ const GitHubPaneView = memo(function GitHubPaneView({ visible, tab, projectId, r
   const title = view && view.kind !== "choose" ? `${view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`} ${view.title}` : undefined
   const isPull = view?.kind === "pull"
   useEffect(() => { if (title) rename(title, isPull, isPull ? status : undefined) }, [title, isPull, status]) // eslint-disable-line react-hooks/exhaustive-deps
-  const reload = () => setRevision(value => value + 1)
+  const reload = useCallback(() => setRevision(value => value + 1), [])
   const send = useGitHubWrite(read, route, reload)
+  const itemView = view && view.kind !== "choose" && view.kind !== "commit" ? view : undefined
+  const liveItem = useRef({ itemView, send, addToChat })
+  useLayoutEffect(() => { liveItem.current = { itemView, send, addToChat } })
+  const toggleTask = useCallback((offset: number, checked: boolean) => {
+    const { itemView: item, send: write } = liveItem.current
+    if (!item) return Promise.reject(new Error("Item is unavailable."))
+    const pending = taskEdits.current?.source === item.body ? taskEdits.current : { source: item.body, body: item.body, queue: Promise.resolve() as Promise<unknown> }
+    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(pending.body.slice(offset))
+    if (!marker) return Promise.reject(new Error("This task changed on GitHub. Refresh and try again."))
+    const at = offset + marker[1].length
+    const body = `${pending.body.slice(0, at)}${checked ? "x" : " "}${pending.body.slice(at + 1)}`
+    const queue = pending.queue.catch(() => {}).then(() => write({ kind: "edit", repo: item.repo, number: item.number, target: "item", body }))
+    taskEdits.current = { source: item.body, body, queue }
+    queue.catch(() => { if (taskEdits.current?.queue === queue) taskEdits.current = undefined })
+    return queue
+  }, [])
+  const actions = useMemo(() => ({
+    send: (write: Parameters<typeof send>[0]) => liveItem.current.send(write),
+    edit: (entry: Entry, body: string) => {
+      const { itemView: item, send: write } = liveItem.current
+      return item && (entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review")
+        ? write({ kind: "edit", repo: item.repo, number: item.number, target: entry.kind, commentId: entry.commentId, body })
+        : Promise.reject(new Error("This message can’t be edited."))
+    },
+    remove: (entry: Entry) => {
+      const { itemView: item, send: write } = liveItem.current
+      return item && (entry.kind === "comment" || entry.kind === "inline")
+        ? write({ kind: "delete", repo: item.repo, target: entry.kind, commentId: entry.commentId! })
+        : Promise.reject(new Error("This message can’t be deleted."))
+    },
+    quote: (entry: Entry) => {
+      setComment(current => `${current.trim() ? `${current.trimEnd()}\n\n` : ""}${quoted(entry)}\n\n`)
+      setSection("summary")
+      requestAnimationFrame(() => {
+        commentBox.current?.scrollIntoView({ block: "nearest" })
+        commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
+      })
+    },
+    draftKey: tab.id,
+    addToChat: addToChat ? (commentUrl: string) => {
+      const { itemView: item, addToChat: append } = liveItem.current
+      if (item) append?.(chatReference(item, commentUrl))
+    } : undefined,
+  }), [tab.id, addToChat, setComment])
 
   const url = gitHubRefUrl(view && view.kind !== "choose" ? { ...tab.ref, repo: view.repo } : tab.ref, view?.kind === "pull" ? "pull" : undefined)
   const toolbar = <div className="flex flex-wrap items-center gap-1">
@@ -232,36 +279,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ visible, tab, projectId, r
     <GitHubFiles files={view.files} />
   </div></LoadGitHubImage.Provider>
 
-  function quote(entry: Entry) {
-    setComment(current => `${current.trim() ? `${current.trimEnd()}\n\n` : ""}${quoted(entry)}\n\n`)
-    setSection("summary")
-    requestAnimationFrame(() => {
-      commentBox.current?.scrollIntoView({ block: "nearest" })
-      commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
-    })
-  }
-  const edit = (entry: Entry, body: string) => entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review"
-    ? send({ kind: "edit", repo: view.repo, number: view.number, target: entry.kind, commentId: entry.commentId, body })
-    : Promise.reject(new Error("This message can’t be edited."))
-  // A task item starts with its list marker; only its `[ ]` or `[x]` changes, and the whole description saves.
-  const item = view
-  // Ticks save one at a time, each applied to the description the previous tick produced, so quick ticks never overwrite each other.
-  const toggleTask = (offset: number, checked: boolean) => {
-    const pending = taskEdits.current?.source === item.body ? taskEdits.current : { source: item.body, body: item.body, queue: Promise.resolve() as Promise<unknown> }
-    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(pending.body.slice(offset))
-    if (!marker) return Promise.reject(new Error("This task changed on GitHub. Refresh and try again."))
-    const at = offset + marker[1].length
-    const body = `${pending.body.slice(0, at)}${checked ? "x" : " "}${pending.body.slice(at + 1)}`
-    const queue = pending.queue.catch(() => {}).then(() => send({ kind: "edit", repo: item.repo, number: item.number, target: "item", body }))
-    taskEdits.current = { source: item.body, body, queue }
-    queue.catch(() => { if (taskEdits.current?.queue === queue) taskEdits.current = undefined })
-    return queue
-  }
-  const remove = (entry: Entry) => entry.kind === "comment" || entry.kind === "inline"
-    ? send({ kind: "delete", repo: view.repo, target: entry.kind, commentId: entry.commentId! })
-    : Promise.reject(new Error("This message can’t be deleted."))
-  const actions = { send, edit, remove, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
-  const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
+  const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [overflow-anchor:none] [scrollbar-gutter:stable]">
     {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard visible={visible} view={view} status={view.pull.status} send={send} reload={reload} />}
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}

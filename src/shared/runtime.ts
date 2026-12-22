@@ -106,7 +106,7 @@ export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action
 export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
-function nativeToolAction(item: NativeItem): ToolAction | undefined {
+export function nativeToolAction(item: NativeItem): ToolAction | undefined {
   if (item.toolAction) return item.toolAction
   if (item.type === "commandExecution") {
     const actions = item.commandActions ?? []

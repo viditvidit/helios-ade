@@ -8,11 +8,11 @@ The picker's left rail lists only providers and accounts connected on the select
 
 ## Connect the account on the right computer
 
-Open **Settings → Agents** and choose **This computer** or a connected device. Expand an account row to manage sign-in or its location.
+Open **Settings → Agents** and choose **This computer** or a connected device. Choose **Add agent** in the Accounts header to connect an agent. Expand an account row to manage sign-in or its location.
 
 | Provider | Setup path | When to add another account |
 | --- | --- | --- |
-| Codex | Use the detected **Local Codex** login, or add an account and choose **Sign in** to open browser OAuth. **Use device code** is also available. | Use **Add a separate account** to give another login its own account home. |
+| Codex | Use the detected **Local Codex** login, or add an account and choose **Sign in** to open browser OAuth. **Use device code** is also available. | Use **Add agent** to give another login its own account home. |
 | Cursor | Use the detected CLI login. **Agent setup** lets you point Helios to an installed CLI. | The existing CLI login is shared on that computer. Supply a separate API key when you need another account identity. |
 | Antigravity | Use the detected native login or select the detected CLI and choose **Sign in** to create a managed profile. **Settings → Updates** can install a managed CLI for that computer. | Each managed account has a private profile. Google sign-in can accept a browser code, including for a device-owned account. Cloud sign-in methods may require a project and location. |
 
@@ -24,7 +24,7 @@ For both local and device accounts, **Sign in** opens the browser on the desktop
 
 ## Connect any ACP agent
 
-In **Settings → Agents**, select the computer where the agent should run.
+In **Settings → Agents**, select the computer where the agent should run. Choose **Add agent**, then select **Other ACP agents** under **Coding agent**.
 
 - **Installed agents** lists supported ACP commands found on that computer. Select **Connect** beside one, or **Scan for installed agents** after installing a CLI.
 - **ACP Registry** installs other agents. Helios uses a matching binary first, then an exact npm package if npm is available, then an exact Python package if uv is available. It verifies published checksums and activates the release only after the agent answers ACP initialization. Extracting zip archives on Linux uses Python 3.

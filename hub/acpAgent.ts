@@ -108,8 +108,10 @@ export class AcpAgent {
       if (message.method === "session/update") {
         const update = record(params.update)
         if (update.sessionUpdate === "available_commands_update") {
+          const seen = new Set<string>()
           this.commands = records(update.availableCommands).slice(0, 100).flatMap(command => {
-            if (typeof command.name !== "string" || !agentCommandName.test(command.name) || command.name === "logout") return []
+            if (typeof command.name !== "string" || !agentCommandName.test(command.name) || command.name === "logout" || seen.has(command.name)) return []
+            seen.add(command.name)
             const hint = string(record(command.input).hint)?.trim().slice(0, 120)
             return [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400), ...(hint ? { hint } : {}) }]
           })

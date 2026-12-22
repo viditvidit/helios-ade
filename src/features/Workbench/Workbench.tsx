@@ -392,9 +392,9 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
   </IconButton>
   const tabFullView = activeTab?.kind !== "browser" && fullViewButton
 
-  const tabStrip = <div ref={heading} data-slot="workbench-header"
-      data-full-view-control={!!tabFullView || undefined}
-      className="flex min-h-(--header-height) min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 scroll-pe-9 ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)] data-[full-view-control]:scroll-pe-16">
+  const tabStrip = <>
+    <div ref={heading} data-slot="workbench-header"
+      className="flex min-h-(--header-height) min-w-0 items-center overflow-x-auto overscroll-x-contain scroll-ps-2 ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)]">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
         className="shrink-0 gap-1 py-[3px]">
         {tabs.map((tab) => {
@@ -419,13 +419,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
                 <span className="truncate">{title}</span>
               </TabsTrigger>
             </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
-              value={tab.id} title={dirty ? `${title} · Unsaved` : title} aria-description={working ? "Working" : tab.kind === "file" ? [dirty ? "Unsaved changes" : undefined, [tab.root?.directory, tab.path].filter(Boolean).join("/")].filter(Boolean).join(". ") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
+              value={tab.id} title={dirty ? `${title} · Unsaved` : title} aria-description={working ? "Working" : tab.kind === "file" ? [dirty ? "Unsaved changes" : undefined, [tab.directory?.replace(/\/$/, "") ?? tab.root?.directory, tab.path].filter(Boolean).join("/")].filter(Boolean).join(". ") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
                 : tab.kind === "file" ? <FileTypeIcon path={tab.path} />
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
-              <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
+              <span className="truncate">{title}{tab.kind === "file" && !tab.directory && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
               {tab.id === "changes" && <UncommittedDiffTotals trees={changesTrees} />}
               {dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
             </TabsTrigger>}
@@ -437,12 +437,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           </div>
         })}
       </TabsList>}
-      <div className="sticky end-0 z-1 flex shrink-0 items-center bg-background before:pointer-events-none before:absolute before:inset-y-0 before:-start-2 before:w-2 before:bg-linear-to-r before:from-transparent before:to-background rtl:before:bg-linear-to-l">
-        <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
-        {activeTab?.kind !== "browser" && composerButton}
-        {tabFullView}
-      </div>
-  </div>
+    </div>
+    <div className="ms-1 flex shrink-0 items-center">
+      <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+      {activeTab?.kind !== "browser" && composerButton}
+      {tabFullView}
+    </div>
+  </>
 
   return <Tabs ref={workbenchRoot} data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
@@ -470,12 +471,14 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
         if (tab.kind === "panel") return null
         if (tab.kind === "file") {
           const access = tab.root ? accessFor(tab.root) : inherited
-          const owner = tab.root ? trees.find(tree => sameFileRoot(tree.root, tab.root)) : workingTree
+          // An external preview can retain its computer's access without becoming editable.
+          const pinned = !!tab.root && !tab.directory
+          const owner = tab.directory ? undefined : tab.root ? trees.find(tree => sameFileRoot(tree.root, tab.root)) : workingTree
           return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount={tab.directory ? undefined : true}>
             {access ? <WorkspaceAccessContext.Provider value={access}>
-              <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
-                pinned={!!tab.root} onSaved={owner?.refresh}
-                status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
+              <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.directory ?? tab.root?.directory ?? directory} path={tab.path} staged={tab.staged}
+                pinned={pinned} onSaved={owner?.refresh}
+                status={owner?.data} readStatus={pinned && !owner}
                 report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
                 refreshKey={owner?.revision ?? 0} filesRevision={owner?.filesRevision ?? 0}
                 fragment={active === tab.id ? tab.fragment : undefined} tabDirectory={tab.directory} tabRoot={tab.root} openFile={openLinkedFile} />

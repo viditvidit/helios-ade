@@ -12,6 +12,8 @@ import { MarkdownCodeBlock } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
+import type { FileRoot } from "@/features/Sessions"
+import { PreviewLinkRun } from "@/shared/previewLinks"
 import type { Root } from "mdast"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { GitHubLink } from "./GitHubLink"
@@ -44,7 +46,11 @@ function mentionLinks(skillNames?: readonly string[]) {
   }
 }
 
-export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
+export const MessageFiles = createContext<{
+  directory: string
+  rootForRun: (runId?: string) => FileRoot | undefined
+  open: (path: string, directory?: string, root?: FileRoot) => void
+} | undefined>(undefined)
 export const MentionComputerName = createContext<((id: string) => string | undefined) | undefined>(undefined)
 export const FindReferencedThread = createContext<((nativeId: string) => (() => void) | undefined) | undefined>(undefined)
 
@@ -70,11 +76,26 @@ function filePath(href: string) {
 
 function FileMention({ path, preview }: { path: string; preview?: boolean }) {
   const files = useContext(MessageFiles)
+  const project = useContext(ProjectRoots)
+  const runId = useContext(PreviewLinkRun)
   const target = files && fileTarget(path, files.directory)
   const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
   const label = <PromptTokenLabel mention={mention} />
-  return !preview && target && files ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
-    onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>{label}</button> : label
+  if (preview || !target || !files) return label
+  const open = () => {
+    // Resolve the run only on click, including after the user has switched checkouts.
+    const root = files.rootForRun(runId)
+    const file = root && root.directory !== files.directory ? fileTarget(path, root.directory) : target
+    if (!file) return
+    if (!file.directory) return files.open(file.path, undefined, root)
+    const absolute = file.directory + file.path
+    const sibling = project?.roots.filter(entry => entry.computerId === root?.computerId && absolute.startsWith(entry.directory + "/"))
+      .sort((a, b) => b.directory.length - a.directory.length)[0]
+    if (sibling) files.open(absolute.slice(sibling.directory.length + 1), undefined, sibling)
+    else files.open(file.path, file.directory, root)
+  }
+  return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
+    aria-label={`Open ${path}`} onClick={open}>{label}</button>
 }
 
 function InlineMention({ mention, preview }: { mention: PromptToken; preview: boolean }) {
@@ -87,7 +108,7 @@ function InlineMention({ mention, preview }: { mention: PromptToken; preview: bo
     if (preview || !root || !project) return label
     const folder = mention.kind === "folder"
     return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
-      aria-label={`${folder ? "Reveal" : "Preview"} ${mention.name} on ${project.nameFor(root)}`}
+      aria-label={`${folder ? "Reveal" : "Open"} ${mention.name} on ${project.nameFor(root)}`}
       onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
   }
   if (mention.kind === "file") return <FileMention path={mention.name} preview={preview} />

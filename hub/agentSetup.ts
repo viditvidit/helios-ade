@@ -51,11 +51,24 @@ export class AgentSetup {
 
   add(id: string, kind: AcpAccount["providerKind"], key: unknown) {
     if (kind === "cursor" && !key && this.store.db.prepare("SELECT 1 FROM agent_accounts WHERE kind='cursor' AND key_saved=0").get()) {
-      throw new Error("This computer already has a Cursor CLI login. Restore it or add an account with an API key.")
+      throw new Error("This computer already has a Cursor CLI login. Remove it first or add an account with an API key.")
     }
     if (key !== undefined && (kind !== "cursor" || !validKey(key))) throw new Error("Enter a valid Cursor API key")
     if (typeof key === "string" && key) this.vault.save(id, key)
     this.store.db.prepare("INSERT INTO agent_accounts(account_id,kind,key_saved) VALUES (?,?,?)").run(id, kind, key ? 1 : 0)
+  }
+
+  deleteRows(id: string) {
+    const agent = this.store.db.prepare("SELECT key_saved FROM agent_accounts WHERE account_id=?").get(id)
+    const generic = this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)
+    const config = generic ? storedAcpConfig(generic.config) : undefined
+    this.store.db.prepare("DELETE FROM generic_acp_accounts WHERE account_id=?").run(id)
+    this.store.db.prepare("DELETE FROM agent_accounts WHERE account_id=?").run(id)
+    return Boolean(agent?.key_saved || config?.keyNames?.length)
+  }
+
+  removeSecret(id: string) {
+    try { this.vault.remove(id) } catch { /* Keep DB removal unblocked if the OS vault is locked. */ }
   }
 
   private settings(account: AcpAccount) {

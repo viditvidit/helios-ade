@@ -11,15 +11,15 @@ type Route = { computerId: string; projectFolder?: string; writesAllowed: boolea
 export function modelCommandContext(prompt: string, models: readonly CatalogModel[], route: Route) {
   const command = modelCommand(prompt)
   if (!command) return ""
-  const targets = command.modelIds.map(id => {
+  const targets = command.targets.map(({ id, effort }) => {
     const model = models.find(entry => entry.id === id)
     const computerId = accountDevice(id.split("/")[0])?.hostId ?? "local"
-    return { id, name: model?.name ?? id, computerId, sameComputer: computerId === route.computerId, readOnlyPlan: model?.capabilities?.readOnlyPlan === true }
+    return { id, effort, name: model?.name ?? id, computerId, sameComputer: computerId === route.computerId, readOnlyPlan: model?.capabilities?.readOnlyPlan === true }
   })
   type Target = typeof targets[number]
   const folder = (target: Target) => target.sameComputer && route.projectFolder ? `, projectFolder ${JSON.stringify(route.projectFolder)}` : ""
   const call = (target: Target, fields: string) =>
-    `helios_delegate_task with modelId ${JSON.stringify(target.id)} (${target.name}), computerId ${JSON.stringify(target.computerId)}${folder(target)}, ${fields}`
+    `helios_delegate_task with modelId ${JSON.stringify(target.id)} (${target.name})${target.effort ? `, reasoningEffort ${JSON.stringify(target.effort)}` : ""}, computerId ${JSON.stringify(target.computerId)}${folder(target)}, ${fields}`
   // A read-only turn may only delegate enforced read-only work.
   const blocked = (target: Target) => !target.readOnlyPlan && !route.writesAllowed
   const refuse = (target: Target) => `Don't delegate to ${target.name}; tell the user it can't run from this read-only turn and to switch modes or choose a model that supports Plan.`

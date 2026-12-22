@@ -1,9 +1,8 @@
-import { ArrowDown01Icon, Cancel01Icon, FlashIcon } from "@hugeicons/core-free-icons"
+import { ArrowDown01Icon, Cancel01Icon, FlashIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import type { UsageSource } from "@/shared/usage"
 import { useState, useSyncExternalStore } from "react"
 import { AgentIcon } from "../AgentIcon"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Icon } from "@/components/ui/icon"
@@ -46,16 +45,19 @@ type Props = {
   effort?: { preferred?: string; choose: (effort?: string) => void }
   fast?: boolean
   onAgentSettings?: () => void
+  onRefresh?: (accountId?: string) => Promise<void>
   /** Shows only the provider icon on the trigger; the chosen name stays in its accessible label. */
   iconOnly?: boolean
   compare?: ComparePickerProps
 }
 
-export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inheritLabel = "Inherit default", inline = false, computerName, effort, fast, onAgentSettings, expanded, onExpandedChange, iconOnly = false, compare }: Props) {
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inheritLabel = "Inherit default", inline = false, computerName, effort, fast, onAgentSettings, onRefresh, expanded, onExpandedChange, iconOnly = false, compare }: Props) {
   const [localOpen, setLocalOpen] = useState(false)
   const open = expanded ?? localOpen
   const setOpen = onExpandedChange ?? setLocalOpen
   const [accountTab, setAccountTab] = useState<string>()
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState("")
   const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
   const identities = new Map(usageAccounts?.map(account => [account.id, account.accountKey]))
   const comparing = Boolean(compare?.active)
@@ -123,8 +125,21 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     if (!effort) setOpen(false)
   }
 
+  async function refreshModels(accountIds?: string[]) {
+    if (!onRefresh || refreshing) return
+    setRefreshing(true)
+    setRefreshError("")
+    try {
+      await onRefresh(accountIds?.length === 1 ? accountIds[0] : undefined)
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
   return <Popover.Root open={open && !disabled} onOpenChange={(next) => {
-    if (next) setAccountTab(defaultTab?.key)
+    if (next) { setAccountTab(defaultTab?.key); setRefreshError("") }
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
@@ -139,21 +154,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content side="top" align={inline ? "end" : "start"} sideOffset={8} collisionPadding={12} aria-label={comparing ? "Choose 2 to 4 models to compare" : "Choose a model"}
-        className={`z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] ${tabs.length ? "grid-cols-[3.5rem_minmax(0,1fr)]" : "grid-cols-1"} max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
-        {tabs.length > 0 && <nav aria-label="Agent accounts" className="flex min-h-0 flex-col items-center justify-center-safe gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
-          {tabs.map(tab => {
-            const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
-            const tabSelectedCount = comparing ? tab.models.filter(item => compare!.selected.includes(item.id)).length : 0
-            return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab?.key} aria-label={name} title={name}
-              onClick={() => setAccountTab(tab.key)} className="relative flex min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-md py-1 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent">
-              <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact />
-              {tabSelectedCount > 0 && <span className="absolute top-0.5 end-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-medium text-primary-foreground">{tabSelectedCount}</span>}
-              {tab.multiple && <Badge className="max-w-full min-h-0 px-1.5 py-0 text-[10px]/[14px]">
-                <span className="truncate">{tab.name}</span>
-              </Badge>}
-            </button>
-          })}
-        </nav>}
+        className="z-50 flex w-[19.5rem] max-w-[calc(100vw-1.5rem)] max-h-(--radix-popover-content-available-height) flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
         <div className="min-h-0 overflow-y-auto overscroll-contain">
           {compare && <div className="flex items-center justify-between gap-2 border-b border-border/30 px-2 py-1.5" role="group" aria-label="Model selection mode">
             <div className="inline-flex rounded-md bg-muted/70 p-0.5 text-xs">
@@ -166,10 +167,30 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
           </div>}
           <Command className="h-auto min-w-0 rounded-none p-1">
             <CommandInput placeholder="Search models…" aria-label="Search models" />
+            {tabs.length > 1 && <nav aria-label="Agent accounts" className="no-scrollbar flex items-start justify-center-safe gap-1 overflow-x-auto overscroll-contain px-1.5 pt-2 pb-1">
+              {tabs.map(tab => {
+                const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
+                const tabSelectedCount = comparing ? tab.models.filter(item => compare!.selected.includes(item.id)).length : 0
+                return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab?.key} aria-label={name} title={name}
+                  onClick={() => setAccountTab(tab.key)}
+                  className="relative flex min-w-8 shrink-0 flex-col items-center justify-start gap-0.5 rounded-md px-1.5 py-1 text-muted-foreground opacity-55 hover:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:opacity-100">
+                  <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact size={18} />
+                  {tabSelectedCount > 0 && <span className="absolute top-0 end-0 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-medium text-primary-foreground">{tabSelectedCount}</span>}
+                  {tab.multiple && <span className="max-w-12 truncate text-[10px]/[12px] font-medium">{tab.name}</span>}
+                </button>
+              })}
+            </nav>}
             <CommandList className="max-h-48 overscroll-contain">
               <CommandEmpty>{activeTab ? "No matching models." : "No connected agents on this computer."}</CommandEmpty>
               {!inline && !comparing && <CommandGroup><CommandItem value={inheritLabel} data-checked={!model} onSelect={() => select()}>{inheritLabel}</CommandItem></CommandGroup>}
-              {activeTab && activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
+              {activeTab && activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={onRefresh ? <span className="flex items-center justify-between gap-2">
+                <span className="truncate">{activeTab.name}</span>
+                <button type="button" disabled={refreshing} aria-label={`Refresh ${activeTab.name} models`} title={`Refresh ${activeTab.name} models`}
+                  onClick={() => void refreshModels([...new Set(activeTab.models.map(modelAccount).filter(Boolean))])}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">
+                  <Icon icon={ReloadIcon} size={13} className={refreshing ? "animate-spin" : undefined} />
+                </button>
+              </span> : activeTab.name}>
                 {activeTab.models.map(item => {
                   const checked = comparing ? compare!.selected.includes(item.id) : model === item.id
                   const limitReached = comparing && !checked && compare!.selected.length >= 4
@@ -180,6 +201,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               </CommandGroup>}
             </CommandList>
           </Command>
+          {refreshError && <p role="alert" className="wrap-anywhere border-t border-border/30 px-2.5 py-1.5 text-xs text-destructive">{refreshError}</p>}
           {comparing && compare && <div className="border-t border-border/30 px-2 py-1.5">
             {compareSelected.length > 0 ? <div className="flex flex-wrap gap-1">
               {compareSelected.map(item => <span key={item.id} className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/30 bg-muted/50 px-1.5 py-0.5 text-[11px]">
@@ -194,7 +216,12 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               {compareSelected.length < 2 ? "Pick 2–4 models across any computer or account." : "Each write-capable model runs in its own Git worktree."}
             </p>
           </div>}
-          {onAgentSettings && !tabs.length && <Button type="button" variant="ghost" size="sm" className="m-2" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+          {!tabs.length && (onAgentSettings || onRefresh) && <div className="flex items-center gap-1.5 p-2">
+            {onAgentSettings && <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+            {onRefresh && <Button type="button" variant="ghost" size="sm" disabled={refreshing} onClick={() => void refreshModels()}>
+              <Icon icon={ReloadIcon} className={refreshing ? "animate-spin" : undefined} />Refresh
+            </Button>}
+          </div>}
           {!comparing && effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
         </div>
       </Popover.Content>

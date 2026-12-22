@@ -7,10 +7,11 @@ import type { RunView } from "@/shared/runtime"
 export function ContextMeter({ model, reading, send }: { model?: Model; reading?: RunView; send?: SendPrompt }) {
   const [open, setOpen] = useState(false)
   const usage = reading?.contextUsage
-  const percent = usage?.maxTokens ? usage.usedTokens / usage.maxTokens * 100 : undefined
+  if (!usage) return null
+  const percent = usage.maxTokens ? usage.usedTokens / usage.maxTokens * 100 : undefined
   const warning = percent !== undefined && percent >= 80
   const short = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens)
-  const tokens = usage ? `${[usage.usedTokens, usage.maxTokens].filter(n => n !== undefined).map(n => short(n!)).join(" / ")} tokens used` : "No usage yet"
+  const tokens = `${[usage.usedTokens, usage.maxTokens].filter(n => n !== undefined).map(n => short(n!)).join(" / ")} tokens used`
   const used = percent === undefined ? undefined : Math.round(percent)
   const summary = used === undefined ? tokens : `${used}% used (${100 - used}% left), ${tokens}`
   const action = "rounded-md px-2 py-1 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
@@ -21,7 +22,7 @@ export function ContextMeter({ model, reading, send }: { model?: Model; reading?
       <Popover.Anchor asChild>
         <button type="button" aria-label={`Context window, ${summary}`} aria-expanded={open} onClick={() => setOpen(true)}
           className="grid h-6 min-w-6 place-items-center rounded-full text-xs text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
-          {percent === undefined ? usage ? short(usage.usedTokens) : "—" :
+          {percent === undefined ? short(usage.usedTokens) :
             <Ring remaining={percent} className={usageTone[percent >= 95 ? "low" : warning ? "warning" : "ok"]} />}
         </button>
       </Popover.Anchor>

@@ -198,8 +198,12 @@ export class Devices {
     if (expectedVersion && catalog.detection?.codexVersion !== expectedVersion) throw new Error("The device could not start with the updated Codex executable")
     return this.catalog()
   }
-  async refresh(hostId: string) {
-    const catalog = await this.call<Catalog>(hostId, '/catalog')
+  async refresh(hostId: string, options?: { refresh?: boolean; accountId?: string }) {
+    const query = new URLSearchParams()
+    if (options?.refresh) query.set("refresh", "1")
+    if (options?.accountId) query.set("accountId", options.accountId)
+    const path = query.size ? `/catalog?${query}` : "/catalog"
+    const catalog = await this.call<Catalog>(hostId, path)
     const host = this.hosts.host(hostId)
     const qualify = (a: Catalog['accounts'][number]) => ({ ...a, id: deviceAccount(hostId, a.id), hostId, hostName: host.name })
     const qualified = { ...catalog, accounts: catalog.accounts.map(qualify), removedAccounts: catalog.removedAccounts?.map(qualify), models: catalog.models.map(m => ({ ...m, id: deviceAccount(hostId, m.id.split('/')[0]) + m.id.slice(m.id.indexOf('/')), provider: `${host.name} · ${m.provider}` })) }
@@ -207,8 +211,11 @@ export class Devices {
     return qualified
   }
   accounts() { return this.connections().flatMap(d => d.accounts.map(a => ({ ...a, ...(d.status === 'unavailable' ? { error: `${this.hosts.host(d.hostId).name} unavailable` } : {}) }))) }
-  async catalogs() {
-    await Promise.allSettled(this.connections().filter(d => !this.connecting.has(d.hostId)).map(d => this.refresh(d.hostId)))
+  async catalogs(options?: { refresh?: boolean; hostId?: string; accountId?: string }) {
+    await Promise.allSettled(this.connections().filter(d => !this.connecting.has(d.hostId)).map(d => {
+      const targetHost = options?.hostId ? options.hostId === d.hostId : Boolean(options?.refresh)
+      return this.refresh(d.hostId, targetHost ? { refresh: true, accountId: options?.accountId } : undefined)
+    }))
     return this.connections().map(d => ({ accounts: this.accounts().filter(a => accountDevice(a.id)?.hostId === d.hostId), models: d.status === 'connected' ? d.catalog?.models ?? [] : [], removedAccounts: d.catalog?.removedAccounts ?? [] }))
   }
   location(threadId: string, hostId: string, folder?: string) {

@@ -7,7 +7,7 @@ export const settingsSections = [
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "project", title: "Projects", description: "Manage projects and their folders." },
   { id: "usage", title: "Usage", description: "See what’s left in each agent’s usage windows and when they reset." },
-  { id: "worktrees", title: "Worktrees", description: "Review retained checkouts and keep their branches." },
+  { id: "worktrees", title: "Worktrees", description: "Review worktrees across all projects. Removing a worktree keeps its branch." },
   { id: "updates", title: "Updates", description: "Check device runtimes and Helios-managed agents on each computer." },
 ] as const
 

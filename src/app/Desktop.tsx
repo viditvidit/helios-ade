@@ -7,7 +7,6 @@ import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/sha
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeftRightIcon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
-import { usePanelRef } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
@@ -23,6 +22,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { useAnimatedPane } from "./useAnimatedPane"
 import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
 import { useChatHistory } from "./useChatHistory"
@@ -636,13 +636,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
   // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
-  const sidebarPanel = usePanelRef()
-  useLayoutEffect(() => {
-    const panel = sidebarPanel.current
-    if (!panel || panel.isCollapsed() !== sidebar) return
-    if (sidebar) panel.expand()
-    else panel.collapse()
-  }, [sidebar, sidebarPanel])
+  const collapseSidebar = useCallback(() => updatePreferences({ sidebarVisible: false }), [updatePreferences])
+  const commitSidebarWidth = useCallback((pixels: number) => {
+    desktopRoot.current?.style.setProperty("--sidebar-width", `${pixels}px`)
+  }, [])
+  const sidebarPane = useAnimatedPane(sidebar, 256, 180, { onCollapse: collapseSidebar, onCommit: commitSidebarWidth })
 
   useEffect(() => {
     const keys = new Map<string, string[]>()
@@ -2045,7 +2043,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     ] : [],
     ...isTauri() && persistence && !connecting ? [{ id: "new-window", label: "New Window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["workspace"], run: () => moveToWindow() }] : [],
     ...inChat && selectedSession ? [{ id: "open-split", label: "Open chat in split view", icon: <Icon icon={LayoutRightIcon} />, run: () => runSpotlight("open-split") }] : [],
-    ...inChat && selectedSession && chatMovable(selectedSession) ? [{ id: "window", label: "Move chat to new window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["window", "detach", "separate"], run: () => moveToWindow(selectedSession.id) }] : [],
     ...inHome ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
     ...(["navigateBack", "navigateForward"] as const).map(id => ({
       id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
@@ -2056,7 +2053,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       id: `mode:${value}`, label, icon: <Icon icon={icon} />, hint: preferences.theme === value ? "Current" : undefined,
       keywords: ["appearance", "theme", "mode", ...keywords], run: () => updatePreferences({ theme: value }),
     })),
-    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, shortcut: chordLabel(shortcutKey("theme", preferences.shortcuts)), keywords: ["appearance", "color", "dark", "light", "mode", "auto"], run: () => setThemeSheet(true) },
+    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, shortcut: chordLabel(shortcutKey("theme", preferences.shortcuts)), keywords: ["appearance", "color", "palette"], run: () => setThemeSheet(true) },
     { id: "project", label: "Open project", icon: <Icon icon={Folder01Icon} />, shortcut: chordLabel("mod+shift+o"), keywords: ["folder", "add"], run: () => runSpotlight("project") },
     ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention", "fullView", "splitView", "focusPrimaryPane", "focusSecondaryPane"] as const).map(id => ({
       id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
@@ -2203,8 +2200,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       : undefined}
     chatMenu={project && session && project.sessions.some(chat => chat.id === session.id) ? {
       archived: preferences.archivedChats.includes(session.id),
-      movable: chatMovable(session),
-      splittable: canSplit(session, project),
       pin: session.temporary || preferences.expiresAt[session.id] ? undefined : {
         pinned: preferences.pinnedChats.includes(session.id),
         // Pinning moves a manually completed chat out of Completed and into Pinned, as in the sidebar.
@@ -2243,20 +2238,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
       <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
         <ResizableGroup orientation="horizontal"
-          className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}>
-          <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPanel} defaultSize="256px" minSize="180px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
-            onResize={size => {
-              if (size.inPixels === 0 && sidebar) updatePreferences({ sidebarVisible: false })
-              // Other destinations' columns (Settings) match the chat sidebar so the header chevrons never shift.
-              else if (size.inPixels > 0 && desktopRoot.current) {
-                const next = `${size.inPixels}px`
-                if (desktopRoot.current.style.getPropertyValue("--sidebar-width") !== next) {
-                  desktopRoot.current.style.setProperty("--sidebar-width", next)
-                }
-              }
-            }}>
-            {/* Collapsing clips this fixed-width column instead of display:none, so reopening reveals a laid-out sidebar rather than laying out every row twice. */}
-            <div className={`h-full w-(--sidebar-width,256px) shrink-0 ${sidebar ? "" : "invisible"}`} inert={!sidebar}>
+          className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}
+          onLayoutChanged={(_layout, { isUserInteraction }) => {
+            if (!isUserInteraction) return
+            const pixels = sidebarPane.panelRef.current?.getSize().inPixels ?? 0
+            if (pixels >= 180) sidebarPane.commit(pixels)
+          }}>
+          <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPane.panelRef} defaultSize={sidebar ? "256px" : 0} minSize={sidebarPane.minSize} maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
+            onResize={sidebarPane.onResize}>
+            {/* Keep a fixed width while animating or collapsed so rows clip smoothly instead of reflowing every frame. */}
+            <div className={`h-full [contain:layout_style] transition-opacity duration-200 ease-out motion-reduce:transition-none ${sidebar && sidebarPane.settled ? "w-full min-w-0 opacity-100" : sidebar ? "shrink-0 opacity-100" : sidebarPane.settled ? "invisible shrink-0 opacity-0" : "pointer-events-none shrink-0 opacity-0"}`}
+              style={sidebar && sidebarPane.settled ? undefined : { width: sidebarPane.clipWidth }} inert={!sidebar}>
               <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={workingChats}
@@ -2427,13 +2419,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <SettingsPage active={settingsOpen} activeSection={settingsSection} selectSection={setSettingsSection} runner={runner}
             sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
             header={<><DestinationHeader nativeOverlay={nativeOverlay} />{settingsOpen && <SwipeIndicator />}</>}
-            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : []) : undefined} />
+            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" || settingsSection === "worktrees" ? settingsTerminalTabs() : []) : undefined} />
         </main>}
       </div>
       {dragOverlay}
       <ThemeSheet open={themeSheet} onClose={() => setThemeSheet(false)} />
       <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setDestination("home"); void selectSidebarChat(id) }}
-        splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && (!splitSearch || chat.id !== visibleChatId))}
+        splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && chat.id !== visibleChatId && (!splitVisible || chat.id !== splitChat?.id))}
         selectSplit={id => void openSplit(id)} openSettings={section => {
         searchOpenedSettings.current = true
         openSettings(section)

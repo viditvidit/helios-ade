@@ -35,6 +35,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "browser", title: "Search suggestions", anchor: "preference-search-suggestions", keywords: "autocomplete google duckduckgo address bar" },
   { section: "browser", title: "Remember browser addresses", anchor: "preference-restore", keywords: "restore urls" },
   { section: "browser", title: "Open links in", anchor: "preference-links", keywords: "external default native browser workbench" },
+  { section: "agent", title: "Add agent", anchor: "add-agent", keywords: "accounts installed ACP registry custom command" },
   { section: "browser", title: "Allow localhost in external browser", anchor: "preference-external-localhost", keywords: "preview" },
   { section: "browser", title: "Start page", anchor: "browser-home", keywords: "home url" },
   { section: "browser", title: "Profiles", anchor: "browser-profiles", keywords: "cookies logins site data history permissions camera microphone private incognito clear" },

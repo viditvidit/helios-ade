@@ -1,28 +1,28 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { OpenUpdates } from "@/features/Settings"
 import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { ReloadIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
-import { AcpAccountSetup, AcpSetup } from "./AcpSetup"
+import { AcpAccountSetup } from "./AcpSetup"
+import { AddAgentDialog } from "./AddAgentDialog"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { AgentLogin, Catalog, LoginStatus, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
 const AcpSignInTerminal = lazy(() => import("./AcpSignInTerminal"))
 
 export function useRuntimeControls(client?: HubClient) {
-  const [removed, setRemoved] = useState<AccountView>()
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState("")
   const [devices, setDevices] = useState<DeviceCatalog>({ devices: [], workspaces: [] })
@@ -31,11 +31,11 @@ export function useRuntimeControls(client?: HubClient) {
   const [actionError, setActionError] = useState<{ hostId?: string; message: string }>()
   const [busy, setBusy] = useState(false)
   const [login, setLogin] = useState<AgentLogin & { accountId: string; accountName: string; hostId: string; hostName: string }>()
-  async function refresh() {
+  async function refresh(options?: { refresh?: boolean; hostId?: string }) {
     if (!client) return
     setChecking(true); setCheckError("")
     try {
-      const [next] = await Promise.all([client.catalog(), client.refreshHosts()])
+      const [next] = await Promise.all([client.catalog(options), client.refreshHosts()])
       setCatalog(next)
       setDevices(await client.api<DeviceCatalog>("/devices"))
     } catch (error) {
@@ -43,21 +43,16 @@ export function useRuntimeControls(client?: HubClient) {
       throw error
     } finally { setChecking(false) }
   }
-  async function changeAccount(id: string, remove: boolean) {
+  async function removeAccount(id: string) {
     if (!client) return
-    await client.api(remove ? "/accounts/remove" : "/accounts/restore", { id })
-    setRemoved(remove ? catalog.accounts.find(account => account.id === id) : undefined)
-    if (remove) client.models = client.models.filter(model => !model.id.startsWith(`${id}/`))
+    await client.api("/accounts/remove", { id })
+    client.models = client.models.filter(model => !model.id.startsWith(`${id}/`))
     setLogin(current => current?.accountId === id ? undefined : current)
-    setCatalog(current => {
-      const accounts = [...current.accounts, ...(current.removedAccounts ?? [])]
-      const moved = accounts.find(account => account.id === id)
-      return {
-        ...current, models: client.models,
-        accounts: [...current.accounts.filter(a => a.id !== id), ...(!remove && moved ? [moved] : [])],
-        removedAccounts: [...(current.removedAccounts ?? []).filter(a => a.id !== id), ...(remove && moved ? [moved] : [])]
-      }
-    })
+    setCatalog(current => ({
+      ...current, models: client.models,
+      accounts: current.accounts.filter(a => a.id !== id),
+      removedAccounts: []
+    }))
     await refresh()
   }
   async function renameAccount(id: string, name: string) {
@@ -75,7 +70,10 @@ export function useRuntimeControls(client?: HubClient) {
     void action(refresh)
     setView(client.runtime)
     // Streaming pushes re-render the desktop several times a second; render them as a transition so scrolling and typing stay at the display's frame rate.
-    return client.subscribe(() => startTransition(() => setView({ ...client.runtime })))
+    return client.subscribe(() => startTransition(() => {
+      setView({ ...client.runtime })
+      if (client.lastCatalog) setCatalog(client.lastCatalog)
+    }))
   }, [client])
   const pendingDevices = devices.checks?.filter(check => check.state === "checking").map(check => check.hostId).sort().join(",")
   useEffect(() => {
@@ -111,22 +109,18 @@ export function useRuntimeControls(client?: HubClient) {
     }
     return map
   }, [view, client])
-  return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
+  return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, removeAccount, renameAccount }
 }
 
 export type Controls = ReturnType<typeof useRuntimeControls>
 
 export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
-  const [kind, setKind] = useState<ProviderKind>("codex")
-  const [key, setKey] = useState("")
-  const [home, setHome] = useState("")
   const [loginCode, setLoginCode] = useState("")
   const [loginError, setLoginError] = useState("")
   const [loginEnded, setLoginEnded] = useState(false)
   const checkingLogin = useRef(false)
-  const [name, setName] = useState("")
   const [selected, setSelected] = useState("local")
-  const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, changeAccount, renameAccount, removed, setRemoved } = controls
+  const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, removeAccount, renameAccount } = controls
   const hostId = client.hosts.hosts.some(host => host.id === selected) ? selected : "local"
   const local = hostId === "local"
   const action = (fn: () => Promise<unknown>) => runAction(fn, hostId)
@@ -207,32 +201,51 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       </div>
       <TabsContent key={hostId} value={hostId} className="flex flex-col gap-4">
         <section className="rounded-lg border bg-(--settings-surface) divide-y divide-border [&>p]:p-3">
-          <div className="flex items-center gap-3 p-3">
+          <div className="flex flex-wrap items-center gap-3 p-3">
             <strong className="text-sm">Accounts</strong>
             {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Check failed" || detection?.error ? "error" : "neutral"} aria-live="polite">
               {(checking || deviceChecking) && <Spinner />} {status}
             </Badge>}
+            <div className="ms-auto flex items-center gap-2">
+              <Button size="sm" variant="outline" disabled={busy || checking || deviceChecking || (!local && device?.status !== "connected")}
+                onClick={() => void action(() => refresh({ refresh: true, hostId }))}>
+                <Icon icon={ReloadIcon} className={checking ? "animate-spin" : undefined} />Refresh models
+              </Button>
+              <AddAgentDialog client={client} hostId={hostId} disabled={busy || (!local && device?.status !== "connected")}
+                allowAcp={local || device?.runtimeUpdate === "current"} onAdded={() => void action(refresh)} />
+            </div>
           </div>
           {!local && (device?.runtimeUpdate === "available" || device?.runtimeUpdate === "newer" || detection?.codexUpdate) && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
             <span>{device?.runtimeUpdate === "newer" ? "A newer local Helios build is needed." : "An update is available on this computer."}</span><OpenUpdates />
           </div>}
           {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
-          {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
+          {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Choose Add agent to sign in.</p>}
           {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
           {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
-          {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
+          {accounts.map(account => {
+            const loginKey = account.usageAccountKey ? `key:${account.providerKind ?? "codex"}:${account.usageAccountKey}`
+              : account.identity?.includes("@") ? `email:${account.providerKind ?? "codex"}:${account.identity.toLowerCase()}` : undefined
+            const alsoOn = loginKey ? catalog.accounts
+              .filter(other => other.id !== account.id && (other.hostId ?? "local") !== (account.hostId ?? "local") && (
+                (other.usageAccountKey && `key:${other.providerKind ?? "codex"}:${other.usageAccountKey}` === loginKey) ||
+                (!other.usageAccountKey && other.identity?.includes("@") && `email:${other.providerKind ?? "codex"}:${other.identity.toLowerCase()}` === loginKey) ||
+                (account.identity?.includes("@") && other.identity?.includes("@") && other.providerKind === account.providerKind && other.identity.toLowerCase() === account.identity.toLowerCase())
+              ))
+              .map(other => ({ host: other.hostName ?? "This computer", name: other.name })) : undefined
+            return <ConnectionCard key={account.id} account={account} alsoOn={alsoOn} busy={busy}
             active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
             setup={account.providerKind === "acp" ? <AcpAccountSetup key={account.id} account={account} client={client} refresh={refresh}
               disabled={busy || Boolean(login) || view.runs.some(run => run.accountId === account.id && activeRun(run.state))}
               signIn={mode => void action(() => beginLogin(account.id, account.name, mode))} /> : account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
               disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
-            rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
+            rename={name => renameAccount(account.id, name)} remove={() => void action(() => removeAccount(account.id))}
             changeHome={local && account.providerKind === "codex" ? async home => {
               await client.api("/accounts/configure", { id: account.id, settings: { action: "codexHome", home } })
               await refresh().catch(() => {}) // The catalog reports refresh errors independently of the saved location.
             } : undefined}
             signIn={() => void action(() => beginLogin(account.id, account.name))}
-            deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />)}
+            deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />
+          })}
           {local && detection?.antigravity && !accounts.some(account => account.providerKind === "antigravity" && (account.identity || account.source === "managed")) &&
             <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
               <AgentIcon agent="antigravity" compact />
@@ -268,43 +281,6 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             </div>
           </div>}
         </section>
-        {(local || device?.status === "connected" && device.runtimeUpdate === "current") && <AcpSetup key={hostId} client={client} hostId={hostId} busy={busy} refresh={refresh} />}
-          {(local || device?.status === "connected") && <details className="rounded-lg border bg-(--settings-surface) p-4 text-sm">
-            <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
-            <form className="mt-3 flex flex-col gap-3" onSubmit={event => {
-              event.preventDefault()
-              void action(async () => {
-                await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined,
-                  home: local && kind === "codex" ? home.trim() || undefined : undefined })
-                setName(""); setKey(""); setHome(""); await refresh()
-              })
-            }}>
-              <Label htmlFor="agent-kind">Coding agent</Label>
-              <Select value={kind} disabled={busy} onValueChange={value => { setKind(value as ProviderKind); setKey(""); setHome("") }}>
-                <SelectTrigger id="agent-kind" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="codex">Codex</SelectItem>
-                  <SelectItem value="cursor">Cursor</SelectItem>
-                  <SelectItem value="antigravity">Antigravity</SelectItem>
-                </SelectContent>
-              </Select>
-              {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
-              {local && kind === "codex" && <>
-                <Label htmlFor="new-codex-home">Existing Codex home folder (optional)</Label>
-                <Input id="new-codex-home" autoComplete="off" placeholder="/Users/name/.codex" value={home} onChange={event => setHome(event.currentTarget.value)} />
-              </>}
-              <Label htmlFor="codex-account-name">Account name</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
-                <Button size="sm" disabled={busy || !name.trim()}>Add account</Button>
-              </div>
-            </form>
-          </details>}
-        {removed && (local ? !removed.hostId : removed.hostId === hostId) && <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span role="status" className="min-w-0 flex-1 wrap-anywhere">{removed.name} removed.</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void action(() => changeAccount(removed.id, false))}>Undo</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRemoved(undefined)}>Dismiss</Button>
-        </div>}
         {(checkError || error) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || checkError}</p>}
 
       </TabsContent>

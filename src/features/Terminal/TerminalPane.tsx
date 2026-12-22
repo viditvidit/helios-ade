@@ -70,7 +70,6 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
   // A multi-folder project asks which folder to open instead of guessing from the selected checkout.
   const choosing = options.length > 1
   const initialSource = choosing ? undefined : options.find(option => sameFileRoot(option.root, activeRoot))?.source
-  const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
   const shells = tabs.shells ?? []
   const [backgroundSetup, setBackgroundSetup] = useState<string>()
@@ -78,15 +77,15 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
   const active = selected ? undefined : shells.find(shell => shell.id === tabs.active)
   const accessFor = (tab: ShellTab) => options.find(option => sameFileRoot(tab.root, option.root))?.source?.access
   const attachments = useRef(new Map<string, Promise<number>>())
-  const closingTab = useRef<string>(undefined)
+  const closingTabs = useRef(new Set<string>())
   const pane = useRef<HTMLDivElement>(null)
   const focusSelectedTab = useRef(false)
   const activeAccess = active && accessFor(active)
   useEffect(() => {
-    if (tabs.shells?.length || !initialSource) return
+    if (!tabs.visible || tabs.shells?.length || !initialSource) return
     const tab = { id: uid(), root: initialSource.root, computer: initialSource.computer }
     edit(current => current.shells?.length || !current.visible ? current : { ...current, shells: [tab], active: tab.id })
-  }, [edit, initialSource, tabs.shells])
+  }, [edit, initialSource, tabs.shells, tabs.visible])
 
   function open(source: TerminalSource) {
     const tab = { id: uid(), root: source.root, computer: source.computer }
@@ -98,23 +97,40 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
     } : current)
   }
   async function close(tab: ShellTab, restoreFocus = false) {
-    if (closingTab.current) return
-    closingTab.current = tab.id
-    setClosing(true)
+    if (closingTabs.current.has(tab.id)) return
+    closingTabs.current.add(tab.id)
     setError("")
+    const pending = attachments.current.get(tab.id)
+    attachments.current.delete(tab.id)
+    const access = closeAccess(tab.root)
+    const previousIndex = shells.findIndex(shell => shell.id === tab.id)
+    focusSelectedTab.current = restoreFocus && Boolean(pane.current?.contains(document.activeElement))
+    edit(current => {
+      const previous = current.shells ?? []
+      const index = previous.findIndex(shell => shell.id === tab.id)
+      if (index < 0) return current
+      const remaining = previous.filter(shell => shell.id !== tab.id)
+      const next = remaining[Math.min(index, remaining.length - 1)]
+      return { ...current, shells: remaining, active: current.active === tab.id ? next?.id : current.active, visible: Boolean(remaining.length) }
+    })
+    let owner = tab.owner
     try {
-      const owner = await attachments.current.get(tab.id) ?? tab.owner
-      await closeShell({ ...tab, owner }, closeAccess(tab.root))
-      attachments.current.delete(tab.id)
-      focusSelectedTab.current = restoreFocus && Boolean(pane.current?.contains(document.activeElement))
+      owner = await pending ?? tab.owner
+      await closeShell({ ...tab, owner }, access)
+    } catch (error) {
+      // Restore the tab so a shell that failed to close isn't silently lost.
+      closingTabs.current.delete(tab.id)
       edit(current => {
         const previous = current.shells ?? []
-        const remaining = previous.filter(shell => shell.id !== tab.id)
-        const next = remaining[Math.min(previous.findIndex(shell => shell.id === tab.id), remaining.length - 1)]
-        return { ...current, shells: remaining, active: current.active === tab.id ? next?.id : current.active, visible: Boolean(remaining.length) }
+        if (previous.some(shell => shell.id === tab.id)) return current
+        const next = [...previous]
+        next.splice(Math.min(Math.max(previousIndex, 0), next.length), 0, { ...tab, owner })
+        return { ...current, shells: next, active: current.active ?? tab.id, visible: true }
       })
-    } catch (error) { setError(String(error)) }
-    finally { setClosing(false); closingTab.current = undefined }
+      setError(String(error))
+    } finally {
+      closingTabs.current.delete(tab.id)
+    }
   }
 
   useLayoutEffect(() => {
@@ -144,7 +160,7 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
     if (!cycle && !closeActive) return
     event.preventDefault()
     event.stopPropagation()
-    if (event.repeat || closingTab.current) return
+    if (event.repeat) return
     if (closeActive) {
       if (active) void close(active, true)
       else hide()
@@ -160,7 +176,7 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
     onKeyDownCapture={shortcut}
     // Clicking the pane's header or empty space moves no focus, so Command+W would reach the window. Keep focus in the pane.
     onPointerDownCapture={event => { if (event.currentTarget.contains(event.target as Node) && !pane.current?.contains(document.activeElement)) pane.current?.focus({ preventScroll: true }) }}
-    onValueChange={id => { if (id === setup?.attempt) return setBackgroundSetup(undefined); setBackgroundSetup(setup?.attempt); if (!closing) edit(current => ({ ...current, active: id })) }}>
+    onValueChange={id => { if (id === setup?.attempt) return setBackgroundSetup(undefined); setBackgroundSetup(setup?.attempt); edit(current => ({ ...current, active: id })) }}>
     <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-[7px] px-2">
       <div className="flex min-w-0 items-center gap-1">
         <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
@@ -171,19 +187,19 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
             const computer = shell.computer
             return <div key={shell.id} className="flex max-w-64 shrink-0 items-center rounded-full hover:bg-muted data-active:bg-accent data-active:text-accent-foreground" data-active={shell === active || undefined}>
               <TabsTrigger className="min-w-0 flex-1 bg-transparent! pe-1 focus-visible:underline focus-visible:underline-offset-[3px]"
-                value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
+                value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`}>
                 <span className="truncate">{name}</span>
                 <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{computer}</span>
               </TabsTrigger>
-              <IconButton className="me-[3px] size-6 rounded-full [&>svg]:size-3.5" label={`Close terminal ${index + 1} in ${name} on ${computer}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
+              <IconButton className="me-[3px] size-6 rounded-full [&>svg]:size-3.5" label={`Close terminal ${index + 1} in ${name} on ${computer}`} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
             </div>
           })}
         </TabsList>
-        <TerminalSourceMenu options={options} disabled={closing} open={open} />
+        <TerminalSourceMenu options={options} open={open} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {active && <span className="grid size-7 place-items-center text-muted-foreground" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon computerId={active.root.computerId} kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
-        <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
+        <Button size="xs" variant="ghost" onClick={hide}>Hide</Button>
       </div>
     </header>
     {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
@@ -191,9 +207,9 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
       <pre className="whitespace-pre-wrap text-xs">{selected.directory} $ {selected.setup}{"\n"}{selected.output}</pre>
     </TabsContent> : active ? <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
       {activeAccess ? <TerminalShell tab={active} access={activeAccess} update={patch => changeTab(active.id, patch)}
-        canAttach={() => closingTab.current !== active.id} onAttach={ready => { attachments.current.set(active.id, ready) }} /> : <p role="status">Reconnect {active.computer} to use this terminal.</p>}
+        canAttach={id => !closingTabs.current.has(id)} onAttach={ready => { attachments.current.set(active.id, ready) }} /> : <p role="status">Reconnect {active.computer} to use this terminal.</p>}
 
-    </TabsContent> : choosing ? <TerminalSourceChoices options={options} disabled={closing} open={open} />
+    </TabsContent> : choosing ? <TerminalSourceChoices options={options} open={open} />
       : <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
         {initialSource ? "Opening terminal…" : options.some(option => option.source) ? "Choose a folder for the terminal." : "No terminal folders are available."}
       </p>}
@@ -201,7 +217,7 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
 }
 
 function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }: {
-  tab: ShellTab; access: WorkspaceAccess; update: (patch: Partial<ShellTab>) => void; onAttach: (ready: Promise<number>) => void; canAttach: () => boolean
+  tab: ShellTab; access: WorkspaceAccess; update: (patch: Partial<ShellTab>) => void; onAttach: (ready: Promise<number>) => void; canAttach: (id: string) => boolean
 }) {
   const sessionId = tab.id
   const directory = tab.root.directory
@@ -319,7 +335,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         const size = fit.proposeDimensions()
         if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return
         fit.fit()
-        if (attachment || !mayAttach()) return
+        if (attachment || !mayAttach(sessionId)) return
         const { resumeOnly, previousOwner } = attachmentState()
         if (!previousOwner) record({ owner: id })
         attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
@@ -365,7 +381,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
       binary.dispose()
       resize.dispose()
       terminal.dispose()
-      if (attachment) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
+      if (attachment && mayAttach(sessionId)) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
     }
   }, [sessionId, directory, revision, invoke])
 

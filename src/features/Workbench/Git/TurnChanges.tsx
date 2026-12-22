@@ -101,7 +101,7 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
     }
   }, [review, available, finding])
 
-  return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+  return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]">
       <div>{files.map((file, index) => {
         const open = finding || expanded !== exceptions.has(file.path)
         return <section key={file.path} data-file-path={file.path} aria-label={file.path} className="border-b border-border/30">

@@ -26,6 +26,7 @@ export class HubClient implements WorkspaceRunner {
   writePullRequest = (modelId: string, evidence: string) =>
     this.api<{ title: string; body: string }>("/pr/write", { modelId, evidence }, AbortSignal.timeout(180_000))
   models: Model[] = []
+  lastCatalog?: Catalog
   private acpOptions = new Map<string, Promise<AcpModelOptions>>()
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [] }
@@ -365,8 +366,18 @@ export class HubClient implements WorkspaceRunner {
     validateProjects(snapshot.projects);this.revision=snapshot.revision
     return this.restore(snapshot,local)
   }
-  async catalog() {
-    const catalog = await this.api<Catalog>("/catalog").finally(() => this.usage.prefetch())
+  refreshModels = async (accountId?: string) => {
+    const catalog = await this.catalog({ refresh: true, accountId })
+    const error = accountId && catalog.accounts.find(account => account.id === accountId)?.error
+    if (error) throw new Error(error)
+  }
+  async catalog(options?: { refresh?: boolean; accountId?: string; hostId?: string }) {
+    const query = new URLSearchParams()
+    if (options?.refresh) query.set("refresh", "1")
+    if (options?.accountId) query.set("accountId", options.accountId)
+    if (options?.hostId) query.set("hostId", options.hostId)
+    const path = query.size ? `/catalog?${query}` : "/catalog"
+    const catalog = await this.api<Catalog>(path).finally(() => this.usage.prefetch())
     this.acpOptions.clear()
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
@@ -374,8 +385,10 @@ export class HubClient implements WorkspaceRunner {
       throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
     }
     this.models = catalog.models
+    this.lastCatalog = catalog
     this.modelCatalogReady = true
     this.usage.reconcile(catalog.accounts)
+    this.notifyRuntimeListeners()
     return catalog
   }
   private async refreshRuntime() {

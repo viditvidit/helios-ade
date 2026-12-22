@@ -4,11 +4,11 @@ import { containsDirectory, projectRelativePath } from "../src/shared/projectRef
 import { record, records, type AcpMessage } from "./acp.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 
-export function projectWritesAllowed(run: StoredRun) {
+export function projectWritesAllowed(run: StoredRun, fallbackMode?: string) {
   if (run.request.mode === "plan" || run.request.operation) return false
   if (run.turn.providerKind === "codex" || !run.turn.providerKind) return true
   if (!run.turn.implementationPlanId && /^\s*\/(?:ask|plan)(?:\s|$)/i.test((run.resumeInput ?? run.request).prompt)) return false
-  return ["agent", "build", "default", "supervised", "auto", "full", "turbo", "acceptedits"].includes((run.agentMode ?? "").toLowerCase())
+  return ["agent", "build", "default", "supervised", "auto", "full", "turbo", "acceptedits"].includes((run.agentMode ?? fallbackMode ?? "").toLowerCase())
 }
 
 // Compare the spelling the adapter will use and the physical destination on the owning computer.

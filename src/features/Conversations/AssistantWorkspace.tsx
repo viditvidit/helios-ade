@@ -2,7 +2,7 @@ import type { TurnReview } from "@/features/Sessions"
 import { PreviewLinks } from "@/shared/previewLinks"
 import { GitHubLinks } from "@/shared/githubLinks"
 import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
-import { requestPullRequest } from "@/features/Workbench"
+import { requestPullRequest, TurnDiffTotals } from "@/features/Workbench"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
@@ -24,8 +24,7 @@ import { DelegationCard } from "./Transcript/DelegationControls"
 import { CompareCard } from "./Transcript/CompareCard"
 import { AgentIcon } from "@/components/AgentIcon"
 import type { ReactNode } from "react"
-import { turnFileChanges } from "@/shared/turnFileChanges"
-import { TurnChangeCounts } from "./Transcript/TurnFiles"
+import { replyFileChanges } from "./Transcript/TurnFiles"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -53,6 +52,8 @@ import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { heliosMenuCommands } from "./Composer/heliosCommands"
+import { modelCommand } from "@/shared/heliosCommands"
+import { reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
@@ -148,7 +149,6 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const lastTurn = session.turns.at(-1)
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
-  const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined || file.deletions !== undefined), [lastTurn])
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const slot = useContext(ComposerSlot)
   const [expandedChat, setExpandedChat] = useState<string>()
@@ -389,7 +389,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommand(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
     compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
@@ -452,6 +452,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
     delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
+    model: Boolean(models.length && !sourceOnly),
+    reasoning: Boolean(selectedModel && reasoningEffortOptions(selectedModel).length > 1),
     compare: canCompare && !compareActive ? () => { editComposer({ draft: "" }); setCompareActive(true) } : undefined,
     device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
     pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { editComposer({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
@@ -485,6 +487,11 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
+  // Include adjacent continuations under the same prompt, just like the reply's files card.
+  let responseStart = session.turns.length - 1
+  while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
+  const responseFiles = useMemo(() => replyFileChanges(session.turns.slice(responseStart)), [session.turns, responseStart])
+  const latestDiff = (!nativeRunning || parentExecuting || parked) && responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
@@ -680,7 +687,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} agentLabel={agentGroup} models={compareModels} chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} agentLabel={agentGroup} models={compareModels} usage={runner?.usage}
+          switchModel={models.length && !sourceOnly ? { models, current: memberModel, choose: modelId => { if (modelId !== session.modelId) chooseModel(modelId) } } : undefined}
+          switchReasoning={selectedModel && reasoningEffortOptions(selectedModel).length > 1 ? { model: selectedModel, current: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) } : undefined}
+          chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
@@ -727,7 +737,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? sendPrompt : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
+            label="Select model" onAgentSettings={openAgentSettings} onRefresh={runner?.refreshModels} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
             compare={canCompare ? {
               models: compareModels,
               selected: compareModelIds,
@@ -870,12 +880,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
     <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
-      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running || latestDiff ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
-        {running && latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
-        {!running && <Icon icon={ArrowDown02Icon} />}
+        {latestDiff && <TurnDiffTotals files={responseFiles} compact />}
+        {!running && !latestDiff && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}

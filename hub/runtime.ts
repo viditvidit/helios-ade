@@ -15,6 +15,7 @@ import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivi
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
+import { resolveAcpMode } from "../src/shared/acpMode.ts"
 import { modelCommand } from "../src/shared/heliosCommands.ts"
 import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
@@ -50,7 +51,7 @@ import { codexTurnFiles } from "./codexTurnDiff.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
-import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
+import { captureTurnFiles, captureTurnStart, type TurnSnapshot } from "./turnSnapshots.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments, type ChatAttachment } from "../src/shared/chatAttachments.ts"
 import { chatPermissions } from "../src/shared/runner.ts"
@@ -59,7 +60,7 @@ import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, nativeToolAction, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
@@ -143,6 +144,7 @@ class ObservedMap<K, V> extends Map<K, V> {
 const ACP_DISCOVERY_TTL = 30_000
 
 export class Runtime {
+  private turnSnapshots = new WeakMap<StoredRun, TurnSnapshot>()
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
   projectContext: (run: StoredRun) => string = () => ""
@@ -247,8 +249,12 @@ export class Runtime {
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
+      CREATE TABLE IF NOT EXISTS suppressed_detections(key TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
+    for (const row of store.db.prepare("SELECT account_id FROM removed_accounts").all()) {
+      this.deleteAccountRecord(String(row.account_id))
+    }
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
@@ -346,6 +352,8 @@ export class Runtime {
   }
   private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
+      this.cancelTurnDiff(run)
+      this.turnSnapshots.delete(run)
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
     }
@@ -497,7 +505,7 @@ export class Runtime {
     try {
       const home = codexHome()
       detection.homeFound = Boolean(home)
-      if (home && !this.accountAtHome(home, this.accounts(true))) {
+      if (home && !this.suppressedDetection(`codex:${home}`) && !this.accountAtHome(home, this.accounts(true))) {
         const id = randomUUID()
         this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
@@ -527,7 +535,7 @@ export class Runtime {
       throw new Error("Choose an existing Codex home folder that the user running Helios can read and write")
     }
     if (this.accountAtHome(home, this.accounts(true).filter(account => account.id !== accountId))) {
-      throw new Error("This Codex home is already registered. Restore the existing connection if it was removed.")
+      throw new Error("This Codex home is already registered.")
     }
     return home
   }
@@ -550,8 +558,14 @@ export class Runtime {
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
     this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
-      if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-      if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+      if (home) {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${home}`)
+      }
+      if (kind !== "codex") {
+        this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+        if (kind === "cursor" && !key) this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run("cursor")
+      }
       if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
     })
     return { id }
@@ -579,7 +593,10 @@ export class Runtime {
       if (this.ownsNativeChats(id)) throw new Error(boundError)
       // Recheck after closing the process in case another connection registered this home.
       const checked = this.checkCodexHome(home, id)
-      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+      this.store.transaction(() => {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${checked}`)
+      })
       return {}
     } finally { this.changingCodexHomes.delete(id) }
   }
@@ -701,6 +718,26 @@ export class Runtime {
     this.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(name.trim(), id)
     return { id, name: name.trim() }
   }
+  private detectionKey(account?: Pick<AccountView, "source" | "providerKind" | "home">) {
+    if (!account || account.source !== "detected") return undefined
+    const kind = account.providerKind ?? "codex"
+    return kind === "codex" ? `codex:${account.home}` : kind
+  }
+  private suppressedDetection(key: string) {
+    return Boolean(this.store.db.prepare("SELECT 1 FROM suppressed_detections WHERE key=?").get(key))
+  }
+  private deleteAccountRecord(id: string) {
+    const suppression = this.detectionKey(this.accounts(true).find(account => account.id === id))
+    let hadSecret = false
+    this.store.transaction(() => {
+      if (suppression) this.store.db.prepare("INSERT OR IGNORE INTO suppressed_detections VALUES (?)").run(suppression)
+      this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
+      this.store.db.prepare("DELETE FROM account_sources WHERE account_id=?").run(id)
+      hadSecret = this.agentSetup.deleteRows(id)
+      this.store.db.prepare("DELETE FROM accounts WHERE id=?").run(id)
+    })
+    if (hadSecret) this.agentSetup.removeSecret(id)
+  }
   async removeAccount(id: unknown) {
     if (typeof id === "string" && this.changingCodexHomes.has(id)) throw new Error("Wait for the Codex home update to finish")
     if (typeof id === "string" && this.logins.has(id)) throw new Error("Cancel sign-in before removing this account")
@@ -710,8 +747,7 @@ export class Runtime {
     if (this.agentSetup.signingIn(id) || this.cursorUsageAuth.active(id)) throw new Error("Finish the current sign-in before removing this account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
-    // Retain native bindings and credentials; removed accounts require explicit restoration.
-    this.store.db.prepare("INSERT OR IGNORE INTO removed_accounts VALUES (?)").run(id)
+    this.deleteAccountRecord(id)
     this.removing.add(id)
     const pending = this.processes.get(id)
     try { if (pending) await (await pending.catch(() => undefined))?.close() }
@@ -720,14 +756,6 @@ export class Runtime {
       this.removing.delete(id)
     }
     return { removed: true }
-  }
-  async restoreAccount(id: unknown) {
-    const remote = typeof id === "string" && accountDevice(id)
-    if (remote) return this.devices!.call(remote.hostId, "/accounts/restore", { id: remote.accountId })
-    if (typeof id === "string" && this.removing.has(id)) throw new Error("Account removal is still finishing. Try restoring it shortly.")
-    if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
-    this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
-    return { restored: true }
   }
   async writePullRequest(input: { modelId: string; evidence: string }) {
     if (typeof input.modelId !== "string" || typeof input.evidence !== "string" || !input.evidence.trim() || input.evidence.length > 70_000) throw new Error("Missing or invalid pull request writing context.")
@@ -826,7 +854,7 @@ export class Runtime {
       home: resolve(process.env.GEMINI_HOME || join(homedir(), ".gemini")) }
     let binary: string
     try { binary = acpBinary(native) } catch { return false }
-    if (this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
+    if (this.suppressedDetection("antigravity") || this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
     const agent = new AcpAgent(native, binary, this.directory, acpEnvironment(native), () => {})
     try {
       await agent.open(this.directory, [])
@@ -853,7 +881,7 @@ export class Runtime {
   }
   /** Registers the computer's signed-in Claude Code login. The CLI answers locally, without the adapter. */
   private async detectClaude() {
-    if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
+    if (this.suppressedDetection("claude") || this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
     let home: string
     try { home = realpathSync(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))) } catch { return }
     const native: AcpAccount = { id: "", name: "Local Claude Code", providerKind: "claude", source: "detected", home }
@@ -873,7 +901,7 @@ export class Runtime {
    * single-use OAuth token, so Claude's result stays cached per account, adapter release and login until a probe fails. Other
    * agents reuse a successful probe for `ACP_DISCOVERY_TTL`, since each probe starts an agent process.
    */
-  private discoveries = new Map<string, { at: number; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
+  private discoveries = new Map<string, { at: number; pending: boolean; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
   async acpModelOptions(modelId: unknown): Promise<import("../src/shared/runner.ts").AcpModelOptions> {
     if (typeof modelId !== "string" || modelId.length > 4096) throw new Error("Select an ACP model")
     const separator = modelId.indexOf("/")
@@ -897,7 +925,7 @@ export class Runtime {
     } finally { await agent.close() }
   }
 
-  private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
+  private async acpModels(account: AcpAccount, forceRefresh = false): Promise<Catalog["models"]> {
     try {
       let subscription = false
       if (account.providerKind === "claude") {
@@ -928,14 +956,34 @@ export class Runtime {
       }
       const key = JSON.stringify([account.id, binary, account.usageAccountKey])
       let cached = this.discoveries.get(key)
-      if (cached && account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL) cached = undefined
+      const previous = cached
+      if (cached && !cached.pending && (forceRefresh || (account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL))) cached = undefined
       if (!cached) {
-        const entry = { at: Date.now(), result: discover() }
+        const entry = { at: Date.now(), pending: true, result: discover() }
+        entry.result = entry.result.then(value => {
+          entry.pending = false
+          return value
+        }, error => {
+          const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+          if (this.discoveries.get(key) === entry) {
+            if (previous && !authError) this.discoveries.set(key, previous)
+            else this.discoveries.delete(key)
+          }
+          throw error
+        })
         cached = entry
         this.discoveries.set(key, entry)
-        entry.result.catch(() => { if (this.discoveries.get(key) === entry) this.discoveries.delete(key) })
       }
-      const { models, capabilities, authMethods } = await cached.result
+      let resolved: Awaited<typeof cached.result>
+      try {
+        resolved = await cached.result
+      } catch (error) {
+        const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+        if (!previous || authError) throw error
+        account.error = String(error)
+        resolved = await previous.result
+      }
+      const { models, capabilities, authMethods } = resolved
       if (authMethods) account.acpAuthMethods = authMethods
       account.capabilities = capabilities
       account.identity ??= account.providerKind === "acp" ? "ACP connected" : "Signed in"
@@ -957,11 +1005,18 @@ export class Runtime {
       return []
     }
   }
-  async catalog(): Promise<Catalog> {
-    const remote = this.devices ? this.devices.catalogs() : Promise.resolve([])
+  async catalog(options?: { refresh?: boolean; accountId?: string; hostId?: string }): Promise<Catalog> {
+    const refresh = Boolean(options?.refresh)
+    const remoteTarget = options?.accountId ? accountDevice(options.accountId) : undefined
+    const remoteOptions = refresh
+      ? remoteTarget ? { refresh: true, hostId: remoteTarget.hostId, accountId: remoteTarget.accountId }
+        : options?.hostId === "local" ? undefined
+        : { refresh: true, hostId: options?.hostId }
+      : undefined
+    const remote = this.devices ? this.devices.catalogs(remoteOptions) : Promise.resolve([])
     const detection = await this.detect()
     detection.antigravity = await this.detectAntigravity()
-    if (!this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
+    if (!this.suppressedDetection("cursor") && !this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
       const cursor: AcpAccount = { id: "", name: "Local Cursor", providerKind: "cursor", source: "detected", home: this.directory }
       let installed = false
       try { acpBinary(cursor); installed = true } catch { /* Cursor is optional. */ }
@@ -969,12 +1024,15 @@ export class Runtime {
     }
     await this.detectClaude()
     const accounts = this.accounts()
-    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
+    const shouldRefreshLocal = (accountId: string) => refresh && !remoteTarget &&
+      (!options?.hostId || options.hostId === "local") && (!options?.accountId || options.accountId === accountId)
+    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account, shouldRefreshLocal(account.id)) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
-      removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
+      // Keep the catalog field for CATALOG_VERSION compatibility.
+      removedAccounts: [] }
   }
   stopRegistryInstalls() { for (const operation of this.registryOperations.values()) operation.controller?.abort() }
   get signingIn() { return this.logins.size > 0 || [...this.registryOperations.values()].some(operation => operation.controller) || this.agentSetup.active() || this.cursorUsageAuth.active() }
@@ -1397,11 +1455,16 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
+    const modelCaps = this.catalogModels.find(entry => entry.id === run.request.modelId)?.capabilities
+    const expectedAgentMode = run.agentMode ?? (isAcpKind(run.turn.providerKind)
+      ? (run.turn.providerKind === "acp" ? run.request.agentMode ?? modelCaps?.currentMode
+        : resolveAcpMode(run.turn.providerKind, modelCaps?.modes ?? [], run.request.permission, run.request.agentMode) ?? run.request.agentMode ?? modelCaps?.currentMode ?? "default")
+      : undefined)
     const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
       run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
         projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
       run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
-        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run) })].filter(Boolean).join("\n")
+        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run, expectedAgentMode) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
@@ -1431,8 +1494,59 @@ export class Runtime {
     }
     const account = this.accounts().find(account => account.id === run.accountId)
     if (!account) throw new Error("The selected account is unavailable")
+    // The owning computer takes one baseline for the prompt, before either provider starts.
+    if (!run.request.operation && (run.request.mode === "build" || isAcp(account))) {
+      const roots = run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]
+      if (!this.overlapsTurn(run, roots)) {
+        const before = await captureTurnStart(roots)
+        if (run.state !== "starting") return
+        if (before) this.turnSnapshots.set(run, before)
+      }
+    }
     if (!previous) run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
     return this.adapter(run.turn.providerKind).start({ run, member, account, importedNativeId })
+  }
+  private overlapsTurn(run: StoredRun, roots: string[]) {
+    for (const other of this.runs.values()) {
+      if (other === run || other.hostId !== run.hostId) continue
+      if (!activeRun(other.state) && (other.turn.startedAt ?? 0) < (run.turn.startedAt ?? 0)) continue
+      if (roots.some(root => runOverlaps(other, root))) return true
+    }
+    return false
+  }
+  private async turnFiles(run: StoredRun, final: boolean) {
+    const save = final ? (bytes: Buffer) => ({ runId: run.id, hash: this.store.putArtifact(bytes) }) : undefined
+    const latest = this.turnDiffs.get(run)
+    const reported = latest && (!run.nativeTurnId || latest.turnId === run.nativeTurnId) ? codexTurnFiles(latest.diff, save) : undefined
+    const before = this.turnSnapshots.get(run)
+    if (!before) return reported
+    const roots = before.map(snapshot => snapshot.directory)
+    if (this.overlapsTurn(run, roots)) return reported
+    const changes = await captureTurnFiles(before, reported, save)
+    if (!changes || this.overlapsTurn(run, roots)) return reported
+    return changes.length || reported ? changes : undefined
+  }
+  private cancelTurnDiff(run: StoredRun) {
+    clearTimeout(this.turnDiffTimers.get(run))
+    this.turnDiffTimers.delete(run)
+  }
+  private scheduleTurnDiff(run: StoredRun, item?: NativeItem) {
+    if (run.state !== "running" || run.stopRequested) return
+    if (item) {
+      if (!this.turnSnapshots.has(run)) return
+      const kind = nativeToolAction(item)?.kind
+      if (!item.editedPaths?.length && kind !== "edit" && kind !== "move" && kind !== "delete" && kind !== "execute") return
+    }
+    this.cancelTurnDiff(run)
+    const timer = setTimeout(async () => {
+      const files = await this.turnFiles(run, false)
+      // A later edit or completion supersedes this read even if Git was still running.
+      if (this.turnDiffTimers.get(run) !== timer || run.state !== "running") return
+      if (JSON.stringify(files) === JSON.stringify(run.turn.fileChanges)) return
+      run.turn.fileChanges = files
+      this.persist(run)
+    }, 300)
+    this.turnDiffTimers.set(run, timer)
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
@@ -1528,12 +1642,6 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
-    const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
-      .filter((root, index, roots) => roots.indexOf(root) === index)
-    let before: NonNullable<Awaited<ReturnType<typeof captureAcpTurnStart>>>[] | undefined
-    const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
-      runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const priorSession = run.nativeThreadId
       const sessionId = await agent.open(cwd, [mcp], priorSession, this.agentSetup.authMethod(account)).catch(error => {
@@ -1588,33 +1696,16 @@ export class Runtime {
       const prompt = nativeCommand ? [{ type: "text", text: command!.text }] : [
         { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
-      if (!captureRoots.some(overlapping)) {
-        const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
-        // Partial coverage would hide edits from uncovered folders, so fall back to the provider's edit receipts.
-        if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
-      }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.turn.commands = agent.commands
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)
-      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !captureRoots.some(overlapping)) {
-        const snapshots = before
-        const results = await Promise.all(captureRoots.map((root, index) =>
-          captureAcpTurnFiles(root, snapshots[index], bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))))
-        if (!run.stopRequested && run.state === "running" && !captureRoots.some(overlapping) && results.every(files => files !== undefined)) {
-          const captured = new Set<string>()
-          const changes = results.flatMap((files, index) => files.flatMap(file => {
-            const absolute = join(captureRoots[index], file.path)
-            if (captured.has(absolute)) return []
-            captured.add(absolute)
-            return [index === 0 ? file : { ...file, path: absolute }]
-          }))
-          if (changes.length) run.turn.fileChanges = changes
-        }
-      }
+      this.cancelTurnDiff(run)
+      const files = stopReason !== "cancelled" && stopReason !== "refusal" ? await this.turnFiles(run, true) : undefined
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
       if (run.state === "running") {
+        run.turn.fileChanges = run.stopRequested ? undefined : files
         if (!nativeCommand) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
         run.acpOutcome = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
         this.persist(run)
@@ -1733,6 +1824,7 @@ export class Runtime {
       const index = run.items.findIndex(previous => previous.id === item.id)
       if (index < 0) run.items.push(item)
       else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      if (item.status === "completed") this.scheduleTurnDiff(run, item)
       run.turn.parts = itemParts(run.items)
     }
     if (!item && run.turn.commands === agent.commands) return
@@ -1816,7 +1908,7 @@ export class Runtime {
     run.turn.nativeTitle = text
     return true
   }
-  private receive(accountId: string, frame: Frame) {
+  private async receive(accountId: string, frame: Frame) {
     if (frame.method === "account/login/completed") {
       const login = this.logins.get(accountId)
       if (login && frame.params?.loginId === login.loginId) login.ended = true
@@ -1843,13 +1935,7 @@ export class Runtime {
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
-        clearTimeout(this.turnDiffTimers.get(run))
-        this.turnDiffTimers.set(run, setTimeout(() => {
-          const latest = this.turnDiffs.get(run)
-          if (!latest || !activeRun(run.state) || (run.nativeTurnId && run.nativeTurnId !== latest.turnId)) return
-          const files = codexTurnFiles(latest.diff)
-          if (files) { run.turn.fileChanges = files; this.persist(run) }
-        }, 300))
+        this.scheduleTurnDiff(run)
       }
       return
     }
@@ -1919,14 +2005,12 @@ export class Runtime {
         run.items[index] = { ...previous, ...item }
       }
       this.recordAsyncQuestions(run, item)
+      if (frame.method === "item/completed") this.scheduleTurnDiff(run, item)
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
-      const latest = this.turnDiffs.get(run)
-      clearTimeout(this.turnDiffTimers.get(run))
-      if (turn.status !== "completed" && !limit) delete run.turn.fileChanges
-      if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+      this.cancelTurnDiff(run)
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1936,6 +2020,9 @@ export class Runtime {
         }
         this.finishGoal(run)
       } else {
+        const files = turn.status === "completed" || limit ? await this.turnFiles(run, true) : undefined
+        if (!activeRun(run.state) || run.nativeTurnId !== turn.id) return
+        run.turn.fileChanges = files
         run.state = turn.status === "completed" || limit ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
         if (run.state === "interrupted") run.turn.stopped = true
       }
