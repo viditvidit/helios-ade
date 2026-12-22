@@ -881,7 +881,7 @@ export class Runtime {
    * single-use OAuth token, so Claude's result stays cached per account, adapter release and login until a probe fails. Other
    * agents reuse a successful probe for `ACP_DISCOVERY_TTL`, since each probe starts an agent process.
    */
-  private discoveries = new Map<string, { at: number; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
+  private discoveries = new Map<string, { at: number; pending: boolean; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
   async acpModelOptions(modelId: unknown): Promise<import("../src/shared/runner.ts").AcpModelOptions> {
     if (typeof modelId !== "string" || modelId.length > 4096) throw new Error("Select an ACP model")
     const separator = modelId.indexOf("/")
@@ -905,7 +905,7 @@ export class Runtime {
     } finally { await agent.close() }
   }
 
-  private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
+  private async acpModels(account: AcpAccount, forceRefresh = false): Promise<Catalog["models"]> {
     try {
       let subscription = false
       if (account.providerKind === "claude") {
@@ -936,14 +936,34 @@ export class Runtime {
       }
       const key = JSON.stringify([account.id, binary, account.usageAccountKey])
       let cached = this.discoveries.get(key)
-      if (cached && account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL) cached = undefined
+      const previous = cached
+      if (cached && !cached.pending && (forceRefresh || (account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL))) cached = undefined
       if (!cached) {
-        const entry = { at: Date.now(), result: discover() }
+        const entry = { at: Date.now(), pending: true, result: discover() }
+        entry.result = entry.result.then(value => {
+          entry.pending = false
+          return value
+        }, error => {
+          const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+          if (this.discoveries.get(key) === entry) {
+            if (previous && !authError) this.discoveries.set(key, previous)
+            else this.discoveries.delete(key)
+          }
+          throw error
+        })
         cached = entry
         this.discoveries.set(key, entry)
-        entry.result.catch(() => { if (this.discoveries.get(key) === entry) this.discoveries.delete(key) })
       }
-      const { models, capabilities, authMethods } = await cached.result
+      let resolved: Awaited<typeof cached.result>
+      try {
+        resolved = await cached.result
+      } catch (error) {
+        const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+        if (!previous || authError) throw error
+        account.error = String(error)
+        resolved = await previous.result
+      }
+      const { models, capabilities, authMethods } = resolved
       if (authMethods) account.acpAuthMethods = authMethods
       account.capabilities = capabilities
       account.identity ??= account.providerKind === "acp" ? "ACP connected" : "Signed in"
@@ -965,8 +985,15 @@ export class Runtime {
       return []
     }
   }
-  async catalog(): Promise<Catalog> {
-    const remote = this.devices ? this.devices.catalogs() : Promise.resolve([])
+  async catalog(options?: { refresh?: boolean; accountId?: string; hostId?: string }): Promise<Catalog> {
+    const refresh = Boolean(options?.refresh)
+    const remoteTarget = options?.accountId ? accountDevice(options.accountId) : undefined
+    const remoteOptions = refresh
+      ? remoteTarget ? { refresh: true, hostId: remoteTarget.hostId, accountId: remoteTarget.accountId }
+        : options?.hostId === "local" ? undefined
+        : { refresh: true, hostId: options?.hostId }
+      : undefined
+    const remote = this.devices ? this.devices.catalogs(remoteOptions) : Promise.resolve([])
     const detection = await this.detect()
     detection.antigravity = await this.detectAntigravity()
     if (!this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
@@ -977,7 +1004,9 @@ export class Runtime {
     }
     await this.detectClaude()
     const accounts = this.accounts()
-    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
+    const shouldRefreshLocal = (accountId: string) => refresh && !remoteTarget &&
+      (!options?.hostId || options.hostId === "local") && (!options?.accountId || options.accountId === accountId)
+    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account, shouldRefreshLocal(account.id)) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]

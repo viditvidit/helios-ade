@@ -164,6 +164,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const openPreview: OpenPreview = useCallback((preview) => {
     openTabAndShow({ id: uid(), kind: "browser", url: preview.url, preview })
   }, [])
+  const openChatPreview = useMemo(() => activeRoot ? (url: string) => openPreview({ ...activeRoot, url }) : undefined, [activeRoot, openPreview])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   useLayoutEffect(() => { if (!sidePane) hideWindowBrowsers() }, [sidePane])
@@ -195,7 +196,6 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const hasSplit = Boolean(split)
   const contextPanel = usePanelRef()
   const chatGroup = useGroupRef()
-  const workbenchPane = useRef<HTMLElement>(null)
   const widthKey = `helios:workbench-width:${session.id}${ownChatWindow ? ":detached" : ""}`
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
@@ -271,7 +271,6 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [hiddenSetup, setHiddenSetup] = useState<string>()
   const dock = terminal || Boolean(setup && hiddenSetup !== setup.attempt)
   const terminalPanel = usePanelRef()
-  const terminalPane = useRef<HTMLDivElement>(null)
   const terminalHeightKey = ownChatWindow ? `helios:terminal-height:${ownChatWindow}` : "helios:terminal-height"
   const [terminalHeight, setTerminalHeight] = useState(() => {
     try { return Number(localStorage.getItem(terminalHeightKey)) || undefined } catch { return undefined }
@@ -389,17 +388,14 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           {/* Clip the laid-out workbench like the project sidebar so file previews keep their viewport. */}
           <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : !sidePane ? "overflow-hidden!" : undefined} panelRef={contextPanel}
             defaultSize={sidePane ? width ?? DEFAULT_WORKBENCH_WIDTH : 0} minSize={sidePane ? "168px" : 0}
-            maxSize={sidePane ? split ? maxContextWidth : "75%" : 0} groupResizeBehavior="preserve-pixel-size"
-            onResize={size => {
-              if (sidePane && size.inPixels > 0) workbenchPane.current?.style.setProperty("--workbench-width", `${size.inPixels}px`)
-            }}>
-              <aside ref={workbenchPane} inert={!sidePane} data-workbench-full-view={fullView || undefined}
+            maxSize={sidePane ? split ? maxContextWidth : "75%" : 0} groupResizeBehavior="preserve-pixel-size">
+              <aside inert={!sidePane} data-workbench-full-view={fullView || undefined}
                 className={`relative flex h-full min-h-0 min-w-0 flex-col bg-background [contain:layout_style] ${sidePane ? "" : "invisible"}`}
-                style={sidePane ? undefined : { minWidth: `var(--workbench-width, ${width ?? DEFAULT_WORKBENCH_WIDTH}px)` }}
+                style={sidePane ? undefined : { minWidth: width ?? DEFAULT_WORKBENCH_WIDTH }}
                 aria-label="Right sidebar">
                 {fullView && <SwipeIndicator />}
                 {(sidePane || openedWorkbench) && tabs.length > 0 &&
-                  <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench visible={sidePane} openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>}
+                  <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={openChatPreview}><Workbench visible={sidePane} openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>}
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
           </ResizablePanel>
@@ -409,12 +405,9 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       {/* Keep the mounted terminal clipped at its laid-out height so hiding and reopening stay instant. */}
       <ResizablePanel id="terminal" className={!dock ? "overflow-hidden!" : undefined} panelRef={terminalPanel}
         defaultSize={dock ? terminalHeight ?? DEFAULT_TERMINAL_HEIGHT : 0} minSize={dock ? "105px" : 0}
-        maxSize={dock ? "60%" : 0} groupResizeBehavior="preserve-pixel-size"
-        onResize={size => {
-          if (dock && size.inPixels > 0) terminalPane.current?.style.setProperty("--terminal-height", `${size.inPixels}px`)
-        }}>
-        <div ref={terminalPane} inert={!dock} className={`flex h-full min-h-0 min-w-0 flex-col ${dock ? "" : "invisible"}`}
-          style={dock ? undefined : { minHeight: `var(--terminal-height, ${terminalHeight ?? DEFAULT_TERMINAL_HEIGHT}px)` }}>
+        maxSize={dock ? "60%" : 0} groupResizeBehavior="preserve-pixel-size">
+        <div inert={!dock} className={`flex h-full min-h-0 min-w-0 flex-col ${dock ? "" : "invisible"}`}
+          style={dock ? undefined : { minHeight: terminalHeight ?? DEFAULT_TERMINAL_HEIGHT }}>
           {(dock || openedTerminal === session.id) &&
             <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
               <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />

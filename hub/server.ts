@@ -269,7 +269,11 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
     else if (request.method === "GET" && url.pathname === "/project/preview-ports") result = await previewPorts.listDevicePorts(url.searchParams.get("projectId"), url.searchParams.get("computerId") ?? "", url.searchParams.get("directory") ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
-    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog({
+      refresh: url.searchParams.get("refresh") === "1",
+      accountId: url.searchParams.get("accountId") ?? undefined,
+      hostId: url.searchParams.get("hostId") ?? undefined,
+    })
     else if (request.method === "GET" && url.pathname === "/apps/key") result = appConnections().keyStatus()
     else if (request.method === "GET" && url.pathname === "/apps/catalog") result = await appConnections().catalog(url.searchParams.get("query") ?? "", url.searchParams.get("refresh") === "1")
     else if (request.method === "GET" && url.pathname === "/apps/connections") result = appConnections().list()

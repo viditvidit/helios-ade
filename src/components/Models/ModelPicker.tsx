@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, Cancel01Icon, FlashIcon } from "@hugeicons/core-free-icons"
+import { ArrowDown01Icon, Cancel01Icon, FlashIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import type { UsageSource } from "@/shared/usage"
 import { useState, useSyncExternalStore } from "react"
@@ -45,16 +45,19 @@ type Props = {
   effort?: { preferred?: string; choose: (effort?: string) => void }
   fast?: boolean
   onAgentSettings?: () => void
+  onRefresh?: (accountId?: string) => Promise<void>
   /** Shows only the provider icon on the trigger; the chosen name stays in its accessible label. */
   iconOnly?: boolean
   compare?: ComparePickerProps
 }
 
-export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inheritLabel = "Inherit default", inline = false, computerName, effort, fast, onAgentSettings, expanded, onExpandedChange, iconOnly = false, compare }: Props) {
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inheritLabel = "Inherit default", inline = false, computerName, effort, fast, onAgentSettings, onRefresh, expanded, onExpandedChange, iconOnly = false, compare }: Props) {
   const [localOpen, setLocalOpen] = useState(false)
   const open = expanded ?? localOpen
   const setOpen = onExpandedChange ?? setLocalOpen
   const [accountTab, setAccountTab] = useState<string>()
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState("")
   const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
   const identities = new Map(usageAccounts?.map(account => [account.id, account.accountKey]))
   const comparing = Boolean(compare?.active)
@@ -122,8 +125,21 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     if (!effort) setOpen(false)
   }
 
+  async function refreshModels(accountIds?: string[]) {
+    if (!onRefresh || refreshing) return
+    setRefreshing(true)
+    setRefreshError("")
+    try {
+      await onRefresh(accountIds?.length === 1 ? accountIds[0] : undefined)
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
   return <Popover.Root open={open && !disabled} onOpenChange={(next) => {
-    if (next) setAccountTab(defaultTab?.key)
+    if (next) { setAccountTab(defaultTab?.key); setRefreshError("") }
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
@@ -167,7 +183,14 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
             <CommandList className="max-h-48 overscroll-contain">
               <CommandEmpty>{activeTab ? "No matching models." : "No connected agents on this computer."}</CommandEmpty>
               {!inline && !comparing && <CommandGroup><CommandItem value={inheritLabel} data-checked={!model} onSelect={() => select()}>{inheritLabel}</CommandItem></CommandGroup>}
-              {activeTab && activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
+              {activeTab && activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={onRefresh ? <span className="flex items-center justify-between gap-2">
+                <span className="truncate">{activeTab.name}</span>
+                <button type="button" disabled={refreshing} aria-label={`Refresh ${activeTab.name} models`} title={`Refresh ${activeTab.name} models`}
+                  onClick={() => void refreshModels([...new Set(activeTab.models.map(modelAccount).filter(Boolean))])}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">
+                  <Icon icon={ReloadIcon} size={13} className={refreshing ? "animate-spin" : undefined} />
+                </button>
+              </span> : activeTab.name}>
                 {activeTab.models.map(item => {
                   const checked = comparing ? compare!.selected.includes(item.id) : model === item.id
                   const limitReached = comparing && !checked && compare!.selected.length >= 4
@@ -178,6 +201,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               </CommandGroup>}
             </CommandList>
           </Command>
+          {refreshError && <p role="alert" className="wrap-anywhere border-t border-border/30 px-2.5 py-1.5 text-xs text-destructive">{refreshError}</p>}
           {comparing && compare && <div className="border-t border-border/30 px-2 py-1.5">
             {compareSelected.length > 0 ? <div className="flex flex-wrap gap-1">
               {compareSelected.map(item => <span key={item.id} className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/30 bg-muted/50 px-1.5 py-0.5 text-[11px]">
@@ -192,7 +216,12 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               {compareSelected.length < 2 ? "Pick 2–4 models across any computer or account." : "Each write-capable model runs in its own Git worktree."}
             </p>
           </div>}
-          {onAgentSettings && !tabs.length && <Button type="button" variant="ghost" size="sm" className="m-2" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+          {!tabs.length && (onAgentSettings || onRefresh) && <div className="flex items-center gap-1.5 p-2">
+            {onAgentSettings && <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+            {onRefresh && <Button type="button" variant="ghost" size="sm" disabled={refreshing} onClick={() => void refreshModels()}>
+              <Icon icon={ReloadIcon} className={refreshing ? "animate-spin" : undefined} />Refresh
+            </Button>}
+          </div>}
           {!comparing && effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
         </div>
       </Popover.Content>

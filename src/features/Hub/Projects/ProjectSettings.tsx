@@ -105,7 +105,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
         <div className="rounded-lg border bg-(--settings-surface)">
           <SettingRow title="PR writing model" description="Defaults to the chat model. The selected account receives committed branch changes to write the title and description.">
             <ModelPicker models={client.models} usage={client.usage} model={project.prWritingModelId ?? undefined} disabled={busy}
-              label={project.prWritingModelId ? "Model unavailable" : "Current chat model"} inheritLabel="Current chat model"
+              onRefresh={client.refreshModels} label={project.prWritingModelId ? "Model unavailable" : "Current chat model"} inheritLabel="Current chat model"
               choose={model => void perform(() => update({ prWritingModelId: model ?? null }))} />
           </SettingRow>
         </div>

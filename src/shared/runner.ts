@@ -77,6 +77,7 @@ export interface WorkspaceRunner {
   contextFor?: (threadId: string, model: Model, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").RunView | undefined
   commandsFor?: (directory: string, threadId: string, modelId: string, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").AgentCommand[] | undefined
   acpModelOptions?: (modelId: string) => Promise<AcpModelOptions>
+  refreshModels?: (accountId?: string) => Promise<void>
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess

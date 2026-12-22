@@ -194,7 +194,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 </SettingRow>
                 {active && runner?.models?.length ? <SettingRow id="ask-model" title="Ask model" description="The agent and model that answer a selection you Ask about in a side chat.">
                   <ModelPicker models={runner.models} model={runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : undefined}
-                    usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
+                    usage={runner.usage} onRefresh={runner.refreshModels} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
               </FieldGroup>}
               {id === "appearance" && <AppearanceSettings />}

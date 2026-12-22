@@ -1,7 +1,9 @@
 import { OpenUpdates } from "@/features/Settings"
 import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { ReloadIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
@@ -29,11 +31,11 @@ export function useRuntimeControls(client?: HubClient) {
   const [actionError, setActionError] = useState<{ hostId?: string; message: string }>()
   const [busy, setBusy] = useState(false)
   const [login, setLogin] = useState<AgentLogin & { accountId: string; accountName: string; hostId: string; hostName: string }>()
-  async function refresh() {
+  async function refresh(options?: { refresh?: boolean; hostId?: string }) {
     if (!client) return
     setChecking(true); setCheckError("")
     try {
-      const [next] = await Promise.all([client.catalog(), client.refreshHosts()])
+      const [next] = await Promise.all([client.catalog(options), client.refreshHosts()])
       setCatalog(next)
       setDevices(await client.api<DeviceCatalog>("/devices"))
     } catch (error) {
@@ -68,7 +70,10 @@ export function useRuntimeControls(client?: HubClient) {
     void action(refresh)
     setView(client.runtime)
     // Streaming pushes re-render the desktop several times a second; render them as a transition so scrolling and typing stay at the display's frame rate.
-    return client.subscribe(() => startTransition(() => setView({ ...client.runtime })))
+    return client.subscribe(() => startTransition(() => {
+      setView({ ...client.runtime })
+      if (client.lastCatalog) setCatalog(client.lastCatalog)
+    }))
   }, [client])
   const pendingDevices = devices.checks?.filter(check => check.state === "checking").map(check => check.hostId).sort().join(",")
   useEffect(() => {
@@ -201,8 +206,14 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Check failed" || detection?.error ? "error" : "neutral"} aria-live="polite">
               {(checking || deviceChecking) && <Spinner />} {status}
             </Badge>}
-            <AddAgentDialog client={client} hostId={hostId} disabled={busy || (!local && device?.status !== "connected")}
-              allowAcp={local || device?.runtimeUpdate === "current"} onAdded={() => void action(refresh)} />
+            <div className="ms-auto flex items-center gap-2">
+              <Button size="sm" variant="outline" disabled={busy || checking || deviceChecking || (!local && device?.status !== "connected")}
+                onClick={() => void action(() => refresh({ refresh: true, hostId }))}>
+                <Icon icon={ReloadIcon} className={checking ? "animate-spin" : undefined} />Refresh models
+              </Button>
+              <AddAgentDialog client={client} hostId={hostId} disabled={busy || (!local && device?.status !== "connected")}
+                allowAcp={local || device?.runtimeUpdate === "current"} onAdded={() => void action(refresh)} />
+            </div>
           </div>
           {!local && (device?.runtimeUpdate === "available" || device?.runtimeUpdate === "newer" || detection?.codexUpdate) && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
             <span>{device?.runtimeUpdate === "newer" ? "A newer local Helios build is needed." : "An update is available on this computer."}</span><OpenUpdates />

@@ -737,7 +737,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? sendPrompt : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
+            label="Select model" onAgentSettings={openAgentSettings} onRefresh={runner?.refreshModels} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
             compare={canCompare ? {
               models: compareModels,
               selected: compareModelIds,

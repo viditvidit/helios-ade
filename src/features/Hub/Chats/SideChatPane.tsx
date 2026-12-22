@@ -1,6 +1,6 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { AssistantWorkspace } from "@/features/Conversations"
-import { useContext, useState, type ComponentProps } from "react"
+import { useContext, useMemo, useState, type ComponentProps } from "react"
 import { MessageFiles } from "@/features/Conversations"
 import { ProjectRoots, fileRootKey, sameFileRoot, type WorkingTree } from "@/features/Workbench"
 import type { FileRoot } from "@/features/Sessions"
@@ -32,37 +32,42 @@ export function SideChatPane({ session, source, split, projectRoots, delegation,
   const roots = useContext(ProjectRoots)
   const [fileError, setFileError] = useState("")
   const computer = workspace.computer
-  const checkout = delegation ? { computerId: delegation.computerId, directory: delegation.directory }
-    : computer?.directory ? { computerId: computer.id, directory: computer.directory } : undefined
-  const ownRoots = projectRoots ? (() => {
-    const registered = [
-      ...projectRoots.folders.map(folder => ({ computerId: folder.hostId, directory: folder.directory })),
-      ...(computer ? (computer.folders ?? []).map(directory => ({ computerId: computer.id, directory })) : []),
-    ]
-    const map = new Map(registered.map(root => [fileRootKey(root), root]))
+  const runner = workspace.runner
+  const checkoutComputerId = delegation?.computerId ?? (computer?.directory ? computer.id : undefined)
+  const checkoutDirectory = delegation?.directory ?? (computer?.directory ? computer.directory : undefined)
+  const checkout = useMemo(() => checkoutComputerId && checkoutDirectory ? { computerId: checkoutComputerId, directory: checkoutDirectory } : undefined, [checkoutComputerId, checkoutDirectory])
+  const project = useMemo(() => {
+    if (!roots) return undefined
+    const ownRoots = projectRoots ? (() => {
+      const registered = [
+        ...projectRoots.folders.map(folder => ({ computerId: folder.hostId, directory: folder.directory })),
+        ...(computer ? (computer.folders ?? []).map(directory => ({ computerId: computer.id, directory })) : []),
+      ]
+      const map = new Map(registered.map(root => [fileRootKey(root), root]))
+      return {
+        map,
+        list: checkout && !map.has(fileRootKey(checkout)) ? [checkout, ...map.values()] : [...map.values()],
+      }
+    })() : undefined
     return {
-      map,
-      list: checkout && !map.has(fileRootKey(checkout)) ? [checkout, ...map.values()] : [...map.values()],
+      ...roots,
+      roots: ownRoots ? ownRoots.list : checkout && !roots.roots.some(root => sameFileRoot(root, checkout)) ? [checkout, ...roots.roots] : roots.roots,
+      workingTrees: ownRoots ? workingTrees : [...workingTrees, ...roots.workingTrees ?? []],
+      offline: (root: FileRoot) => computer?.id === root.computerId ? !computer.available : ownRoots ? false : roots.offline(root),
+      accessFor: (root: FileRoot) => sameFileRoot(root, checkout) ? access
+        : ownRoots ? (ownRoots.map.has(fileRootKey(root)) ? checkoutAccess(runner, root, projectRoots!.directory, projectRoots!.projectId) : undefined)
+        : roots.accessFor(root),
     }
-  })() : undefined
-  const project = roots && {
-    ...roots,
-    roots: ownRoots ? ownRoots.list : checkout && !roots.roots.some(root => sameFileRoot(root, checkout)) ? [checkout, ...roots.roots] : roots.roots,
-    workingTrees: ownRoots ? workingTrees : [...workingTrees, ...roots.workingTrees ?? []],
-    offline: (root: FileRoot) => computer?.id === root.computerId ? !computer.available : ownRoots ? false : roots.offline(root),
-    accessFor: (root: FileRoot) => sameFileRoot(root, checkout) ? access
-      : ownRoots ? (ownRoots.map.has(fileRootKey(root)) ? checkoutAccess(workspace.runner, root, projectRoots!.directory, projectRoots!.projectId) : undefined)
-      : roots.accessFor(root),
-  }
-  const files = checkout && project ? {
+  }, [roots, projectRoots, computer, checkout, workingTrees, access, runner])
+  const files = useMemo(() => checkout && project ? {
     directory: checkout.directory,
-    rootForRun: (runId?: string) => (runId && workspace.runner?.previewRunRoot?.(session.id, runId)) || checkout,
+    rootForRun: (runId?: string) => (runId && runner?.previewRunRoot?.(session.id, runId)) || checkout,
     open(path: string, directory?: string, root = checkout) {
       setFileError("")
       if (root && !directory) project.open(root, path)
       else setFileError("This file is outside the registered folders on the side chat’s computer.")
     },
-  } : undefined
+  } : undefined, [checkout, project, runner, session.id])
   const branch = delegation && workspace.runner?.delegations?.run(delegation)?.branch
   const delegatedName = delegation && (workspace.computer?.name ?? (delegation.computerId === "local" ? "This computer"
     : workspace.runner?.computerName?.(delegation.computerId) ?? delegation.computerId))
