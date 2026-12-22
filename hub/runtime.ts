@@ -39,7 +39,7 @@ import type { CursorUsageLogin } from "../src/shared/usage.ts"
 import { loginCallback } from "./agentLogin.ts"
 import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
-import { claudeCli, codexBinary, codexHome } from "./detection.ts"
+import { claudeCli, claudeVersion, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
 import { usageLimitNotice } from "./usageLimitNotice.ts"
 import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
@@ -954,7 +954,9 @@ export class Runtime {
           return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
-      const key = JSON.stringify([account.id, binary, account.usageAccountKey])
+      // The CLI's version joins the key, so a CLI updated in place is probed again on the next catalog read.
+      const cli = env.CLAUDE_CODE_EXECUTABLE
+      const key = JSON.stringify([account.id, binary, cli, cli && claudeVersion(cli), account.usageAccountKey])
       let cached = this.discoveries.get(key)
       const previous = cached
       if (cached && !cached.pending && (forceRefresh || (account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL))) cached = undefined

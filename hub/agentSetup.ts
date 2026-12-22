@@ -13,6 +13,7 @@ import { SshPasswords } from "./sshPasswords.ts"
 import { acpAuthMethods, acpWebUrl, terminalLaunch } from "./acpAuth.ts"
 import type { AgentTerminalInput, HostTerminals } from "./hostTerminals.ts"
 import { storedAcpConfig } from "./acpAccount.ts"
+import { newerClaudeCli } from "./detection.ts"
 import type { Store } from "./store.ts"
 
 const methods = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"]
@@ -128,6 +129,11 @@ export class AgentSetup {
     if (account.providerKind === "claude") binary = await this.claudeBinary(account)
     const executable = acpBinary({ ...account, binary })
     const env = acpEnvironment(account, credentials)
+    // claudeEnvironment strips CLAUDE_CODE_EXECUTABLE inherited from a hosting Claude Code session, so the override has its own name.
+    if (account.providerKind === "claude") {
+      const cli = process.env.HELIOS_CLAUDE_CLI || await newerClaudeCli(executable)
+      if (cli) env.CLAUDE_CODE_EXECUTABLE = cli
+    }
     const cwd = account.providerKind !== "cursor" && account.source === "detected" ? this.directory : join(account.home, "catalog")
     await mkdir(cwd, { recursive: true, mode: 0o700 })
     const version = await verifyAcp(executable, env)
