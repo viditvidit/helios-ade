@@ -82,7 +82,7 @@ export async function findCommand(name: string) {
 }
 
 /** The version of a Claude Code install, read from its package or its versioned file name; undefined when neither shows it. */
-function claudeVersion(path: string) {
+export function claudeVersion(path: string) {
   try {
     const real = realpathSync(path)
     for (let directory = dirname(real), depth = 0; depth < 4; directory = dirname(directory), depth++) {
@@ -127,6 +127,7 @@ export async function newerClaudeCli(adapter: string) {
   if (!bundledClaude.has(bundledPath)) bundledClaude.set(bundledPath, promisify(execFile)(bundledPath, ["--version"], { timeout: 10_000 })
     .then(({ stdout }) => /\d+\.\d+\.\d+/.exec(stdout)?.[0], () => undefined))
   const bundled = await bundledClaude.get(bundledPath)
+  if (!bundled) bundledClaude.delete(bundledPath)
   return bundled && claudeRank(installed) > claudeRank(bundled) ? cli : undefined
 }
 

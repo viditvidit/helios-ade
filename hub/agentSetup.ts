@@ -129,8 +129,9 @@ export class AgentSetup {
     if (account.providerKind === "claude") binary = await this.claudeBinary(account)
     const executable = acpBinary({ ...account, binary })
     const env = acpEnvironment(account, credentials)
-    if (account.providerKind === "claude" && !env.CLAUDE_CODE_EXECUTABLE) {
-      const cli = await newerClaudeCli(executable)
+    // claudeEnvironment strips CLAUDE_CODE_EXECUTABLE inherited from a hosting Claude Code session, so the override has its own name.
+    if (account.providerKind === "claude") {
+      const cli = process.env.HELIOS_CLAUDE_CLI || await newerClaudeCli(executable)
       if (cli) env.CLAUDE_CODE_EXECUTABLE = cli
     }
     const cwd = account.providerKind !== "cursor" && account.source === "detected" ? this.directory : join(account.home, "catalog")
