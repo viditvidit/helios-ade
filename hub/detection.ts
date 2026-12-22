@@ -106,9 +106,28 @@ export async function claudeCli() {
   const installed = [...new Set(candidates)].filter(candidate => {
     try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
   }).map(path => ({ path, version: claudeVersion(path) })).filter(({ version }) => !version || Number.parseInt(version, 10) >= 2)
-  const rank = (version?: string) => version ? version.split(".").reduce((total, part) => total * 1000 + (Number.parseInt(part, 10) || 0), 0) : Infinity
   // An install whose version isn't visible, such as the self-updating native one, keeps its place ahead of known versions.
-  return installed.sort((a, b) => rank(b.version) - rank(a.version))[0]?.path
+  return installed.sort((a, b) => claudeRank(b.version) - claudeRank(a.version))[0]?.path
+}
+
+const claudeRank = (version?: string) => version ? version.split(".").reduce((total, part) => total * 1000 + (Number.parseInt(part, 10) || 0), 0) : Infinity
+const bundledClaude = new Map<string, Promise<string | undefined>>()
+
+/**
+ * The user's Claude Code CLI when it is newer than the one bundled beside the adapter. Claude Code lists the models it
+ * knows, so a newer CLI shows models released after the pinned adapter. Only a known, newer version wins, since the
+ * adapter refuses a CLI older than it supports.
+ */
+export async function newerClaudeCli(adapter: string) {
+  const cli = await claudeCli()
+  const installed = cli && claudeVersion(cli)
+  if (!installed) return undefined
+  let bundledPath: string
+  try { bundledPath = join(dirname(realpathSync(adapter)), "claude") } catch { return undefined }
+  if (!bundledClaude.has(bundledPath)) bundledClaude.set(bundledPath, promisify(execFile)(bundledPath, ["--version"], { timeout: 10_000 })
+    .then(({ stdout }) => /\d+\.\d+\.\d+/.exec(stdout)?.[0], () => undefined))
+  const bundled = await bundledClaude.get(bundledPath)
+  return bundled && claudeRank(installed) > claudeRank(bundled) ? cli : undefined
 }
 
 export function codexHome() {

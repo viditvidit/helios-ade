@@ -954,7 +954,7 @@ export class Runtime {
           return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
-      const key = JSON.stringify([account.id, binary, account.usageAccountKey])
+      const key = JSON.stringify([account.id, binary, env.CLAUDE_CODE_EXECUTABLE, account.usageAccountKey])
       let cached = this.discoveries.get(key)
       const previous = cached
       if (cached && !cached.pending && (forceRefresh || (account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL))) cached = undefined
