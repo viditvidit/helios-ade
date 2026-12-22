@@ -249,6 +249,7 @@ export class Runtime {
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
+      CREATE TABLE IF NOT EXISTS suppressed_detections(key TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
     for (const row of store.db.prepare("SELECT account_id FROM removed_accounts").all()) {
@@ -504,7 +505,7 @@ export class Runtime {
     try {
       const home = codexHome()
       detection.homeFound = Boolean(home)
-      if (home && !this.accountAtHome(home, this.accounts(true))) {
+      if (home && !this.suppressedDetection(`codex:${home}`) && !this.accountAtHome(home, this.accounts(true))) {
         const id = randomUUID()
         this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
@@ -557,8 +558,14 @@ export class Runtime {
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
     this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
-      if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-      if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+      if (home) {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${home}`)
+      }
+      if (kind !== "codex") {
+        this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+        if (kind === "cursor" && !key) this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run("cursor")
+      }
       if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
     })
     return { id }
@@ -586,7 +593,10 @@ export class Runtime {
       if (this.ownsNativeChats(id)) throw new Error(boundError)
       // Recheck after closing the process in case another connection registered this home.
       const checked = this.checkCodexHome(home, id)
-      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+      this.store.transaction(() => {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${checked}`)
+      })
       return {}
     } finally { this.changingCodexHomes.delete(id) }
   }
@@ -708,9 +718,19 @@ export class Runtime {
     this.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(name.trim(), id)
     return { id, name: name.trim() }
   }
+  private detectionKey(account?: Pick<AccountView, "source" | "providerKind" | "home">) {
+    if (!account || account.source !== "detected") return undefined
+    const kind = account.providerKind ?? "codex"
+    return kind === "codex" ? `codex:${account.home}` : kind
+  }
+  private suppressedDetection(key: string) {
+    return Boolean(this.store.db.prepare("SELECT 1 FROM suppressed_detections WHERE key=?").get(key))
+  }
   private deleteAccountRecord(id: string) {
+    const suppression = this.detectionKey(this.accounts(true).find(account => account.id === id))
     let hadSecret = false
     this.store.transaction(() => {
+      if (suppression) this.store.db.prepare("INSERT OR IGNORE INTO suppressed_detections VALUES (?)").run(suppression)
       this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
       this.store.db.prepare("DELETE FROM account_sources WHERE account_id=?").run(id)
       hadSecret = this.agentSetup.deleteRows(id)
@@ -834,7 +854,7 @@ export class Runtime {
       home: resolve(process.env.GEMINI_HOME || join(homedir(), ".gemini")) }
     let binary: string
     try { binary = acpBinary(native) } catch { return false }
-    if (this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
+    if (this.suppressedDetection("antigravity") || this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
     const agent = new AcpAgent(native, binary, this.directory, acpEnvironment(native), () => {})
     try {
       await agent.open(this.directory, [])
@@ -861,7 +881,7 @@ export class Runtime {
   }
   /** Registers the computer's signed-in Claude Code login. The CLI answers locally, without the adapter. */
   private async detectClaude() {
-    if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
+    if (this.suppressedDetection("claude") || this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
     let home: string
     try { home = realpathSync(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))) } catch { return }
     const native: AcpAccount = { id: "", name: "Local Claude Code", providerKind: "claude", source: "detected", home }
@@ -996,7 +1016,7 @@ export class Runtime {
     const remote = this.devices ? this.devices.catalogs(remoteOptions) : Promise.resolve([])
     const detection = await this.detect()
     detection.antigravity = await this.detectAntigravity()
-    if (!this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
+    if (!this.suppressedDetection("cursor") && !this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
       const cursor: AcpAccount = { id: "", name: "Local Cursor", providerKind: "cursor", source: "detected", home: this.directory }
       let installed = false
       try { acpBinary(cursor); installed = true } catch { /* Cursor is optional. */ }
