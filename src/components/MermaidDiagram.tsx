@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { ArrowExpand01Icon, ArrowShrink01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 
 // Mermaid's site configuration is shared across diagrams.
 let renderQueue = Promise.resolve()
@@ -26,7 +26,8 @@ function remember(key: string, diagram: Rendered) {
 }
 
 export function MermaidDiagram({ source, fallback }: { source: string; fallback: ReactNode }) {
-  const { dark, colorThemeId } = usePreferences()
+  const dark = usePreference(state => state.dark)
+  const colorThemeId = usePreference(state => state.colorThemeId)
   const key = `${dark}:${colorThemeId}:${source}`
   return <Diagram key={key} cacheKey={key} source={source} dark={dark} fallback={fallback} />
 }

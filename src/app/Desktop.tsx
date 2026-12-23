@@ -30,7 +30,7 @@ import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference, useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
 import { SettingsPage, ThemeSheet, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
@@ -101,6 +101,63 @@ const appearanceModes = [
   { value: "system", label: "System mode", icon: ComputerIcon, keywords: ["os", "automatic"] },
 ] as const
 
+function HomeDestinationStrip({ destination, select, loading, nativeOverlay, inHome }: {
+  destination: Destination
+  select: (destination: Destination) => void
+  loading: boolean
+  nativeOverlay: boolean
+  inHome: boolean
+}) {
+  const sidebar = usePreference(state => state.preferences.sidebarVisible)
+  return <DestinationStrip destination={destination} select={select} loading={loading} nativeOverlay={nativeOverlay} surface={inHome && sidebar} />
+}
+
+function CollapsedHomeNavigation({ nativeOverlay, canGoBack, canGoForward, onBack, onForward }: {
+  nativeOverlay: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+}) {
+  const sidebar = usePreference(state => state.preferences.sidebarVisible)
+  const updatePreferences = usePreference(state => state.update)
+  if (sidebar) return null
+  return <HomeHeaderNavigation nativeOverlay={nativeOverlay}
+    toggleSidebar={() => updatePreferences({ sidebarVisible: true })}
+    canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+}
+
+function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainContent }: {
+  inHome: boolean
+  onCommitWidth: (pixels: number) => void
+  sidebarContent: ReactNode
+  mainContent: ReactNode
+}) {
+  const sidebar = usePreference(state => state.preferences.sidebarVisible)
+  const updatePreferences = usePreference(state => state.update)
+  const collapseSidebar = useCallback(() => updatePreferences({ sidebarVisible: false }), [updatePreferences])
+  // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
+  const sidebarPane = useAnimatedPane(sidebar, 256, 180, { onCollapse: collapseSidebar, onCommit: onCommitWidth })
+  return <ResizableGroup orientation="horizontal"
+    className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}
+    onLayoutChanged={(_layout, { isUserInteraction }) => {
+      if (!isUserInteraction) return
+      const pixels = sidebarPane.panelRef.current?.getSize().inPixels ?? 0
+      if (pixels >= 180) sidebarPane.commit(pixels)
+    }}>
+    <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPane.panelRef} defaultSize={sidebar ? "256px" : 0} minSize={sidebarPane.minSize} maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
+      onResize={sidebarPane.onResize}>
+      {/* Keep a fixed width while animating or collapsed so rows clip smoothly instead of reflowing every frame. */}
+      <div ref={sidebarPane.contentRef} className="h-full w-full min-w-0 shrink-0 [contain:layout_style] transition-opacity duration-180 ease-out motion-reduce:transition-none"
+        inert={!sidebar}>
+        {sidebarContent}
+      </div>
+    </ResizablePanel>
+    <WorkspaceDivider aria-label="Resize project sidebar" hidden={!sidebar} />
+    <ResizablePanel id="main">{mainContent}</ResizablePanel>
+  </ResizableGroup>
+}
+
 export function Desktop({ runner, initialState, persistence, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
@@ -118,9 +175,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const desktopRef = useRef(desktop)
   desktopRef.current = desktop
-  const { preferences, update: updatePreferences } = usePreferences()
-  const { sidebarVisible, contextVisible, defaultMode, defaultModel, browserRemember } = preferences
-  const sidebar = sidebarVisible
+  const { preferences, update: updatePreferences } = useWorkspacePreferences()
+  const { contextVisible, defaultMode, defaultModel, browserRemember } = preferences
   const [destination, setDestination] = useState<Destination>("home")
   const inHome = destination === "home"
   const settingsOpen = destination === "settings"
@@ -621,10 +677,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return [...combined.values()]
   }, [checkouts, paneRoute.checkouts, splitRoute.checkouts, primaryChildRoute.checkouts, secondaryChildRoute.checkouts])
   const { trees: workingTrees } = useComputerWorkingTrees(allCheckouts)
-  const trees = workingTrees.slice(0, checkouts.length)
-  const treeByRoot = new Map(workingTrees.map(tree => [fileRootKey(tree.root), tree]))
-  const paneTrees = paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
-  const splitTrees = splitRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
+  const trees = useMemo(() => workingTrees.slice(0, checkouts.length), [workingTrees, checkouts.length])
+  const treeByRoot = useMemo(() => new Map(workingTrees.map(tree => [fileRootKey(tree.root), tree])), [workingTrees])
+  const paneTrees = useMemo(() => paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!), [paneRoute.checkouts, treeByRoot])
+  const splitTrees = useMemo(() => splitRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!), [splitRoute.checkouts, treeByRoot])
   const splitSource = useSourceChat(splitChat, readSource, splitChat?.history !== "none" && splitChat?.history !== "partial")
   const splitRootAccess = useCallback((root: FileRoot) => {
     const direct = [...splitRoute.checkouts, ...paneRoute.checkouts, ...primaryChildRoute.checkouts, ...secondaryChildRoute.checkouts].find(checkout => fileRootKey(checkout.root) === fileRootKey(root))?.access
@@ -635,12 +691,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const workbenchSource = useSourceChat(reviewInSplit ? undefined : paneChat, readSource, paneChat?.history !== "none" && paneChat?.history !== "partial")
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
-  // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
-  const collapseSidebar = useCallback(() => updatePreferences({ sidebarVisible: false }), [updatePreferences])
   const commitSidebarWidth = useCallback((pixels: number) => {
     desktopRoot.current?.style.setProperty("--sidebar-width", `${pixels}px`)
   }, [])
-  const sidebarPane = useAnimatedPane(sidebar, 256, 180, { onCollapse: collapseSidebar, onCommit: commitSidebarWidth })
 
   useEffect(() => {
     const keys = new Map<string, string[]>()
@@ -1141,7 +1194,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         if (event.altKey && !activeId) return
         event.preventDefault()
         if (event.altKey) toggleWorkbench()
-        else updatePreferences({ sidebarVisible: !sidebar })
+        else updatePreferences(current => ({ sidebarVisible: !current.sidebarVisible }))
         return
       }
       // Command (Control elsewhere) plus 1-9 opens the nth chat in the sidebar as listed. Terminals keep Control chords.
@@ -1206,7 +1259,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
       window.removeEventListener("helios-browser-shortcut", onBrowserShortcut)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, inHome, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, inHome, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function activatePane(activePane: ChatPane) {
     setSplit(current => current && current.activePane !== activePane ? { ...current, activePane } : current)
@@ -2012,7 +2065,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     else if (id === "terminal") toggleTerminal()
     else if (id === "workbench") toggleWorkbench()
     else if (id === "open-split") openSearch(true)
-    else if (id === "sidebar") updatePreferences({ sidebarVisible: !sidebar })
+    else if (id === "sidebar") updatePreferences(current => ({ sidebarVisible: !current.sidebarVisible }))
     else if (id === "project") browse()
     else if (workspaceShortcutIds.includes(id as WorkspaceShortcut)) runWorkspaceShortcut(id as WorkspaceShortcut, searchReturnFocus.current)
   })
@@ -2107,8 +2160,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const stableFindReferencedThread = useCallback((nativeId: string) => findReferencedRef.current(nativeId), [importedThreadsKey, session?.importInfo?.sourceHost, session?.importInfo?.sourceHome])
 
   const workbenchHeader = Boolean(sidePane && session && projectId && directory)
-  const homeNavigation = !sidebar && <HomeHeaderNavigation nativeOverlay={nativeOverlay}
-    toggleSidebar={() => updatePreferences({ sidebarVisible: true })}
+  const homeNavigation = <CollapsedHomeNavigation nativeOverlay={nativeOverlay}
     canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
   const focusWorkbenchToggle = () => requestAnimationFrame(() => rightSidebarToggle.current?.focus({ preventScroll: true }))
   const workbenchToggle = session && <RightSidebarToggle sidePane={sidePane}
@@ -2228,43 +2280,31 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      <DestinationStrip
+      <HomeDestinationStrip
         destination={destination}
         select={openDestination}
         loading={connecting || opening || source.loading || (project?.sessions.some(isChatWorking) ?? false) || trees.some(tree => tree.busy)}
         nativeOverlay={nativeOverlay}
-        surface={inHome && sidebar}
+        inHome={inHome}
       />
       {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
       <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
-        <ResizableGroup orientation="horizontal"
-          className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}
-          onLayoutChanged={(_layout, { isUserInteraction }) => {
-            if (!isUserInteraction) return
-            const pixels = sidebarPane.panelRef.current?.getSize().inPixels ?? 0
-            if (pixels >= 180) sidebarPane.commit(pixels)
-          }}>
-          <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPane.panelRef} defaultSize={sidebar ? "256px" : 0} minSize={sidebarPane.minSize} maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
-            onResize={sidebarPane.onResize}>
-            {/* Keep a fixed width while animating or collapsed so rows clip smoothly instead of reflowing every frame. */}
-            <div className={`h-full [contain:layout_style] transition-opacity duration-200 ease-out motion-reduce:transition-none ${sidebar && sidebarPane.settled ? "w-full min-w-0 opacity-100" : sidebar ? "shrink-0 opacity-100" : sidebarPane.settled ? "invisible shrink-0 opacity-0" : "pointer-events-none shrink-0 opacity-0"}`}
-              style={sidebar && sidebarPane.settled ? undefined : { width: sidebarPane.clipWidth }} inert={!sidebar}>
-              <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
-                remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
-                connected={Boolean(runner)} running={workingChats}
-                onProjectAction={(project, action, trigger) => {
-                  if (action === "settings") {
-                    openSettings("project")
-                    setSettingsProjectId(projectKey(project))
-                  } else setProjectDialog({ action, projectId: projectKey(project), trigger })
-                }}
-                selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
-                nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })}
-                canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
-            </div>
-          </ResizablePanel>
-          <WorkspaceDivider aria-label="Resize project sidebar" hidden={!sidebar} />
-          <ResizablePanel id="main">
+        <HomeResizableLayout inHome={inHome} onCommitWidth={commitSidebarWidth}
+          sidebarContent={
+            <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+              remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
+              connected={Boolean(runner)} running={workingChats}
+              onProjectAction={(project, action, trigger) => {
+                if (action === "settings") {
+                  openSettings("project")
+                  setSettingsProjectId(projectKey(project))
+                } else setProjectDialog({ action, projectId: projectKey(project), trigger })
+              }}
+              selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
+              nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences(current => ({ sidebarVisible: !current.sidebarVisible }))}
+              canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
+          }
+          mainContent={
             <div className="flex h-full min-w-0 flex-col">
               <main ref={inHome ? mainRef : undefined} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
                 {!workbenchHeader && !splitTabs && homeHeader}
@@ -2344,8 +2384,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                 {inHome && (!session || !projectId || !directory) && <SwipeIndicator />}
               </main>
             </div>
-          </ResizablePanel>
-        </ResizableGroup>
+          }
+        />
         {scratchpadsOpen && <main ref={mainRef} tabIndex={-1} className="relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col bg-background">
           <ScratchpadsPage
             projects={registeredProjects}

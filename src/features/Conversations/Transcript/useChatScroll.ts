@@ -7,6 +7,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const footer = useRef<HTMLDivElement>(null)
+  const container = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const lastTop = useRef(0)
   const lastScrollHeight = useRef(0)
@@ -16,10 +17,16 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     following.current = false
   }, [])
   const pending = useRef<number | undefined>(undefined)
+  const scrollFrame = useRef<number | undefined>(undefined)
   const [atLatest, setAtLatest] = useState(true)
-  const [atTop, setAtTop] = useState(true)
   const [unread, setUnread] = useState(false)
   const observed = useRef({ id, reply })
+  const syncTopFade = (top: boolean) => {
+    const node = container.current
+    if (!node) return
+    if (top) delete node.dataset.fadeTop
+    else if (!node.hasAttribute("data-fade-top")) node.dataset.fadeTop = ""
+  }
   function latest() {
     restoreTop.current = undefined
     following.current = true
@@ -61,8 +68,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
       setAtLatest(current => current === bottom ? current : bottom)
       if (bottom) setUnread(false)
-      const top = scroll.scrollTop <= 1
-      setAtTop(current => current === top ? current : top)
+      syncTopFade(scroll.scrollTop <= 1)
     }
     const measure = () => {
       if (dock && thread && !expanded) {
@@ -87,6 +93,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       savedScrollPositions.set(id, { scrollTop: restoreTop.current ?? scroll.scrollTop, following: following.current })
       observer.disconnect()
       if (pending.current !== undefined) cancelAnimationFrame(pending.current)
+      if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current)
     }
   }, [id, empty, expanded, historyLoading])
   useLayoutEffect(() => {
@@ -96,21 +103,28 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     if (previous.id === id && reply && reply !== previous.reply && !following.current && scroll &&
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24) setUnread(true)
   }, [id, reply])
-  return { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events: {
-    onScroll: (scroll: HTMLDivElement, top: number) => {
+  return { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, events: {
+    onScroll: (scroll: HTMLDivElement, _top: number) => {
       if (restoreTop.current !== undefined) return
-      const bottom = scroll.scrollHeight - top - scroll.clientHeight < 24
-      const scrolledUp = top < lastTop.current - 0.5 && scroll.scrollHeight >= lastScrollHeight.current - 0.5
-      const scrolledDown = top > lastTop.current + 0.5
-      lastTop.current = top
-      lastScrollHeight.current = scroll.scrollHeight
-      if (scrolledUp) following.current = false
-      else if (bottom && scrolledDown) {
-        following.current = true
-        if (unread) setUnread(false)
-      }
-      if (atLatest !== bottom) setAtLatest(bottom)
-      if (atTop !== (top <= 1)) setAtTop(top <= 1)
+      if (scrollFrame.current !== undefined) return
+      scrollFrame.current = requestAnimationFrame(() => {
+        scrollFrame.current = undefined
+        if (!scroll.isConnected || restoreTop.current !== undefined) return
+        const currentTop = scroll.scrollTop
+        const height = scroll.scrollHeight
+        const bottom = height - currentTop - scroll.clientHeight < 24
+        const up = currentTop < lastTop.current - 0.5 && height >= lastScrollHeight.current - 0.5
+        const down = currentTop > lastTop.current + 0.5
+        lastTop.current = currentTop
+        lastScrollHeight.current = height
+        if (up) following.current = false
+        else if (bottom && down) {
+          following.current = true
+          setUnread(false)
+        }
+        setAtLatest(current => current === bottom ? current : bottom)
+        syncTopFade(currentTop <= 1)
+      })
     },
     onWheel: (event: React.WheelEvent) => {
       if (event.deltaY < 0 || (restoreTop.current !== undefined && event.deltaY > 0)) pauseAutoFollow()

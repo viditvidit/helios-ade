@@ -1,6 +1,6 @@
 import { HoverCard } from "radix-ui"
 import { ComputerTerminal01Icon } from "@hugeicons/core-free-icons"
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
+import { startTransition, useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
@@ -37,17 +37,17 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
     if (open) onOpenChange(false)
   })
   useEffect(() => {
-    if (!row.current) return
+    if (!row.current || (!workspaceFor && !open)) return
     const observer = new IntersectionObserver(([entry]) => {
-      setVisible(entry.isIntersecting)
       if (!entry.isIntersecting) closePreview()
+      if (workspaceFor) startTransition(() => setVisible(entry.isIntersecting))
     })
     observer.observe(row.current)
     return () => {
       observer.disconnect()
       closePreview()
     }
-  }, [])
+  }, [workspaceFor, open])
   // The card belongs to its row: close it as soon as the list (or page) scrolls.
   useEffect(() => {
     if (!open) return

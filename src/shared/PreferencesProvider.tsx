@@ -202,11 +202,29 @@ type PreferencesValue = {
   reset: () => void
 }
 
+type WorkspacePreferencesValue = Omit<PreferencesValue, "preferences"> & { preferences: Omit<Preferences, "sidebarVisible"> }
+
 type PreferencesStore = {
   snapshot: PreferencesValue
+  workspaceSnapshot: WorkspacePreferencesValue
   listeners: Set<() => void>
   subscribe: (listener: () => void) => () => void
   getSnapshot: () => PreferencesValue
+  getWorkspaceSnapshot: () => WorkspacePreferencesValue
+}
+
+function sameWorkspacePreferences(a: PreferencesValue, b: PreferencesValue) {
+  if (a.dark !== b.dark || a.colorThemeId !== b.colorThemeId || a.storageError !== b.storageError ||
+    a.keepAwakeError !== b.keepAwakeError || a.highRefreshRateError !== b.highRefreshRateError ||
+    a.update !== b.update || a.reset !== b.reset) return false
+  const pa = a.preferences, pb = b.preferences
+  if (pa === pb) return true
+  const keys = new Set([...Object.keys(pa), ...Object.keys(pb)])
+  for (const key of keys) {
+    if (key === "sidebarVisible") continue
+    if (pa[key as keyof Preferences] !== pb[key as keyof Preferences]) return false
+  }
+  return true
 }
 
 const PreferencesContext = createContext<PreferencesStore | null>(null)
@@ -278,19 +296,23 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     const listeners = new Set<() => void>()
     const store: PreferencesStore = {
       snapshot: value,
+      workspaceSnapshot: value,
       listeners,
       subscribe(listener) {
         listeners.add(listener)
         return () => { listeners.delete(listener) }
       },
       getSnapshot() { return store.snapshot },
+      getWorkspaceSnapshot() { return store.workspaceSnapshot },
     }
     storeRef.current = store
   }
   const store = storeRef.current
   useLayoutEffect(() => {
     if (store.snapshot === value) return
+    const prev = store.snapshot
     store.snapshot = value
+    if (!sameWorkspacePreferences(prev, value)) store.workspaceSnapshot = value
     for (const listener of store.listeners) listener()
   }, [store, value])
 
@@ -303,6 +325,13 @@ export function usePreference<T>(select: (state: PreferencesValue) => T): T {
   const store = useContext(PreferencesContext)
   if (!store) throw new Error("PreferencesProvider is required.")
   return useSyncExternalStore(store.subscribe, () => select(store.getSnapshot()))
+}
+
+/** Preferences excluding `sidebarVisible`, so toggling the project sidebar never re-renders unrelated subtrees. */
+export function useWorkspacePreferences(): WorkspacePreferencesValue {
+  const store = useContext(PreferencesContext)
+  if (!store) throw new Error("PreferencesProvider is required.")
+  return useSyncExternalStore(store.subscribe, store.getWorkspaceSnapshot)
 }
 
 export function usePreferences() {

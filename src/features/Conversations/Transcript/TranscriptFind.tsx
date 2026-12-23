@@ -14,21 +14,26 @@ export function TranscriptFind({ transcript, revision, pauseAutoFollow, loadFull
   const [error, setError] = useState("")
   const [index, setIndex] = useState<{ text: string; nodes: { node: Text; start: number }[] }>({ text: "", nodes: [] })
   useLayoutEffect(() => {
-    if (!open || !transcript.current) return
+    const node = transcript.current
+    if (!node) return
+    if (!open) { delete node.dataset.findOpen; return }
+    // Ensure off-screen virtualized turns are rendered while Find indexes and navigates matches.
+    node.dataset.findOpen = ""
     let text = ""
     const nodes: typeof index.nodes = []
-    for (const message of transcript.current.querySelectorAll('[data-slot="message-content"]')) {
+    for (const message of node.querySelectorAll('[data-slot="message-content"]')) {
       if (!message.getClientRects().length) continue
       if (text) text += "\n"
       const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
-        const node = walker.currentNode as Text
-        if (!node.length || node.parentElement?.closest('[aria-hidden="true"], [hidden], .sr-only, textarea')) continue
-        nodes.push({ node, start: text.length })
-        text += node.data
+        const current = walker.currentNode as Text
+        if (!current.length || current.parentElement?.closest('[aria-hidden="true"], [hidden], .sr-only, textarea')) continue
+        nodes.push({ node: current, start: text.length })
+        text += current.data
       }
     }
     setIndex({ text, nodes })
+    return () => { delete node.dataset.findOpen }
   }, [open, transcript, revision])
 
   const showMatch = useCallback((match?: SourceMatch) => {

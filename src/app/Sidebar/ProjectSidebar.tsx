@@ -26,7 +26,7 @@ import { IconButton } from "@/components/IconButton"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { projectKey, projectName, recentSessions, SessionExpiry, SessionStatus, sessionStatus, SessionTime, SessionIndicator, sideChatParent, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
-import { usePreferences, type ChatLifecycle } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences, type ChatLifecycle } from "@/shared/PreferencesProvider"
 import { PendingApprovals } from "@/features/Hub"
 import { useChatSelection } from "./useChatSelection"
 
@@ -111,7 +111,7 @@ type SidebarProps = {
 export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
-  const { preferences, update } = usePreferences()
+  const { preferences, update } = useWorkspacePreferences()
   const { expandedProjects, pinnedChats, archivedChats, expiresAt, sidebarView, collapsedActivityGroups } = preferences
   const id = useId()
   const [previewChat, setPreviewChat] = useState<string | null>(null)

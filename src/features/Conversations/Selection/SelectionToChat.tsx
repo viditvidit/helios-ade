@@ -6,7 +6,7 @@ import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ModelPicker } from "@/components/Models/ModelPicker"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import type { Model } from "@/shared/runner"
 
 /** Adds text to the draft of the chat that owns the surrounding content. */
@@ -100,9 +100,9 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
   const [question, setQuestion] = useState("")
   const [anchor, setAnchor] = useState<DOMRect>()
   const input = useRef<HTMLInputElement>(null)
-  const { preferences } = usePreferences()
+  const askModelId = usePreference(state => state.preferences.askModelId)
   const choices = ask?.models ?? []
-  const preferred = [preferences.askModelId, ask?.defaultModelId].find(id => id && choices.some(model => model.id === id))
+  const preferred = [askModelId, ask?.defaultModelId].find(id => id && choices.some(model => model.id === id))
   const [chosen, setChosen] = useState<string>()
   const modelId = chosen ?? preferred ?? choices[0]?.id
   const model = choices.find(item => item.id === modelId)

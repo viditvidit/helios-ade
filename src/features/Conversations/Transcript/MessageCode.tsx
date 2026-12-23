@@ -16,7 +16,7 @@ export function MessageCode({ text, language }: { text: string; language?: strin
   const agentReply = useContext(GenerativeUiReply)
   const source = <CodeBlock text={text} language={language} />
   if (agentReply && language && generativeUiFences.includes(language.toLowerCase())) {
-    return <Suspense fallback={null}><GenerativeUi source={text} fallback={source} /></Suspense>
+    return <Suspense fallback={<span data-pending-gui />}><GenerativeUi source={text} fallback={source} /></Suspense>
   }
   return source
 }

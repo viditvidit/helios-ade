@@ -7,6 +7,12 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Keep the scrollbar thumb color non-inherited so toggling scroll/hover never recalculates descendant styles. */
+@property --scrollbar-thumb {
+  syntax: "*";
+  inherits: false;
+}
+
 @utility transcript-fade {
   /* The tile varies alpha across neighboring pixels to soften visible bands. */
   mask-image: url("../assets/transcript-fade.png");
@@ -29,6 +35,122 @@
 @keyframes text-shimmer {
   from { background-position: 100% 0; }
   to { background-position: 0 0; }
+}
+
+/* Native CSS keyframes for HeliosMark keep loading spinners off the JS frame loop. */
+@keyframes helios-mark-click {
+  0%, 100% { transform: scale(1); }
+  13.08%, 18.46% { transform: scale(0.965); }
+  43.08% { transform: scale(1.018); }
+  73.85% { transform: scale(1); }
+}
+
+@keyframes helios-face-loading {
+  0%, 16%, 50%, 66%, 100% { transform: translateY(0) scale(1, 1); }
+  2.25%, 3.75%, 52.25%, 53.75% { transform: translateY(1.85px) scale(0.94, 0.88); }
+  7.5%, 57.5% { transform: translateY(-2.8px) scale(1.035, 1.075); }
+  11%, 61% { transform: translateY(0.5px) scale(0.99, 0.98); }
+}
+
+@keyframes helios-face-click {
+  0%, 83.08%, 100% { transform: translateY(0) scale(1, 1); }
+  13.08%, 18.46% { transform: translateY(1.85px) scale(0.94, 0.88); }
+  38.46% { transform: translateY(-2.8px) scale(1.035, 1.075); }
+  53.85% { transform: translateY(0.5px) scale(0.99, 0.98); }
+}
+
+@keyframes helios-opacity-loading {
+  0%, 7.5%, 50%, 57.5%, 100% { opacity: 1; }
+  2.25%, 3.75%, 52.25%, 53.75% { opacity: 0.78; }
+}
+
+@keyframes helios-opacity-click {
+  0%, 38.46%, 100% { opacity: 1; }
+  13.08%, 18.46% { opacity: 0.78; }
+}
+
+@keyframes helios-shadow-loading {
+  0%, 16%, 50%, 66%, 100% { opacity: 0.34; }
+  2.25%, 3.75%, 52.25%, 53.75% { opacity: 0.12; }
+  7.5%, 57.5% { opacity: 0.46; }
+  11%, 61% { opacity: 0.3; }
+}
+
+@keyframes helios-shadow-click {
+  0%, 83.08%, 100% { opacity: 0.34; }
+  13.08%, 18.46% { opacity: 0.12; }
+  38.46% { opacity: 0.46; }
+  53.85% { opacity: 0.3; }
+}
+
+@keyframes helios-sheen-loading {
+  0%, 2.25%, 16%, 50%, 66%, 100% { opacity: 0; }
+  0%, 3.75%, 50%, 53.75% { transform: translateX(0); }
+  3.75%, 53.75% { opacity: 0.08; }
+  7.5%, 57.5% { opacity: 0.7; }
+  11%, 61% { opacity: 0.35; }
+  16%, 49.99%, 66%, 99.99% { transform: translateX(86px); }
+}
+
+@keyframes helios-sheen-click {
+  0%, 13.08%, 83.08%, 100% { opacity: 0; }
+  0%, 18.46%, 100% { transform: translateX(0); }
+  18.46% { opacity: 0.08; }
+  38.46% { opacity: 0.7; }
+  53.85% { opacity: 0.35; }
+  83.08% { transform: translateX(86px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-helios-mark="loading"] .hm-face { animation: helios-face-loading 4s ease-in-out var(--hm-delay, 0s) infinite; }
+  [data-helios-mark="loading"] .hm-opacity { animation: helios-opacity-loading 4s ease-in-out var(--hm-delay, 0s) infinite; }
+  [data-helios-mark="loading"] .hm-shadow { animation: helios-shadow-loading 4s ease-in-out var(--hm-delay, 0s) infinite; }
+  [data-helios-mark="loading"] .hm-sheen { animation: helios-sheen-loading 4s linear var(--hm-delay, 0s) infinite; }
+
+  [data-helios-mark="click"] .hm-shell { animation: helios-mark-click 0.65s ease-in-out 1; }
+  [data-helios-mark="click"] .hm-face { animation: helios-face-click 0.65s ease-in-out var(--hm-delay, 0s) 1; }
+  [data-helios-mark="click"] .hm-opacity { animation: helios-opacity-click 0.65s ease-in-out var(--hm-delay, 0s) 1; }
+  [data-helios-mark="click"] .hm-shadow { animation: helios-shadow-click 0.65s ease-in-out var(--hm-delay, 0s) 1; }
+  [data-helios-mark="click"] .hm-sheen { animation: helios-sheen-click 0.65s linear var(--hm-delay, 0s) 1; }
+}
+
+/* Pause spinners inside hidden/inert subtrees (collapsed sidebar, inactive tabs, hidden buttons). */
+:is([inert], [data-hidden], .invisible) [data-helios-mark] * {
+  animation: none !important;
+}
+
+@property --sidebar-animated-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --pinned-context {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Drive sidebar open/close purely via CSS so react-resizable-panels never re-renders per frame and the right pane stays still. */
+[data-sidebar-animating] > #projects {
+  flex: 0 0 var(--sidebar-animated-width) !important;
+}
+
+[data-sidebar-animating="active"] > #projects {
+  transition: flex-basis 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+[data-sidebar-animating] #context[data-pinned-context] {
+  flex: 0 0 var(--pinned-context) !important;
+}
+
+/* Skip layout, paint, and layerization for off-screen completed turns once their real height is recorded. */
+[data-turn-group][data-turn-virtual] {
+  content-visibility: auto;
+}
+
+[data-find-open] [data-turn-group][data-turn-virtual] {
+  content-visibility: visible;
 }
 
 :root {
