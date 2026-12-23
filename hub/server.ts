@@ -514,8 +514,7 @@ const server = createServer(async (request, response) => {
           case "/runs": result = await runtime.startInteractive(input); break
           case "/steer": result = await runtime.steer(input); break
           case "/stop":
-            await runtime.stop(input.threadId, input.runId)
-            if (!input.runId) await delegations.stopChildren(input.threadId)
+            await Promise.all([input.runId ? undefined : delegations.stopChildren(input.threadId), runtime.stop(input.threadId, input.runId)])
             result = runtime.view(); break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break

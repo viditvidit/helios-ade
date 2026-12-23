@@ -1444,7 +1444,12 @@ export class Runtime {
       remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget({ userText: run.request.prompt, attachments: run.request.attachments, usage }))
     if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
-    const evidence = this.delegationEvidence(run.id)
+    let evidence = this.delegationEvidence(run.id)
+    // A continuation stopped before dispatch never delivered its results, so the resumed run carries them.
+    for (let stopped = run.resumeInput && run; !evidence && stopped?.request.resumeOf;) {
+      stopped = this.runs.get(stopped.request.resumeOf)
+      if (stopped) evidence = this.delegationEvidence(stopped.id)
+    }
     if (evidence) {
       let origin = this.runs.get(run.turn.continuationOf ?? "")
       const steering: string[] = []
@@ -1689,7 +1694,7 @@ export class Runtime {
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !modelCommandCalls(input.prompt) && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !run.request.delegated && !modelCommandCalls(input.prompt) && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
@@ -2139,6 +2144,7 @@ export class Runtime {
     if (input?.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
+    if (modelCommandCalls(input.prompt)) throw new Error("Queue this message so its delegation commands run in their own turn")
     const run = this.runs.get(input.runId)
     const existing = run?.turn.steers?.find(steer => steer.id === input.id)
     if (run && existing) {
