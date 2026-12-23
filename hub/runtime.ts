@@ -8,6 +8,7 @@ import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
+import { isHeliosContextTitle } from "../src/shared/previewText.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexAsyncUserInputRequest, codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
 import type { ProviderKind } from "../src/shared/runtime.ts"
@@ -1901,7 +1902,7 @@ export class Runtime {
   /** Keeps the title the agent gave the chat's original native session; delegated and later sessions don't rename it. */
   private recordNativeTitle(run: StoredRun, title: unknown) {
     const text = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 120) : ""
-    if (!text || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
+    if (!text || isHeliosContextTitle(text) || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
     // A delegated chat keeps its request title: its first native prompt opens with Helios context, which agents may title instead.
     if (this.context.delegatedParent(run.threadId)) return false
     const runs = this.recordedRuns(run.threadId).filter(other => !other.assignmentId)

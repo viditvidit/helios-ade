@@ -10,6 +10,7 @@ import type { Runtime } from "./runtime.ts"
 import { Conflict } from "./store.ts"
 import type { Store } from "./store.ts"
 import { accountDevice } from "../src/shared/devices.ts"
+import { isHeliosContextTitle } from "../src/shared/previewText.ts"
 import type { ImportCandidate, SourceChat, SourceContinuation } from "../src/shared/imports.ts"
 import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
 import type { AccountView } from "../src/shared/runtime.ts"
@@ -72,7 +73,8 @@ export class ProviderHistory {
           if (bareCommand(string(entry.title) ?? "")) continue
           if (!id || id.length > 4096 || !cwd || !isAbsolute(cwd) || internalFolder(cwd) || owned.has(id)) continue
           const updatedAt = typeof entry.updatedAt === "string" ? Date.parse(entry.updatedAt) : Number(entry.updatedAt ?? 0)
-          chats.push({ key: identity(account.id, id), nativeId: id, title: (string(entry.title) || "Agent conversation").slice(0, 200), directory: cwd,
+          const rawTitle = string(entry.title)
+          chats.push({ key: identity(account.id, id), nativeId: id, title: (rawTitle && !isHeliosContextTitle(rawTitle) ? rawTitle : "Agent conversation").slice(0, 200), directory: cwd,
             updatedAt: Number.isFinite(updatedAt) && updatedAt >= 0 ? updatedAt : 0, continuation: "history-only", gaps: [] })
         }
         cursor = string(page.nextCursor)
