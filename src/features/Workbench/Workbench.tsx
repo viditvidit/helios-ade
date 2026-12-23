@@ -163,9 +163,9 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (blank) close(blank, false, true)
   }
 
-  function openFile(path: string, revision: FileRevision, root: FileRoot) {
-    open({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
-  }
+  const openFile = useCallback((path: string, revision: FileRevision, root: FileRoot) => {
+    openLatest({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
+  }, [])
 
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs

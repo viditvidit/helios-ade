@@ -1,6 +1,6 @@
 # Workbench
 
-In a continuous diff review, [CodeLines](Files/CodeLines.tsx) leaves vertical scrolling to the browser when lines fit. When lines overflow horizontally, it forwards vertical wheel movement to the review pane because WebKit can trap the gesture in the file.
+In a continuous diff review, [CodeLines](Files/CodeLines.tsx) lets wide patches scroll sideways while vertical gestures continue to the review pane with `overscroll-y-auto`, without blocking scroll on a wheel listener.
 
 [Browser](Browser) owns address handling and page previews, [Files](Files) owns the file tree, search, and content previews, [Git](Git) owns change lists and repository controls, and [GitHub](GitHub) reads PRs, issues, and commits. The feature root composes tabs and holds their shared view state.
 
