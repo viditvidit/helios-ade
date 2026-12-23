@@ -490,8 +490,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   // Include adjacent continuations under the same prompt, just like the reply's files card.
   let responseStart = session.turns.length - 1
   while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
-  const responseFiles = useMemo(() => replyFileChanges(session.turns.slice(responseStart)), [session.turns, responseStart])
-  const latestDiff = (!nativeRunning || parentExecuting || parked) && responseFiles.some(file => file.additions || file.deletions)
+  const responseFiles = useMemo(() => parentExecuting || parked ? replyFileChanges(session.turns.slice(responseStart)) : [],
+    [parentExecuting, parked, session.turns, responseStart])
+  const latestDiff = responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
@@ -880,12 +881,12 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
     <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
-      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running || latestDiff ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
         {latestDiff && <TurnDiffTotals files={responseFiles} compact />}
-        {!running && !latestDiff && <Icon icon={ArrowDown02Icon} />}
+        {!running && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}

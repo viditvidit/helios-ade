@@ -24,7 +24,7 @@ export default function GenerativeUi({ source, fallback }: { source: string; fal
     if (event.type === "continue_conversation" && message) send?.(message)
   }
   return <>
-    <div data-generative-ui className="my-3 min-w-0 text-[length:13px]/5">
+    <div data-generative-ui className="my-3 min-w-0 text-[length:13px]/5 **:overscroll-y-auto">
       <Renderer response={source} library={generativeUiLibrary} onAction={act} onParseResult={setParsed} />
     </div>
     {parsed !== undefined && !parsed?.root && fallback}
