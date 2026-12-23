@@ -56,6 +56,7 @@ fn main() {
         "project_office",
         "project_model",
         "chat_image",
+        "save_chat_media",
         "project_search",
         "project_changes",
         "project_diff",

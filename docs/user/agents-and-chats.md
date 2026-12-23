@@ -64,6 +64,8 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 **New session** opens a local draft. The chat appears in the sidebar when you send the first message. You can type and paste Markdown, or use **Attach files** to choose files. Paste and drop accept the same supported files. Click images and text attachments in the conversation to open them. Images require support from the selected agent.
 
+An agent can also attach images and videos to its reply. Ask it to include test screenshots or a recording as evidence. Click an image to enlarge it, choose **Play** to watch and seek through a video, or save either to Downloads. They stay available after the agent's worktree is removed or its computer disconnects.
+
 ## Reference another chat
 
 Type `@`, choose **Chats**, and enter part of the title. The current project appears first. Use the project and parent titles to distinguish similar results. For example, mention a Cursor investigation from a Codex chat and ask which files the investigation identified. Click the chip in a sent message to open the source.

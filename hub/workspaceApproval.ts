@@ -12,7 +12,7 @@ export function projectWritesAllowed(run: StoredRun, fallbackMode?: string) {
 }
 
 // Compare the spelling the adapter will use and the physical destination on the owning computer.
-function workspaceFile(path: unknown, roots: string[], create: boolean, moveSource = false) {
+export function workspaceFile(path: unknown, roots: string[], create: boolean, moveSource = false) {
   if (typeof path !== "string" || !path.startsWith("/") || path.length > 4096 || /[\x00-\x1f]/.test(path) ||
       normalize(path) !== path || path.endsWith("/")) return false
   const ordinary = (file: string) => roots.some(root => root !== file && containsDirectory(root, file)) &&
@@ -36,13 +36,13 @@ function workspaceFile(path: unknown, roots: string[], create: boolean, moveSour
 type Fields = Record<string, unknown>
 const only = (fields: Fields, keys: readonly string[]) => Object.keys(fields).every(key => keys.includes(key))
 const commonFields = ["toolCallId", "kind", "status", "title", "content", "locations"]
-const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_apps_search", "helios_apps_execute", "helios_skill_read"]
+const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_attach", "helios_apps_search", "helios_apps_execute", "helios_skill_read"]
 
 function bridgeRequest(run: StoredRun, tool: Fields, cursor: boolean) {
   const name = bridgeTools.find(name => cursor ? tool.title === `helios_context-${name}: ${name}` :
     tool.name === `mcp_helios_context_${name}`)
   if (!name) return false
-  // Commands and app writes have a separate hub approval, app search and skill reads use saved text, context reads require a transcript grant, and the UI guide is static text.
+  // Commands and app writes have a separate hub approval, app search and skill reads use saved text, context reads require a transcript grant, the UI guide is static text, and the hub checks the location and type of attached media.
   if (name !== "helios_project_read") return true
   let args = record(tool.rawInput)
   if (cursor) {

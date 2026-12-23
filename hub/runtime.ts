@@ -55,6 +55,7 @@ import { acpAttachments } from "./acpAttachments.ts"
 import { captureTurnFiles, captureTurnStart, type TurnSnapshot } from "./turnSnapshots.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments, type ChatAttachment } from "../src/shared/chatAttachments.ts"
+import { replyMediaLimit, type ReplyMedia } from "../src/shared/replyMedia.ts"
 import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
@@ -347,6 +348,15 @@ export class Runtime {
   readContext(caller: string | StoredRun, args: unknown) {
     const run = typeof caller === "string" ? this.contextCaller(caller) : caller
     return this.context.read(run.threadId, args, referencedChats(run), referencedScratchpads(run))
+  }
+  /** Records media on the reply it was attached to. The same file again only updates its name and caption. */
+  attachMedia(runId: string, files: ReplyMedia[]) {
+    const run = this.runs.get(runId)
+    if (!run || run.state !== "running" || run.stopRequested) throw new Error("The requesting turn is no longer active")
+    const media = new Map([...run.turn.media ?? [], ...files].map(file => [file.hash, file]))
+    if (media.size > replyMediaLimit) throw new Error(`A reply can have up to ${replyMediaLimit} images and videos.`)
+    run.turn.media = [...media.values()]
+    this.persist(run)
   }
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
@@ -1573,7 +1583,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_attach: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -2360,7 +2370,7 @@ export class Runtime {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
       const nativeTitle = run.turn.nativeTitle
-      run.turn = { ...incoming.turn, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, media: run.turn.media, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
       this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
