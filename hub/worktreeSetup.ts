@@ -44,11 +44,21 @@ export class WorktreeSetup {
   /** Ends setup for a task stopped before launch, so its command stops and the checkout is released. */
   async cancel(threadId: string) {
     const job = this.jobs.get(threadId)
-    if (!job || job.state === "done") return
+    // An unverified setup keeps its checkout until it is reconciled.
+    if (!job || job.state === "done" || job.state === "uncertain") return
     const running = job.state === "running"
     Object.assign(job, { cancelled: true, stopped: true, request: undefined, output: undefined, state: "done", error: "Stopped with its task" })
     this.save(job)
     if (!running) return
+    try { await this.close(job) }
+    catch (error) {
+      // The command may still be running, so the checkout stays reserved until someone checks.
+      job.cancelled = undefined
+      this.fail(job, error, true)
+      throw error
+    }
+  }
+  private async close(job: Job) {
     const body = { sessionId: job.attempt, owner: 1, id: randomUUID(), action: { kind: "close" } }
     if (job.computerId === "local") await this.terminals.control(body)
     else await this.runtime.devices!.call(job.computerId, "/device/terminal/control", body)
@@ -81,6 +91,7 @@ export class WorktreeSetup {
       const prefs = this.preferences(job)
       const value = prefs?.override ? JSON.parse(String(prefs.override)) : job.computerId === "local"
         ? await defaults(job.directory) : await this.runtime.devices!.call(job.computerId, "/device/setup", { directory: job.directory })
+      if (job.cancelled) return
       Object.assign(job, config(value))
       if (!job.setup && !job.copy.length) return this.finish(job)
       if (prefs?.approval === digest(job)) return void this.run(job)
@@ -115,9 +126,7 @@ export class WorktreeSetup {
       void this.run(job)
     } else if (job.state === "running" && action === "Stop") {
       job.stopped = true
-      const body = { sessionId: job.attempt, owner: 1, id: randomUUID(), action: { kind: "close" } }
-      if (job.computerId === "local") await this.terminals.control(body)
-      else await this.runtime.devices!.call(job.computerId, "/device/terminal/control", body)
+      await this.close(job)
     } else if (job.state === "uncertain" && action === "Reconcile") this.fail(job, "Reconciled. Retry or skip setup.")
     else if (job.state === "failed" && action === "Retry") {
       const { threadId, parent, computerId, checkout, directory } = job
@@ -137,7 +146,7 @@ export class WorktreeSetup {
       else await this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
       launched = true
       if (job.stopped) {
-        await this.action({ ...job, action: "Stop" })
+        try { await this.close(job) } catch (error) { job.cancelled = undefined; throw error }
         return this.fail(job, "Stopped")
       }
       let after = 0
@@ -158,6 +167,10 @@ export class WorktreeSetup {
         }
         if (batch.events.length) this.save(job)
       }
-    } catch (error) { this.fail(job, error, launched || !local) }
+    } catch (error) {
+      // A device that never confirmed the launch may still have started the command.
+      if (!launched && !local) job.cancelled = undefined
+      this.fail(job, error, launched || !local)
+    }
   }
 }
