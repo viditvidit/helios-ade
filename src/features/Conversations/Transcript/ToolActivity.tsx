@@ -55,6 +55,7 @@ function toolLabel(part: ToolPart, live: boolean) {
     if (running && !queued && part.activity) return part.activity
     if (part.name === "helios_delegate_task") return running ? "Delegating a task" : part.status === "completed" ? "Delegated a task" : "Delegate task"
     if (part.name === "helios_delegation_status") return running ? "Checking delegated work" : part.status === "completed" ? "Checked delegated work" : "Check delegated work"
+    if (part.name === "helios_delegation_discard") return running ? "Discarding delegated work" : part.status === "completed" ? "Discarded delegated work" : "Discard delegated work"
     const path = part.locations?.[0]
     return path && !part.name.includes(shortTarget("read", path)) ? `${part.name} · ${shortTarget("read", path)}` : part.name
   }
@@ -115,7 +116,7 @@ function StepLabel({ part, live, label }: { part: ToolPart; live: boolean; label
 
 function ToolMark({ part, live, monochrome }: { part: ToolPart; live: boolean; monochrome: boolean }) {
   if (runningNow(part, live)) return <HeliosMark cubesOnly size={16} loading decorative monochrome={monochrome} />
-  const delegated = part.name === "helios_delegate_task" || part.name === "helios_delegation_status"
+  const delegated = ["helios_delegate_task", "helios_delegation_status", "helios_delegation_discard"].includes(part.name)
   const shell = /^(?:\/[^\s]+\/)?(?:zsh|bash|sh) -(?:lc|c) /.test(part.name)
   const icon = part.action ? actionIcons[part.action.kind] : delegated ? UserGroupIcon : shell ? ComputerTerminal01Icon : Wrench01Icon
   return <Icon icon={icon} className="shrink-0" />

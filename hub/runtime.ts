@@ -17,7 +17,7 @@ import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
 import { resolveAcpMode } from "../src/shared/acpMode.ts"
-import { modelCommand } from "../src/shared/heliosCommands.ts"
+import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
 import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
@@ -168,6 +168,8 @@ export class Runtime {
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
   adoptChatWorktree: (worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) => void = () => { throw new Error("Worktrees are unavailable") }
   delegationEvidence: (runId: string) => string | undefined = () => undefined
+  /** Describes the delegated work that a stop interrupted, for the turn that resumes the stopped response. */
+  stoppedDelegations: (runId: string) => string = () => ""
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
@@ -1455,6 +1457,7 @@ export class Runtime {
       if (steering.length) run.context.text += `\nUser steering for that request, in order (quoted): ${JSON.stringify(steering.join("\n").slice(-12_000))}`
       run.context.text += `\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
+    if (run.request.resumeOf && run.injectedContext === undefined) run.context.text += this.stoppedDelegations(run.request.resumeOf)
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
@@ -1466,7 +1469,7 @@ export class Runtime {
     const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
       run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
         projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
-      run.injectedContext === undefined && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
+      run.injectedContext === undefined && !this.context.delegatedParent(run.threadId) && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
         { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run, expectedAgentMode) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
@@ -1573,7 +1576,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_delegation_discard: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -1686,7 +1689,7 @@ export class Runtime {
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !modelCommand(input.prompt) && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !modelCommandCalls(input.prompt) && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")

@@ -11,6 +11,7 @@ import { turnFileChanges } from "../src/shared/turnFileChanges.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
 import { AdmissionBusyError, UncertainWorkError } from "./queuedRuns.ts"
 import { prepareWorkspace, WorktreePreparationRejected } from "./gitWorktree.ts"
+import type { StoredRun } from "./orchestrationStore.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 
@@ -27,6 +28,8 @@ type Delegation = DelegationView & {
 
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
 const stoppedParentReason = "The originating turn did not complete"
+
+const runningNext = "Keep working on anything else in the request. When nothing is left, end your turn with a brief waiting update; Helios resumes you with the result. Use waitForTaskId only if you need the result within this turn."
 
 const maxResult = 12_000
 
@@ -74,6 +77,15 @@ export class Delegations {
       return task?.state === "preparing" || task?.state === "uncertain" ? task.state : undefined
     }
     runtime.context.delegatedParent = id => this.child(id)?.parentThreadId
+    runtime.context.delegatedTask = id => {
+      const task = this.child(id)
+      return task !== undefined && !task.compare
+    }
+    runtime.stoppedDelegations = runId => {
+      const run = runtime.recordedRun(runId)
+      const tasks = run ? this.rows(run.threadId).filter(task => task.parentRunId === runId && task.pausedAt !== undefined && !task.inlineResult) : []
+      return tasks.length ? `\nDelegated tasks of the stopped response, whose results you have not seen: ${JSON.stringify(tasks.map(task => ({ id: task.id, title: task.child.title, state: task.state })))}. Read them with helios_delegation_status. Continue a stopped one with continueTaskId only if it is still needed.` : ""
+    }
     runtime.delegationTasks = threadId => this.rows(threadId)
     runtime.delegationEvidence = id => {
       const tasks = this.store.db.prepare("SELECT data FROM delegations WHERE json_extract(data,'$.parent.id')=? ORDER BY rowid").all(id)
@@ -134,17 +146,30 @@ export class Delegations {
     }
   }
 
-  private previousDesktopHold(task: Delegation) {
-    if (!this.desktopStartedAt || task.continuation !== "held" || task.result === undefined || delegationWait(task) === "waiting" || task.state === "uncertain") return false
+  /** When a stop or pause put this settled task's result on hold, or undefined if it is not held or is held for another reason. */
+  private stopHoldAt(task: Delegation) {
+    if (task.continuation !== "held" || task.result === undefined || delegationWait(task) === "waiting" || task.state === "uncertain") return
     const parent = this.runtime.recordedRun(task.parentRunId)
-    if (parent && activeRun(parent.state)) return false
+    if (parent && activeRun(parent.state)) return
     const paused = task.continuationError === parentPauseReason
     // Older receipts contain both spellings of the same interrupted-parent reason.
     const interrupted = task.continuationError?.replace(/\.$/, "") === stoppedParentReason ||
       (!task.resumeApproved && (parent?.stopRequested || parent?.state === "interrupted"))
-    if (!paused && !interrupted) return false
-    const stoppedAt = paused ? task.pausedAt ?? task.finishedAt : parent?.turn.finishedAt ?? task.finishedAt
-    return (stoppedAt ?? 0) < this.desktopStartedAt
+    if (!paused && !interrupted) return
+    return (paused ? task.pausedAt ?? task.finishedAt : parent?.turn.finishedAt ?? task.finishedAt) ?? 0
+  }
+
+  private previousDesktopHold(task: Delegation) {
+    const stoppedAt = this.desktopStartedAt ? this.stopHoldAt(task) : undefined
+    return stoppedAt !== undefined && stoppedAt < this.desktopStartedAt
+  }
+
+  /** The user moved on from a stopped response by sending another message or resuming it, so its held result has no reply to return to. */
+  private superseded(task: Delegation) {
+    if (this.stopHoldAt(task) === undefined) return false
+    const runs = this.runtime.recordedRuns(task.parentThreadId)
+    const parent = runs.findIndex(run => run.id === task.parentRunId)
+    return parent >= 0 && runs.slice(parent + 1).some(run => !run.assignmentId && (!run.turn.continuationOf || run.request.resumeOf))
   }
 
   private save(task: Delegation) {
@@ -196,7 +221,11 @@ export class Delegations {
 
   tool(input: DelegationInput, callerId: string) {
     const view = this.start(input, callerId)
-    return this.observe(view.id, callerId)
+    const task = this.observe(view.id, callerId)
+    if (!("waitForResult" in task)) return task
+    // The agent wrote the prompt, so the receipt doesn't repeat it.
+    const { prompt: _prompt, child: _child, waitForResult: _wait, ...receipt } = task
+    return { ...receipt, next: runningNext }
   }
 
   observe(id: string, callerId: string) {
@@ -206,7 +235,7 @@ export class Delegations {
     const child = this.runtime.recordedRun(task.target.id)
     const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" &&
       !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, task.parentRunId)
-    return { ...this.view(task), waitForResult: canWait }
+    return { ...this.view(task), waitForResult: canWait && task.continuation !== "discarded" }
   }
 
   /** Holds a wait request in-process until the task settles or `ms` pass, so the caller needs no polling. */
@@ -225,16 +254,23 @@ export class Delegations {
 
   private continuedTask(input: DelegationInput, parentRunId?: string) {
     if (input.continueTaskId === null) return
+    if (input.continueTaskId) {
+      const task = this.rows(input.threadId).find(task => task.id === input.continueTaskId)
+      if (!task || task.compare) throw new Error("Choose a delegated task from this chat")
+      if (task.state === "uncertain") throw new Error("Reconcile the delegated task before continuing it")
+      if (task.result === undefined) throw new Error("This task has not finished. Wait for it or discard it before continuing its chat.")
+      if (!this.runtime.recordedRun(task.target.id)?.dispatched) throw new Error("This task never started. Delegate it as a new task.")
+      if ((input.computerId && input.computerId !== task.computerId) || (input.worktree !== undefined && input.worktree !== task.worktree) ||
+        (input.projectFolder && input.projectFolder !== task.projectFolder && input.projectFolder !== task.checkout)) {
+        throw new Error("A continued task stays on its original computer and checkout. Omit computerId, projectFolder, and worktree, or set continueTaskId to null for a new chat.")
+      }
+      return task
+    }
     const tasks = this.rows(input.threadId).filter(task => (task.state === "completed" ||
       (task.state === "interrupted" && task.resumeApproved && this.runtime.recordedRun(task.target.id)?.dispatched)) &&
       (!input.computerId || input.computerId === task.computerId) && (!input.modelId || input.modelId === task.target.modelId) &&
       (!input.projectFolder || input.projectFolder === task.projectFolder || input.projectFolder === task.checkout) &&
       (input.worktree === undefined || input.worktree === task.worktree))
-    if (input.continueTaskId) {
-      const task = tasks.find(task => task.id === input.continueTaskId)
-      if (!task) throw new Error("Choose a completed task or an explicitly resumed task from this chat on its recorded route")
-      return task
-    }
     const received = tasks.filter(task => task.parent?.id === parentRunId || task.parentRunId === parentRunId && this.confirmInlineResult(task))
     if (new Set(received.map(task => task.child.id)).size > 1) {
       throw new Error("Several delegated chats returned results. Set continueTaskId to the receipt to continue, or null for an independent chat.")
@@ -292,7 +328,7 @@ export class Delegations {
       throw new Error(input.reasoningEffort ? "Choose a supported reasoning effort for the delegated model"
         : "The project's delegation reasoning effort is not supported by its model. Change it in project settings.")
     }
-    const reasoningEffort = requestedEffort ?? previous?.target.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
+    const reasoningEffort = requestedEffort ?? (modelId === previous?.target.modelId ? previous.target.reasoningEffort : undefined) ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
     const mode = input.mode ?? previous?.target.mode ?? "build"
     const permission = mode === "build" ? "workspace-auto" : undefined
     if (mode === "plan" && account.providerKind && account.providerKind !== "codex") {
@@ -303,8 +339,10 @@ export class Delegations {
     const savedFolder = previous && (previous.projectFolder ?? this.store.projectFolders(String(thread.id), computerId).find(folder => folder === previous.checkout))
     const projectFolder = this.store.projectFolder(String(thread.id), computerId, savedFolder ?? input.projectFolder)
     const checkout = this.checkout(input.threadId, computerId, projectFolder)
-    const participantId = previous && this.runtime.recordedRun(previous.target.id)?.participantId
-    if (previous && (!participantId || previous.checkout !== checkout)) throw new Error("The delegated session or checkout is unavailable")
+    const previousRun = previous && this.runtime.recordedRun(previous.target.id)
+    // The native session belongs to its account. Another account joins the same chat and receives its history as a handoff.
+    const participantId = previousRun?.accountId === accountId ? previousRun.participantId : undefined
+    if (previous && (!previousRun?.participantId || previous.checkout !== checkout)) throw new Error("The delegated session or checkout is unavailable")
     const applied = defaults ? [!input.computerId && defaults.computerId && "computer", !input.modelId && defaults.modelId && "model",
       policyEffort && !input.reasoningEffort && "reasoning effort", input.worktree === undefined && mode === "build" && defaults.worktree !== undefined && "worktree"].filter((name): name is string => !!name) : []
     const child: Delegation["child"] = { id: previous?.child.id ?? id, title: previous?.child.title ?? input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, permission, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
@@ -342,7 +380,7 @@ export class Delegations {
     if (task.compare) {
       // Compare attempts never auto-continue the parent; the user chooses Ask to judge or Keep this.
       task.continuation = "discarded"
-    } else if (task.continuation !== "held") {
+    } else if (task.continuation !== "held" && task.continuation !== "discarded") {
       const parent = this.runtime.recordedRun(task.parentRunId)
       task.continuation = parent?.stopRequested || (parent && !activeRun(parent.state) && parent.state !== "completed") ? "held" : "ready"
       if (task.continuation === "held") task.continuationError = stoppedParentReason
@@ -351,7 +389,14 @@ export class Delegations {
   }
 
   private async startChild(task: Delegation) {
-    if (task.compare?.closed) return
+    if (task.compare?.closed || task.continuation) return
+    // Pause and Discard can arrive while the worktree is prepared. They are saved on the receipt, not on this copy.
+    const stoppedMeanwhile = () => {
+      const latest = this.receipt(task.id)
+      if (!latest?.continuation) return false
+      Object.assign(task, { continuation: latest.continuation, continuationError: latest.continuationError, pausedAt: latest.pausedAt })
+      return true
+    }
     try {
       if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
       if (task.worktree && task.directory === task.checkout) {
@@ -376,6 +421,11 @@ export class Delegations {
           this.save({ ...latest, directory: task.directory, base: task.base })
           return
         }
+        if (stoppedMeanwhile()) {
+          task.state = "interrupted"
+          this.finish(task, "The delegated task was stopped before launch.")
+          return
+        }
         this.runtime.setup?.begin({ threadId: task.child.id, parent: task.parentThreadId, checkout: task.checkout, directory: task.directory, computerId: task.computerId })
         task.state = "queued"
         this.save(task)
@@ -393,6 +443,7 @@ export class Delegations {
         return
       }
       task.error = error instanceof Error ? error.message : String(error)
+      stoppedMeanwhile()
       if (task.state === "preparing" && !(error instanceof WorktreePreparationRejected)) {
         task.state = "uncertain"
         this.save(task)
@@ -450,6 +501,11 @@ export class Delegations {
       for (const row of this.store.db.prepare("SELECT d.id FROM delegations d JOIN threads t ON t.id=d.parent_thread_id WHERE d.open=1 ORDER BY d.rowid").all()) {
         const task = this.receipt(String(row.id))!
         if (this.previousDesktopHold(task)) this.save(task)
+        if (this.superseded(task)) {
+          task.continuation = "discarded"
+          task.continuationError = undefined
+          this.save(task)
+        }
         if (task.parent && this.runtime.recordedRun(task.parent.id)) {
           if (task.continuation === "ready") {
             task.continuation = "sent"
@@ -485,7 +541,6 @@ export class Delegations {
       const run = (task.compare ? this.childRuns(task.child.id).find(entry => activeRun(entry.state)) : undefined) ?? this.runtime.recordedRun(task.target.id)
       if (action === "pause" && !task.compare) {
         if (task.continuation === "sent" || task.continuation === "discarded" || task.continuation === "stopped" || task.inlineResult) throw new Error("The parent follow-up has already ended.")
-        if (task.state === "preparing") throw new Error("Wait for the delegated checkout to finish preparing.")
         if (run?.state === "uncertain" || task.state === "uncertain") throw new Error("Reconcile the delegated task first.")
         // Hold delivery before requesting the interrupt. The child can finish while its computer acknowledges Pause.
         task.continuation = "held"
@@ -495,12 +550,7 @@ export class Delegations {
         this.runtime.holdFollowUps(task.parentThreadId)
         if (task.result !== undefined || (run && !activeRun(run.state))) return this.view(task)
       }
-      if (run && activeRun(run.state)) await this.runtime.stop(task.child.id, run.id)
-      else if (!run && task.state === "queued") {
-        await this.runtime.setup?.cancel(task.child.id)
-        task.state = "interrupted"
-        this.finish(task, "The delegated task was stopped before launch.")
-      } else if (action !== "pause" || !task.compare) throw new Error("The task cannot be stopped in its current state")
+      await this.interrupt(task, run, action)
     } else if (action === "reconcile") {
       const run = this.runtime.recordedRun(task.target.id)
       if (run?.state === "uncertain") await this.runtime.reconcile(task.target.id)
@@ -510,15 +560,53 @@ export class Delegations {
         task.state = "failed"
         this.finish(task, "Worktree preparation was interrupted. The retained files are available for inspection.")
       } else throw new Error("Only uncertain work needs reconciliation")
-    } else if (action === "resume" || action === "discard") {
-      if (task.continuation !== "held" || task.result === undefined) throw new Error("Wait for a held result before resuming or discarding it.")
-      task.continuation = action === "resume" ? "ready" : "discarded"
+    } else if (action === "resume") {
+      if (task.continuation !== "held" || task.result === undefined) throw new Error("Wait for a held result before resuming it.")
+      task.continuation = "ready"
       task.inlineResult = undefined
       task.continuationError = undefined
-      task.resumeApproved = action === "resume"
+      task.resumeApproved = true
       this.save(task)
+    } else if (action === "discard") {
+      if (task.continuation === "discarded") return this.view(task)
+      if (task.compare || task.continuation === "sent" || (task.continuation !== "held" && this.confirmInlineResult(task))) throw new Error("The parent already has this result.")
+      if (task.state === "uncertain") throw new Error("Reconcile the delegated task first.")
+      // Drop the result before requesting the interrupt, so a child that finishes meanwhile returns nothing.
+      Object.assign(task, { continuation: "discarded", inlineResult: undefined, continuationError: undefined, pausedAt: undefined, resumeApproved: false })
+      this.save(task)
+      const run = this.runtime.recordedRun(task.target.id)
+      if (task.result === undefined && (!run || activeRun(run.state))) await this.interrupt(task, run, action)
+      return this.view(this.receipt(id)!)
     } else throw new Error("Unknown delegation action")
     return this.view(task)
+  }
+
+  private async interrupt(task: Delegation, run: StoredRun | undefined, action: "stop" | "pause" | "discard") {
+    if (run && activeRun(run.state)) await this.runtime.stop(task.child.id, run.id)
+    else if (!run && task.state === "queued") {
+      await this.runtime.setup?.cancel(task.child.id)
+      task.state = "interrupted"
+      this.finish(task, "The delegated task was stopped before launch.")
+    // A task whose worktree is being prepared stops once that finishes, before launch.
+    } else if (action === "stop" || (task.state !== "preparing" && !task.compare)) throw new Error("The task cannot be stopped in its current state")
+  }
+
+  /** An agent drops a delegation of its own chat. */
+  async discard(id: unknown, threadId: string) {
+    const task = typeof id === "string" ? this.receipt(id) : undefined
+    if (!task || task.parentThreadId !== threadId) throw new Error("Choose a delegated task from this chat")
+    const { directory, worktree } = await this.action(task.id, "discard")
+    return { id: task.id, discarded: true, ...(worktree && { worktree: directory }) }
+  }
+
+  /** Stopping a response stops the work it delegated. Results are held for Resume until the user sends another message. */
+  async stopChildren(threadId: string) {
+    const tasks = this.rows(threadId, true).filter(task => !task.compare &&
+      (delegationWait(task) === "waiting" || task.continuationError === stoppedParentReason) && !this.confirmInlineResult(task))
+    for (const result of await Promise.allSettled(tasks.map(task => this.action(task.id, "pause")))) {
+      // The child's card keeps showing it as running, with its own Stop.
+      if (result.status === "rejected") process.stderr.write(`Helios could not stop a delegated task: ${String(result.reason)}\n`)
+    }
   }
 
   private childRuns(childId: string) {

@@ -48,6 +48,7 @@ import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
+import { discardDelegationTool } from "./coordinationTools.ts"
 import { wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
@@ -184,6 +185,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     const delegation = { ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0]
     return delegationApprovals.gate(caller, store.delegationPolicy(runProject(caller)), delegation) ?? delegations.tool(delegation, caller.id)
   }
+  if (input.tool === discardDelegationTool.name) return delegations.discard(input.args?.taskId, caller.threadId)
   if (input.tool === "helios_delegation_status") {
     if (input.args?.waitForTaskId !== undefined) {
       if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
@@ -511,7 +513,10 @@ const server = createServer(async (request, response) => {
           case "/runs/queue/action": result = await runtime.changeFollowUp(input); break
           case "/runs": result = await runtime.startInteractive(input); break
           case "/steer": result = await runtime.steer(input); break
-          case "/stop": result = await runtime.stop(input.threadId, input.runId); break
+          case "/stop":
+            await runtime.stop(input.threadId, input.runId)
+            if (!input.runId) await delegations.stopChildren(input.threadId)
+            result = runtime.view(); break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break
           case "/apps/key": result = input.remove === true ? appConnections().removeKey() : await appConnections().saveKey(input.key); break

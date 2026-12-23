@@ -1,46 +1,40 @@
 import { accountDevice } from "../src/shared/devices.ts"
-import { modelCommand } from "../src/shared/heliosCommands.ts"
+import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
 
 type CatalogModel = { id: string; name: string; capabilities?: { readOnlyPlan?: boolean } }
 type Route = { computerId: string; projectFolder?: string; writesAllowed: boolean }
 
 /**
- * Instructions for a `/delegate`, `/consult` or `/review` turn. The agent delegates with the exact targets the user chose.
+ * Instructions for a turn with `/delegate`, `/consult` or `/review` commands. The agent delegates with the exact targets the user chose
+ * and writes each task itself, since the message can mix several tasks with work of its own.
  * Work that must not change files runs in Helios plan mode when the model enforces it, otherwise in its own worktree.
  */
 export function modelCommandContext(prompt: string, models: readonly CatalogModel[], route: Route) {
-  const command = modelCommand(prompt)
-  if (!command) return ""
-  const targets = command.targets.map(({ id, effort }) => {
+  const calls = modelCommandCalls(prompt)
+  if (!calls) return ""
+  const lines = calls.map(({ name, targets }) => `- /${name}: ${targets.map(({ id, effort }) => {
     const model = models.find(entry => entry.id === id)
+    const label = model?.name ?? id
     const computerId = accountDevice(id.split("/")[0])?.hostId ?? "local"
-    return { id, effort, name: model?.name ?? id, computerId, sameComputer: computerId === route.computerId, readOnlyPlan: model?.capabilities?.readOnlyPlan === true }
-  })
-  type Target = typeof targets[number]
-  const folder = (target: Target) => target.sameComputer && route.projectFolder ? `, projectFolder ${JSON.stringify(route.projectFolder)}` : ""
-  const call = (target: Target, fields: string) =>
-    `helios_delegate_task with modelId ${JSON.stringify(target.id)} (${target.name})${target.effort ? `, reasoningEffort ${JSON.stringify(target.effort)}` : ""}, computerId ${JSON.stringify(target.computerId)}${folder(target)}, ${fields}`
-  // A read-only turn may only delegate enforced read-only work.
-  const blocked = (target: Target) => !target.readOnlyPlan && !route.writesAllowed
-  const refuse = (target: Target) => `Don't delegate to ${target.name}; tell the user it can't run from this read-only turn and to switch modes or choose a model that supports Plan.`
-  const isolated = `mode "build", worktree true, and a prompt that begins by saying not to change any files`
-  const task = JSON.stringify(command.task)
-  switch (command.name) {
-    case "delegate": {
-      const [target] = targets
-      if (!route.writesAllowed) return `The user ran the Helios /delegate command, but this turn is read-only. Don't delegate; tell the user to switch to a mode that can change files.`
-      return `The user ran the Helios /delegate command. Call ${call(target, `mode "build"`)}, and the user's task below as the prompt. Add only the context that agent needs from this chat. Don't do the task yourself; report the delegated result when it returns.\nTask (quoted): ${task}`
+    const sameComputer = computerId === route.computerId
+    const readOnlyPlan = model?.capabilities?.readOnlyPlan === true
+    // A read-only turn may only delegate enforced read-only work.
+    if (!route.writesAllowed && (name === "delegate" || !readOnlyPlan)) {
+      return `Don't delegate to ${label}. Tell the user it can't run from this read-only turn and to switch modes${name === "delegate" ? "" : " or choose a model that supports Plan"}.`
     }
-    case "consult":
-      return `The user ran the Helios /consult command to ask ${targets.length === 1 ? "another model" : "other models"} for a read-only answer. ${targets.map(target => blocked(target) ? refuse(target)
-        : `Call ${call(target, target.readOnlyPlan ? `mode "plan", worktree false` : isolated)}`).join(" ")} Send each the user's question below with the context it needs from this chat. When the answers return, give the user each model's answer attributed by name, then your own view.\nQuestion (quoted): ${task}`
-    case "review": {
-      const [target] = targets
-      if (blocked(target)) return `The user ran the Helios /review command. ${refuse(target)}`
-      // Only a plan-mode reviewer on this computer can safely read the uncommitted files in place; others get the diff.
-      const inPlace = target.readOnlyPlan && target.sameComputer
-      const scope = command.task ? "the scope the user gave below" : "the uncommitted changes in this checkout"
-      return `The user ran the Helios /review command. Call ${call(target, target.readOnlyPlan ? `mode "plan", worktree false` : isolated)}, and a prompt asking for a code review of ${scope}, with findings ranked by severity and file references.${inPlace ? "" : " That reviewer can't see this checkout's uncommitted files, so include the relevant `git diff HEAD` output and any untracked files in its prompt."} Don't review it yourself; relay the review when it returns.${command.task ? `\nReview scope (quoted): ${task}` : ""}`
-    }
-  }
+    const mode = name === "delegate" ? `mode "build"` : readOnlyPlan ? `mode "plan", worktree false` : `mode "build", worktree true, and a prompt that begins by saying not to change any files`
+    // Only a plan-mode reviewer on this computer can safely read the uncommitted files in place; others get the diff.
+    const diff = name === "review" && !(readOnlyPlan && sameComputer)
+      ? ` It can't see this checkout's uncommitted files, so include the relevant \`git diff HEAD\` output and any untracked files in its prompt.` : ""
+    return `Call helios_delegate_task with modelId ${JSON.stringify(id)} (${label})${effort ? `, reasoningEffort ${JSON.stringify(effort)}` : ""}, computerId ${JSON.stringify(computerId)}${
+      sameComputer && route.projectFolder ? `, projectFolder ${JSON.stringify(route.projectFolder)}` : ""}, ${mode}.${diff}`
+  }).join(" ")}`)
+  const used = new Set(calls.map(call => call.name))
+  return [
+    "The user's message has these Helios commands. Make each call yourself, all before waiting for any result, and give each agent only its own part of the message. If the user means an earlier delegated chat, continue it with continueTaskId.",
+    ...lines,
+    used.has("delegate") && "Leave each /delegate part to its agent and do the rest of the message yourself.",
+    used.has("consult") && "For /consult, ask the user's question and form your own view while the answers are pending. Then give each model's answer attributed by name, followed by your view.",
+    used.has("review") && "For /review, ask for findings ranked by severity with file references, on the scope the user gave or otherwise the uncommitted changes in this checkout. Relay the review; add your own only if the user asks for it.",
+  ].filter(Boolean).join("\n")
 }

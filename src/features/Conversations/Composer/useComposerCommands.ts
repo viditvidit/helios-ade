@@ -1,6 +1,6 @@
 import type { Model, SendPrompt } from "@/shared/runner"
 import { summaryOf, type Session } from "@/features/Sessions"
-import { incompleteModelCommand, modelCommand } from "@/shared/heliosCommands"
+import { incompleteModelCommand, modelCommandCalls } from "@/shared/heliosCommands"
 
 const commands = [
   { name: "fast", description: "Toggle Fast mode" },
@@ -30,7 +30,7 @@ export function useComposerCommands({ session, draft = session.draft, model, can
     return nativeCommands
   }) : []
   // `/review @model:…` is the Helios cross-model review, sent as a regular turn.
-  const command = modelCommand(draft) ? undefined : available.find(entry => entry.name === match?.[1].toLowerCase())
+  const command = modelCommandCalls(draft) ? undefined : available.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
     if (running && name !== "plan" && name !== "fast") return "Finish or stop the current turn first."

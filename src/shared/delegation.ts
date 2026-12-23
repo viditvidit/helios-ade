@@ -73,6 +73,8 @@ export type DelegationView = {
 }
 
 export function delegationWait(task: DelegationView): "waiting" | "held" | undefined {
+  // A discarded task no longer concerns its parent, unless its outcome needs checking.
+  if (task.continuation === "discarded" && task.state !== "uncertain") return
   if (task.state === "queued" || task.state === "preparing" || task.state === "starting" || task.state === "running") return "waiting"
   if (task.state === "uncertain" || task.continuation === "held") return "held"
   if (task.continuation === "ready" && !task.inlineResult) return "waiting"

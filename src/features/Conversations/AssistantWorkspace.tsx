@@ -52,7 +52,7 @@ import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { heliosMenuCommands } from "./Composer/heliosCommands"
-import { modelCommand } from "@/shared/heliosCommands"
+import { modelCommandCalls } from "@/shared/heliosCommands"
 import { reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
@@ -389,7 +389,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommand(prompt) ? "Send attachments in a regular message." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommandCalls(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
     compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
