@@ -112,3 +112,11 @@
   padding: 0;
   background: transparent;
 }
+
+.markdown [data-math="inline"] math {
+  font-size: 1.04em;
+}
+
+.markdown [data-math="display"] math {
+  font-size: 1.1em;
+}

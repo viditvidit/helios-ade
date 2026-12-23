@@ -1,8 +1,9 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { remarkReply } from "./remarkReply"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
 import { WebLink } from "@/components/WebLink"
-import { Children, createContext, memo, useContext, useMemo } from "react"
-import type { ComponentProps, ReactNode } from "react"
+import { Children, createContext, lazy, memo, Suspense, useContext, useMemo } from "react"
+import type { ComponentProps, ComponentType, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
@@ -18,6 +19,10 @@ import type { Root } from "mdast"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { GitHubLink } from "./GitHubLink"
 import { gitHubMentionRef, gitHubMentionScheme, githubMentions } from "./githubMentions"
+
+const MathFormula = lazy<ComponentType<{ raw: string }>>(() => import("@/components/MathFormula").catch(() => ({
+  default: ({ raw }) => <span>{raw}</span>,
+})))
 
 function mentionLinks(skillNames?: readonly string[]) {
   return (tree: Root) => {
@@ -207,6 +212,10 @@ const markdownComponents: Components = {
   a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
   pre: MarkdownCodeBlock,
+  span: ({ node, ...props }) => {
+    const raw = node?.properties["data-latex"]
+    return typeof raw === "string" ? <Suspense fallback={<span data-pending-gui>{raw}</span>}><MathFormula raw={raw} /></Suspense> : <span {...props} />
+  },
 }
 const previewComponents: Components = {
   a: props => renderLink(props, true),
@@ -217,9 +226,11 @@ const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames, preview }: { text: string; inBubble?: boolean; skillNames?: readonly string[]; preview?: boolean }) {
-  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
-  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
   const source = useMemo(() => quoteLinks(text), [text])
+  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
+  const plugins = useMemo(() => [
+    remarkGfm, ...(preview ? [] : [remarkReply]), () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions]),
+  ], [preview, skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
     <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
   </MarkdownSurface>

@@ -6,7 +6,7 @@ import type { VisualReplies } from "../src/shared/runtime.ts"
 export const uiGuideTool = {
   name: "helios_ui_guide",
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  description: "Return the component language for rich Helios replies: tables, stats, charts, checklists, clickable choices, and GitHub and file links rendered natively in the chat. Pass section \"interactive\" for filters and switches that update without a message to you.",
+  description: "Return the component language for rich Helios replies: tables, stats, charts, checklists, clickable choices, and GitHub and file links rendered natively in the chat. Pass section \"interactive\" for filters and switches, or \"mockups\" for static html-preview and svg-preview fences.",
   inputSchema: { type: "object", properties: { section: { type: "string", enum: Object.keys(generativeUiSections) } }, additionalProperties: false },
 }
 

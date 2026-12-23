@@ -1,20 +1,8 @@
-import { Component, useContext, useState, type ReactNode } from "react"
+import { useContext, useState, type ReactNode } from "react"
 import { Renderer, type ActionEvent, type ParseResult } from "@openuidev/react-lang"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { generativeUiLibrary } from "./library"
 import { GenerativeUiSend } from "./send"
-
-type BoundaryProps = { source: string; fallback: ReactNode; children: ReactNode }
-// A streamed program retries when its source grows instead of remounting on every chunk.
-class RenderBoundary extends Component<BoundaryProps, { failedSource?: string }> {
-  state: { failedSource?: string } = {}
-  static getDerivedStateFromError() { return { failedSource: "" } }
-  componentDidCatch() { this.setState({ failedSource: this.props.source }) }
-  render() {
-    const { failedSource } = this.state
-    return failedSource === "" || failedSource === this.props.source ? this.props.fallback : this.props.children
-  }
-}
 
 function followUp(event: ActionEvent) {
   const values = event.formState && Object.keys(event.formState).length ? `\n\n${JSON.stringify(event.formState)}` : ""
@@ -35,7 +23,7 @@ export default function GenerativeUi({ source, fallback }: { source: string; fal
     const message = followUp(event)
     if (event.type === "continue_conversation" && message) send?.(message)
   }
-  return <RenderBoundary source={source} fallback={fallback}>
+  return <>
     <div data-generative-ui className="my-3 min-w-0 text-[length:13px]/5">
       <Renderer response={source} library={generativeUiLibrary} onAction={act} onParseResult={setParsed} />
     </div>
@@ -45,5 +33,5 @@ export default function GenerativeUi({ source, fallback }: { source: string; fal
       <summary className="cursor-pointer focus-visible:bg-accent">Some parts could not be shown · View source</summary>
       {fallback}
     </details>}
-  </RenderBoundary>
+  </>
 }
