@@ -41,6 +41,8 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
   const rows: ActivityRow[] = []
   let nextDeadline: number | undefined
   const heldTasks = delegations.filter(task => delegationWait(task) === "held" || task.continuation === "stopped")
+  // A stopped child stays in view only while its parent waits to resume. Its run has the delegation's ID.
+  const settledTasks = new Set(delegations.filter(task => !task.compare && task.result !== undefined && task.continuation !== "held").map(task => task.id))
   const childIds = new Set(delegations.map(task => task.child.id))
   const heldQueue = new Set(queue.filter(item => item.state === "held").map(item => item.threadId))
   const queued = new Set(queue.map(item => item.threadId))
@@ -75,7 +77,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         roots.get(task.parentRunId) === roots.get(turn.id))
       const blockedTask = held.find(task => task.state === "uncertain" || (task.continuation === "held" && task.continuationError !== parentPauseReason))
       const stopped = Boolean(turn?.stopped || turn?.runState === "interrupted" || pausedTask)
-      const paused = stopped && pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
+      const paused = stopped && !(turn && settledTasks.has(turn.id)) && pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
       const uncertain = turn?.runState === "uncertain" || blockedTask?.state === "uncertain"
       const failed = turn?.error || turn?.runState === "failed"
       const heldFollowUp = source.queued?.held || heldQueue.has(source.id)
