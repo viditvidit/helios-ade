@@ -94,6 +94,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       observer.disconnect()
       if (pending.current !== undefined) cancelAnimationFrame(pending.current)
       if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current)
+      scrollFrame.current = undefined
     }
   }, [id, empty, expanded, historyLoading])
   useLayoutEffect(() => {

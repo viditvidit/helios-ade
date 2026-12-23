@@ -43,11 +43,10 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
       if (workspaceFor) startTransition(() => setVisible(entry.isIntersecting))
     })
     observer.observe(row.current)
-    return () => {
-      observer.disconnect()
-      closePreview()
-    }
+    return () => observer.disconnect()
   }, [workspaceFor, open])
+  // Close only on unmount: the observer above also reconnects when the card opens.
+  useEffect(() => () => closePreview(), [])
   // The card belongs to its row: close it as soon as the list (or page) scrolls.
   useEffect(() => {
     if (!open) return
