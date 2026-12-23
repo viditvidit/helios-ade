@@ -56,6 +56,15 @@ export function MessageOutline({ turns, partial, delegations, sourceChat, comput
     if (!target) return
     pauseAutoFollow()
     if (keyboard) target.focus({ preventScroll: true })
+    const box = target.getBoundingClientRect()
+    if (box.height === 0) {
+      const group = target.closest<HTMLElement>("[data-turn-group]") ?? target
+      group.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" })
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" })
+      })
+      return
+    }
     target.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" })
   }, [transcript, pauseAutoFollow])
 
@@ -79,12 +88,18 @@ export function MessageOutline({ turns, partial, delegations, sourceChat, comput
     let index = 0
     let previous: string | undefined
     let frame = 0
+    const messageTop = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      if (rect.height > 0) return rect.top
+      return (element.closest("[data-turn-group]") ?? element).getBoundingClientRect().top
+    }
     const update = () => {
       frame = 0
+      if (scroller.closest("[data-sidebar-animating]")) return
       const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3
       index = Math.min(index, Math.max(0, messages.length - 1))
-      while (index > 0 && messages[index].getBoundingClientRect().top > top) index--
-      while (index + 1 < messages.length && messages[index + 1].getBoundingClientRect().top <= top) index++
+      while (index > 0 && messageTop(messages[index]) > top) index--
+      while (index + 1 < messages.length && messageTop(messages[index + 1]) <= top) index++
       const current = messages[index]?.getAttribute("data-chat-prompt-id") ?? ids.split("\n")[0]
       if (current !== previous) {
         previous = current

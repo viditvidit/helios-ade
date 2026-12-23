@@ -39,7 +39,7 @@ import { MessageOutline } from "./Transcript/MessageOutline"
 import { replacesUnloadedTurn } from "@/shared/conversationHistory"
 import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
 import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendCompare, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
@@ -136,7 +136,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const approvals = useContext(PendingApprovals)
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
-  const { preferences, update: updatePreferences } = usePreferences()
+  const { preferences, update: updatePreferences } = useWorkspacePreferences()
   const historyPending = session.history === "none"
   const empty = !historyPending && session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "model">()
@@ -179,7 +179,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   }, [slot, isSideChat, session.id, session.parentThreadId])
   const conversationId = useId()
   const historyLoading = historyPending || Boolean(sourceLoading && !session.turns.length)
-  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
+  const { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -813,13 +813,13 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
   // The main chat scrolls beneath the floating header, so its top fade is solid behind the header and eases out below it.
   const underHeader = !splitPane && !sideChat && !expanded
-  const conversation = <div className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:start-0 data-fade-top:before:end-1.5 data-fade-top:before:top-0 data-fade-top:before:z-1 ${underHeader
+  const conversation = <div ref={container} className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:start-0 data-fade-top:before:end-1.5 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:transform-gpu ${underHeader
     ? "[--transcript-find-top:3rem] data-fade-top:before:h-[76px] data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:from-50% data-fade-top:before:to-transparent"
-    : "data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade"}`} data-fade-top={!atTop || undefined}>
+    : "data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade"}`}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
+    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
       const scroll = event.currentTarget
       const top = scroll.scrollTop
       events.onScroll(scroll, top)
@@ -875,7 +875,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     {!expanded && conversation}
     <div ref={footer} className={[
       "pointer-events-none absolute start-0 end-1.5 bottom-0 isolate z-2 pe-[calc(var(--quick-rail-inset,0px)-6px)]",
-      "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
+      "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background before:transform-gpu",
       "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>

@@ -1,6 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
-import { motion, useReducedMotion } from "motion/react"
-import { markClick, markMotion } from "./heliosMarkMotion"
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react"
 
 const shell = "M64 11C84 11 98 11 106 19C114 27 116 41 116 63C116 85 114 99 106 107C98 115 84 115 64 115C44 115 30 115 22 107C14 99 12 85 12 63C12 41 14 27 22 19C30 11 44 11 64 11Z"
 const blocks = [
@@ -13,15 +11,14 @@ const blocks = [
 
 export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0, decorative = false, monochrome = false, className }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number; decorative?: boolean; monochrome?: boolean; className?: string }) {
   const id = useId()
-  const reduceMotion = useReducedMotion()
   const [press, setPress] = useState(0)
   const previousTrigger = useRef(trigger)
   useEffect(() => {
     if (previousTrigger.current !== trigger) {
       previousTrigger.current = trigger
-      if (!reduceMotion) setPress(value => value + 1)
+      setPress(value => value + 1)
     }
-  }, [reduceMotion, trigger])
+  }, [trigger])
   // The loading animation runs only while the window is visible.
   const [hidden, setHidden] = useState(document.hidden)
   useEffect(() => {
@@ -31,11 +28,11 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
     document.addEventListener("visibilitychange", update)
     return () => document.removeEventListener("visibilitychange", update)
   }, [loading])
-  const mode = reduceMotion ? "idle" : press ? "click" : loading && !hidden ? "loading" : "idle"
+  const mode = press ? "click" : loading && !hidden ? "loading" : "idle"
   const fill = (name: string) => `url(#${id}-${name})`
 
-  const artwork = <svg key={`${mode}-${press}`} width={size} height={size}
-    style={{ ...(decorative ? { width: size, height: size } : {}), ...(monochrome ? { filter: "grayscale(1)", opacity: 0.65 } : {}) }} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
+  const artwork = <svg key={`${mode}-${press}`} data-helios-mark={mode} width={size} height={size}
+    style={{ contain: "strict", ...(decorative ? { width: size, height: size } : {}), ...(monochrome ? { filter: "grayscale(1)", opacity: 0.65 } : {}) }} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient id={`${id}-mark`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2=".16" y2="1" gradientTransform="translate(33 34) scale(62 60)">
           <stop offset="0" stopColor="var(--helios-mark-start)" /><stop offset=".52" stopColor="var(--helios-mark-middle)" /><stop offset="1" stopColor="var(--helios-mark-end)" />
@@ -55,37 +52,38 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
           <rect x={x + .38} y={y + .38} width={17.24} height={height - .76} />
         </clipPath>)}
       </defs>
-      <motion.g {...(mode === "click" ? markClick : {})} style={{ transformBox: "view-box", transformOrigin: "64px 64px" }}
-        onAnimationComplete={() => setPress(current => current === press ? 0 : current)}>
+      <g className="hm-shell" style={{ transformBox: "view-box", transformOrigin: "64px 64px" }}
+        onAnimationEnd={event => { if (event.target === event.currentTarget) setPress(current => current === press ? 0 : current) }}>
         {!cubesOnly && <>
           <ellipse cx="64" cy="111" rx="56" ry="13" fill={fill("shadow")} />
           <path d={shell} fill="#131313" transform="translate(0 1.6)" />
           <path d={shell} fill={fill("shell")} stroke={fill("shell-rim")} />
         </>}
         {blocks.map(({ x, y, height, order }) => {
-          const animation = markMotion(mode, order)
-          return <g key={order}>
+          const delay = mode === "loading" ? `${order * 0.26}s` : mode === "click" ? (order === 4 ? "0s" : "0.055s") : undefined
+          const delayStyle = delay ? ({ "--hm-delay": delay } as CSSProperties) : undefined
+          return <g key={order} style={delayStyle}>
             {!cubesOnly && <>
-              <motion.rect x={x} y={y + 3.2} width="18" height={height} fill="#0C0C0C" {...animation.shadow} />
+              <rect className="hm-shadow" x={x} y={y + 3.2} width="18" height={height} fill="#0C0C0C" opacity={0.34} />
               <rect x={x} y={y + 1.85} width="18" height={height} fill="#243F75" />
             </>}
-            <motion.g {...animation.face} style={{ transformBox: "view-box", transformOrigin: `${x + 9}px ${y + height / 2}px` }}>
-              <motion.rect x={x} y={y} width="18" height={height} fill={fill("mark")} stroke={cubesOnly ? undefined : fill("rim")} strokeWidth=".75" strokeLinejoin="round" {...animation.opacity} />
+            <g className="hm-face" style={{ transformBox: "view-box", transformOrigin: `${x + 9}px ${y + height / 2}px` }}>
+              <rect className="hm-opacity" x={x} y={y} width="18" height={height} fill={fill("mark")} stroke={cubesOnly ? undefined : fill("rim")} strokeWidth=".75" strokeLinejoin="round" />
               <g clipPath={fill(`clip-${order}`)}>
                 <g transform={`translate(${x + .38 - 48} ${y + .38 - 14})`}>
-                  <motion.rect width="44" height="54" fill={fill("sheen")} {...animation.sheen} />
+                  <rect className="hm-sheen" width="44" height="54" fill={fill("sheen")} opacity={0} />
                 </g>
               </g>
-            </motion.g>
+            </g>
           </g>
         })}
-      </motion.g>
+      </g>
     </svg>
 
   if (decorative) return artwork
   return <button type="button" className={`block shrink-0 rounded-sm border-0 bg-transparent p-0 [&>svg]:pointer-events-none [&>svg]:block ${className ?? ""}`} style={{ width: size, height: size }} aria-label="Animate Helios logo" aria-busy={loading || undefined}
     onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    onClick={() => { if (!reduceMotion) setPress(value => value + 1) }}>
+    onClick={() => { setPress(value => value + 1) }}>
     {artwork}
   </button>
 }

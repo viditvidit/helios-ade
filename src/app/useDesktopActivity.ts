@@ -20,7 +20,7 @@ export function pendingChatInput(projects: Project[], approvals: ReadonlyMap<str
   }).sort((a, b) => a.startedAt - b.startedAt)
 }
 
-export function useDesktopActivity(projects: Project[], pending: ReturnType<typeof pendingChatInput>, preferences: Preferences, working: ReadonlySet<string>, connecting: boolean, mac: boolean) {
+export function useDesktopActivity(projects: Project[], pending: ReturnType<typeof pendingChatInput>, preferences: Omit<Preferences, "sidebarVisible">, working: ReadonlySet<string>, connecting: boolean, mac: boolean) {
   const seen = useRef<{ requests: Set<string>; replies: Map<string, number> }>(undefined)
   const count = pending.length
   // Ask macOS once, on first launch, so the system prompt appears before a notification is wanted.

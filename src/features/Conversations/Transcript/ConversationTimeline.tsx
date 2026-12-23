@@ -7,7 +7,7 @@ import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import { recordedModelName } from "@/shared/recordedModel"
 import { participantLabel, participantDisplayLabel } from "@/shared/runtime"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { Fragment, memo, useContext, useId, useMemo, useState } from "react"
+import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useStableFn } from "./StableChatContexts"
 import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
@@ -307,13 +307,63 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
 export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, renderCompare, agent = "codex", monochrome = false, partial = false }: { turns: Turn[]; partial?: boolean; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; renderCompare?: (tasks: DelegationView[]) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   const stableEdit = useStableFn(editFrom)
   const stableReview = useStableFn(reviewChanges)
+  const sectionRef = useRef<HTMLElement>(null)
   turns = visibleTimelineTurns(turns, partial)
   const roots = responseTurnRoots(turns, delegations)
   const groups = conversationTurns(turns, roots)
   const lastGroup = new Map(groups.map(group => [roots.get(group[0].id), group]))
   const outstanding = delegations.filter(task => delegationWait(task))
+  const groupSignature = groups.map(segments => {
+    const response = segments.at(-1)!
+    const active = response.runState ? ["starting", "running"].includes(response.runState) :
+      running && response === turns.at(-1) && !response.finishedAt && !response.stopped && !response.error
+    return `${segments[0].id}:${active ? 1 : 0}`
+  }).join(",")
+  // Measure each settled turn once, then enable content-visibility:auto with its exact height so
+  // off-screen turns skip layout/paint/layerization without causing scroll-up jumps in WebKit.
+  useEffect(() => {
+    const section = sectionRef.current
+    if (!section) return
+    let frame = 0
+    let timer = 0
+    let retries = 0
+    const measureTurns = () => {
+      frame = requestAnimationFrame(() => {
+        const nodes = [...section.querySelectorAll<HTMLElement>("[data-turn-group]")]
+        const toVirtualize: [HTMLElement, number][] = []
+        let waitingLazy = false
+        for (const node of nodes) {
+          if (node.hasAttribute("data-turn-active")) {
+            if (node.hasAttribute("data-turn-virtual")) {
+              delete node.dataset.turnVirtual
+              node.style.removeProperty("contain-intrinsic-block-size")
+            }
+            continue
+          }
+          if (!node.hasAttribute("data-turn-virtual")) {
+            if (node.querySelector("[data-pending-gui]")) {
+              waitingLazy = true
+              continue
+            }
+            const height = Math.round(node.getBoundingClientRect().height)
+            if (height > 0) toVirtualize.push([node, height])
+          }
+        }
+        for (const [node, height] of toVirtualize) {
+          node.style.setProperty("contain-intrinsic-block-size", `auto ${height}px`)
+          node.dataset.turnVirtual = ""
+        }
+        if (waitingLazy && retries++ < 20) timer = window.setTimeout(measureTurns, 150)
+      })
+    }
+    timer = window.setTimeout(measureTurns, 150)
+    return () => {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(frame)
+    }
+  }, [groupSignature])
   return (
-    <section aria-label="Conversation" className="flex flex-col gap-5 in-data-[density=compact]:gap-4">
+    <section ref={sectionRef} aria-label="Conversation" className="flex flex-col gap-5 in-data-[density=compact]:gap-4">
       {groups.map((segments, index) => {
         const turn = segments[0]
         const response = segments.at(-1)!
@@ -336,7 +386,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
           (!response.runState || response.runState === "completed")
         const groupTasks = delegations.filter(task => segments.some(segment => segment.id === task.parentRunId))
         const compareTurn = !turn.modelId && groupTasks.some(task => task.compare)
-        return <div key={turn.id}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined} previousModelId={index > 0 ? groups[index - 1][0].modelId : undefined}
+        return <div key={turn.id} data-turn-group data-turn-active={active || waitingForChild || undefined} className="[contain:layout_style]"><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined} previousModelId={index > 0 ? groups[index - 1][0].modelId : undefined}
           models={models} delegatedTurnId={delegatedTurnId} active={active} latest={latest} waiting={waiting} waitingForChild={compareTurn ? false : waitingForChild} sending={Boolean(request?.sending)} complete={complete}
           status={status} delegationStatus={compareTurn ? undefined : delegationStatus} returnedTask={returnedTask} groupTasks={groupTasks} sourceChat={sourceChat} monochrome={monochrome}
           agent={agent} readAttachment={readAttachment} canEdit={Boolean(editFrom)} editFrom={stableEdit} reviewChanges={stableReview}

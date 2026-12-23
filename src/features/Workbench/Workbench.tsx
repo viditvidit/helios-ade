@@ -19,7 +19,7 @@ import { sameFileRoot } from "./projectRoots"
 import type { WorkingTree } from "./Git/projectGit"
 import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
 import { fileEditDraft, fileEditDirty, fileEditDirtyRevision, setFileEditDraft, subscribeFileEdits } from "./Files/fileEditDrafts"
 import { activeWorkbenchTab, addReferenceToChatDraft, appendToChatDraft, projectName, SessionTime, summaryOf, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
@@ -108,7 +108,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
   headerActions: ReactNode
 }) {
   const inherited = useWorkspaceAccess()
-  const { preferences, update } = usePreferences()
+  const { preferences, update } = useWorkspacePreferences()
   const visibleSideChats = sideChats.filter(chat => !preferences.archivedChats.includes(chat.id))
   const tabs = workbenchTabs(session, sideChats)
   const workingTree = trees[0]

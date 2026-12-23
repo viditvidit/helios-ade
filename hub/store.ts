@@ -10,6 +10,7 @@ import { activeRun } from "../src/shared/runtime.ts"
 import type { HubRunView } from "../src/shared/runtime.ts"
 import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
 import { summarizeThread, type ChatSummary } from "../src/shared/chatSummary.ts"
+import { isHeliosContextTitle, promptTitle } from "../src/shared/previewText.ts"
 import type { DelegationPolicy, HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
@@ -53,6 +54,7 @@ export class Store {
       PRAGMA user_version=1;`)
     OrchestrationStore.threadColumns(db)
     restoreSteerPositions(db, hash => this.artifact(hash))
+    this.repairContextTitles()
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "shown")) this.db.exec("ALTER TABLE imports ADD COLUMN shown INTEGER")
@@ -90,6 +92,30 @@ export class Store {
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
   close() { try { this.db.close() } finally { this.owner.close() } }
+
+  /** Clears native titles captured from Helios's injected prompt preamble and restores each affected chat's prompt title. */
+  private repairContextTitles() {
+    for (const row of this.db.prepare("SELECT turn_id,data FROM orchestration_turns WHERE json_extract(data,'$.nativeTitle') IS NOT NULL").all()) {
+      const data = JSON.parse(String(row.data)) as { nativeTitle?: string }
+      if (!data.nativeTitle || !isHeliosContextTitle(data.nativeTitle)) continue
+      delete data.nativeTitle
+      this.db.prepare("UPDATE orchestration_turns SET data=? WHERE turn_id=?").run(JSON.stringify(data), row.turn_id)
+    }
+    for (const row of this.db.prepare("SELECT id,data FROM threads WHERE json_extract(data,'$.titleRenamed') IS NULL").all()) {
+      const thread = JSON.parse(String(row.data)) as SavedThread
+      if (!isHeliosContextTitle(thread.title)) continue
+      const turns = this.db.prepare(`SELECT t.turn_id AS id, t.data, m.body AS prompt FROM orchestration_turns t
+        LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1
+        WHERE t.thread_id=? ORDER BY COALESCE(json_extract(t.data,'$.startedAt'),0), t.ordinal, t.turn_id`).all(row.id)
+        .map(item => ({ id: String(item.id), ...JSON.parse(String(item.data)) as { nativeTitle?: string; replacesTurnId?: string; attachments?: { name: string }[] }, prompt: String(item.prompt ?? "") }))
+      const validNative = [...turns].reverse().find(turn => turn.nativeTitle && !isHeliosContextTitle(turn.nativeTitle))?.nativeTitle
+      const first = turns.find(turn => !turns.some(later => later.replacesTurnId === turn.id)) ?? turns[0]
+      const fallback = thread.parentThreadId ? "Side chat" : "New session"
+      const title = validNative ?? (first ? promptTitle(first.prompt, first.attachments?.[0]?.name, fallback) : fallback)
+      if (!title || title === thread.title) continue
+      this.db.prepare("UPDATE threads SET data=?,title=? WHERE id=?").run(JSON.stringify({ ...thread, title }), title, row.id)
+    }
+  }
 
   transaction<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE")

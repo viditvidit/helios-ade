@@ -3,6 +3,7 @@ import { readdir, realpath } from "node:fs/promises"
 import { join, relative, isAbsolute } from "node:path"
 import { createHash } from "node:crypto"
 import type { ImportCandidate } from "../src/shared/imports.ts"
+import { isHeliosContextTitle } from "../src/shared/previewText.ts"
 
 export const sourceKey = (root: string, path: string) => createHash("sha256").update(relative(root, path)).digest("hex")
 export function internalSource(source: unknown) {
@@ -28,7 +29,10 @@ export async function codexIndex(root: string) {
         candidate: {
           key: sourceKey(root, String(row.rollout_path)), nativeId: String(row.id), directory: String(row.cwd),
           ...(row.attached_thread_parent_id ? { parentNativeId: String(row.attached_thread_parent_id) } : {}),
-          title: String(row.name || row.title || "Codex chat").slice(0, 120), updatedAt: Number(row.updated_at) * 1000,
+          title: (() => {
+            const raw = String(row.name || row.title || "")
+            return (raw && !isHeliosContextTitle(raw) ? raw : "Codex chat").slice(0, 120)
+          })(), updatedAt: Number(row.updated_at) * 1000,
           continuation: "history-only", gaps: [],
         } satisfies ImportCandidate,
       }))
