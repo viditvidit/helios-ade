@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ClipboardEvent, KeyboardEvent, PointerEvent, ReactNode, SyntheticEvent } from "react"
 import { createPortal } from "react-dom"
 import { CopyButton } from "@/components/CopyButton"
+import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ModelPicker } from "@/components/Models/ModelPicker"
@@ -17,12 +18,26 @@ export const AddToChat = createContext<((text: string) => void) | undefined>(und
 /** Where Ask opens its side chat: the models it can use, the chat's own model, and the side-chat creator. */
 export const AskInSideChat = createContext<{ models: readonly Model[]; defaultModelId?: string; ask: (modelId: string | undefined, prompt: string) => void } | undefined>(undefined)
 
+/** Opens the quote actions for a whole block of the surrounding reply or plan. */
+const QuoteBlock = createContext<((text: string, anchor: HTMLElement) => void) | undefined>(undefined)
+
+/** Quotes a block that is awkward or impossible to drag-select, such as a diagram. Renders nothing where the chat cannot take a quote. */
+export function QuoteButton({ text, content }: { text: string; content: "code" | "diagram" | "preview" | "table" }) {
+  const quote = useContext(QuoteBlock)
+  if (!quote) return null
+  const label = `Ask about this ${content}`
+  return <IconButton label={label} title={label} size="icon-xs" data-quote-button aria-haspopup="true"
+    className="cursor-pointer text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-accent"
+    onClick={event => quote(text, event.currentTarget)}><Icon icon={BubbleChatQuestionIcon} /></IconButton>
+}
+
 const quoteLimit = 6000
 // The composer shows this token as a pill and the prompt carries the quoted text.
 const quoteToken = (text: string) => `@quote:${JSON.stringify(text.length > quoteLimit ? `${text.slice(0, quoteLimit)}…` : text)}`
 
 // The actions and their model list render in portals, but React still bubbles their events to the text; those must not reread the selection.
-const fromActions = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest("[data-selection-actions],[data-radix-popper-content-wrapper]"))
+// Neither must a quote button, which opens the actions itself.
+const fromActions = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest("[data-selection-actions],[data-quote-button],[data-radix-popper-content-wrapper]"))
 
 /** Copies selected equations as LaTeX. Selections without one keep the browser's own copy. */
 function copyLatex(event: ClipboardEvent) {
@@ -36,7 +51,7 @@ function copyLatex(event: ClipboardEvent) {
 }
 
 type ContextValue = NonNullable<React.ContextType<typeof AskInSideChat>>
-// A text selection anchors to its range. A clicked equation anchors to its element and offers its LaTeX to copy.
+// A text selection anchors to its range. A clicked equation or quote button anchors to its element, and an equation offers its LaTeX to copy.
 type Pick = { text: string; anchor: Range | HTMLElement; latex?: string }
 
 /**
@@ -50,6 +65,7 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   const [pick, setPick] = useState<Pick>()
   const pendingPointer = useRef<() => void>(undefined)
   const close = useCallback(() => setPick(undefined), [])
+  const quoteBlock = useCallback((text: string, anchor: HTMLElement) => setPick({ text, anchor }), [])
 
   useEffect(() => () => { pendingPointer.current?.() }, [])
 
@@ -100,7 +116,7 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   }
 
   return <div ref={root} className={cn("select-text [&_[data-math]]:cursor-pointer [&_[data-math]]:rounded-sm [&_[data-math]:hover]:bg-muted/50", className)} onCopy={copyLatex} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
-    {children}
+    <QuoteBlock.Provider value={quoteBlock}>{children}</QuoteBlock.Provider>
     {pick && <SelectionActions pick={pick} close={close} ask={asking} add={(question, modelId) => {
       const quote = quoteToken(pick.text)
       const text = question ? `${quote} ${question}` : quote
@@ -118,6 +134,7 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
   const [question, setQuestion] = useState("")
   const [anchor, setAnchor] = useState<DOMRect>()
   const input = useRef<HTMLInputElement>(null)
+  const first = useRef<HTMLButtonElement>(null)
   const askModelId = usePreference(state => state.preferences.askModelId)
   const choices = ask?.models ?? []
   const preferred = [askModelId, ask?.defaultModelId].find(id => id && choices.some(model => model.id === id))
@@ -140,6 +157,13 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
     if (asking) input.current?.focus()
   }, [asking])
 
+  // A quote button hands keyboard focus to the actions, and Escape returns it.
+  const button = pick.anchor instanceof HTMLButtonElement ? pick.anchor : undefined
+  const placed = Boolean(anchor)
+  useEffect(() => {
+    if (button && placed) first.current?.focus({ preventScroll: true })
+  }, [button, placed])
+
   // Typing a question moves focus out of the text, which is expected; otherwise a new selection or click dismisses the actions.
   useEffect(() => {
     if (sticky) {
@@ -155,6 +179,7 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
         event.preventDefault()
         event.stopPropagation()
         close()
+        button?.focus({ preventScroll: true })
       }
       document.addEventListener("pointerdown", outside, true)
       document.addEventListener("keydown", keys, true)
@@ -163,7 +188,7 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
     const dismiss = () => { const selection = window.getSelection(); if (!selection || selection.isCollapsed) close() }
     document.addEventListener("selectionchange", dismiss)
     return () => document.removeEventListener("selectionchange", dismiss)
-  }, [sticky, close])
+  }, [sticky, close, button])
 
   if (!anchor || (!anchor.width && !anchor.height)) return null
   const width = asking ? (ask ? 420 : 320) : pick.latex ? 250 : 220
@@ -188,7 +213,7 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
         <Button type="submit" size="icon-xs" aria-label="Add selection with question" title="Add with question"><Icon icon={ArrowUp02Icon} /></Button>
       </form> : <>
         {pick.latex && <CopyButton text={pick.latex} content="LaTeX" />}
-        <Button type="button" size="xs" variant="ghost" onClick={() => add()}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>
+        <Button ref={first} type="button" size="xs" variant="ghost" onClick={() => add()}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>
         <Button type="button" size="xs" variant="ghost" onClick={() => setAsking(true)}><Icon icon={BubbleChatQuestionIcon} />Ask</Button>
       </>}
     </div>, document.body)

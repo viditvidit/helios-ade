@@ -5,6 +5,7 @@ import { IconButton } from "@/components/IconButton"
 import { sanitizeStaticHtml, StaticHtmlFrame } from "@/components/StaticHtmlFrame"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
+import { QuoteButton } from "../Selection/SelectionToChat"
 import { CodeSource } from "./MessageCode"
 
 export type StaticPreviewKind = "html" | "svg"
@@ -126,11 +127,11 @@ function StaticPreviewCard({ source, kind, title, views }: {
     <section data-message-code aria-label={`${heading} (static preview)`} className="@container my-2 min-w-0 overflow-hidden rounded-xl border border-border/30 bg-card">
       <div className={`${toolbar} ${focus} border-b border-border/30 py-1 ps-3 pe-1.5`}>
         <span className="min-w-0 flex-1 basis-20 truncate text-xs text-muted-foreground" title={heading}>{heading}</span>
-        {controls(<DialogTrigger asChild>
+        {controls(<><QuoteButton text={source} content="preview" /><DialogTrigger asChild>
           <IconButton size="icon-xs" label="Expand preview" title="Expand preview" className="text-muted-foreground hover:text-foreground">
             <Icon icon={ArrowExpand01Icon} />
           </IconButton>
-        </DialogTrigger>)}
+        </DialogTrigger></>)}
       </div>
       <div ref={viewport} style={{ height }}>
         <PreviewViewport {...preview} />

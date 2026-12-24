@@ -7,6 +7,7 @@ import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { guessCodeLanguage, highlightCode } from "@/shared/highlightCode"
 import { staticPreviewFences } from "@/shared/staticPreview"
 import { GenerativeUiReply, generativeUiFences } from "../GenerativeUi/send"
+import { QuoteButton } from "../Selection/SelectionToChat"
 
 const GenerativeUi = lazy(() => import("../GenerativeUi/GenerativeUi"))
 const StaticPreview = lazy(() => import("./StaticPreview"))
@@ -77,11 +78,15 @@ export function CodeSource({ text, language, fillHeight }: { text: string; langu
 
 function CodeBlock({ text, language }: { text: string; language?: string }) {
   const code = <CodeSource text={text} language={language} />
+  const diagram = language?.toLowerCase() === "mermaid"
   return <div data-message-code className="my-2 min-w-0 rounded-md border border-border/30 bg-muted">
     <div className="flex items-center justify-between gap-2 px-2 pt-1">
       <span className="min-w-0 truncate text-xs text-muted-foreground">{language || "Code"}</span>
-      <CopyButton text={text} content="code" />
+      <span className="flex shrink-0 items-center gap-1">
+        <QuoteButton text={text} content={diagram ? "diagram" : "code"} />
+        <CopyButton text={text} content="code" />
+      </span>
     </div>
-    {language?.toLowerCase() === "mermaid" ? <MermaidDiagram source={text} fallback={code} /> : code}
+    {diagram ? <MermaidDiagram source={text} fallback={code} /> : code}
   </div>
 }
