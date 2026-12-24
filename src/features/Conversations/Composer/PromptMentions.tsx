@@ -125,10 +125,11 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       const end = saved?.value === value ? saved.end : start
       const before = value.slice(0, start), after = value.slice(end)
       const prefix = before && !/\s$/.test(before) ? " " : ""
-      const suffix = after && !/^\s/.test(after) && !/\s$/.test(text) ? " " : ""
-      const inserted = prefix + text + suffix
+      // The caret goes after one space. WebKit moves a caret placed directly after a trailing mention in front of it.
+      const spaced = /^[^\S\n]/.test(after)
+      const inserted = prefix + text + (spaced || /\s$/.test(text) ? "" : " ")
       event.preventDefault()
-      nextCaret.current = start + inserted.length
+      nextCaret.current = start + inserted.length + Number(spaced)
       editor.focus({ preventScroll: true })
       change(before + inserted + after)
     }

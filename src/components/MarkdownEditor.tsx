@@ -34,6 +34,8 @@ function editorText(root: Node, tokenRange?: (start: number, end: number) => voi
     if (node instanceof HTMLElement && node.hasAttribute("data-token")) {
       if (afterBlock) text += "\n"
       const token = node.dataset.token!
+      // Mentions are only recognized after whitespace. Keep one whole when typing against its leading edge.
+      if (/\S$/.test(text)) text += " "
       tokenRange?.(offset + text.length, offset + text.length + token.length)
       text += token
       tokenEnd = text.length
@@ -80,11 +82,18 @@ function editorSelection(editor: HTMLElement) {
   return { caret: beforeCaret.length, beforeCaret, selection, lastToken }
 }
 
-// Home, clicks and native word movement can land before a list marker.
-function keepCaretAfterMarker(editor: HTMLElement) {
+// Home, clicks and native word movement can land before a list marker, and a click can land inside a mention.
+function keepCaretInText(editor: HTMLElement) {
   const selection = window.getSelection()
   const node = selection?.focusNode
   if (!selection?.isCollapsed || !node || !editor.contains(node)) return
+  const mention = (node instanceof Element ? node : node.parentElement)?.closest("[data-token]")
+  if (mention && editor.contains(mention)) {
+    const text = mention.nextSibling
+    if (text instanceof Text) selection.collapse(text, Number(text.data.startsWith(" ")))
+    else selection.setPosition(mention.parentNode, Array.from(mention.parentNode!.childNodes).indexOf(mention) + 1)
+    return
+  }
   const offset = selection.focusOffset
   const next = node instanceof Text ? (offset === node.length ? node.nextSibling : null) : node.childNodes[offset]
   if (!(next instanceof HTMLElement && next.hasAttribute("data-list-marker"))) return
@@ -234,6 +243,8 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       const host = previous?.mention.token === mention.token ? previous.host : document.createElement("span")
       host.dataset.token = mention.token
       host.contentEditable = "false"
+      // Without text before it on the line, WebKit draws a leading caret inside the mention.
+      if (mention.start === 0 || value[mention.start - 1] === "\n") nodes.push(composerCaret())
       nodes.push(host)
       mentions.push({ host, mention })
       offset = mention.start + mention.token.length
@@ -284,7 +295,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
     if (!editor || document.activeElement !== editor || composing.current) return
-    keepCaretAfterMarker(editor)
+    keepCaretInText(editor)
     reportSelection(editor)
   })
   useEffect(() => {
@@ -296,7 +307,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (readOnly || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-    keepCaretAfterMarker(event.currentTarget)
+    keepCaretInText(event.currentTarget)
     const modified = (event.ctrlKey || event.metaKey) && !event.altKey
     const key = event.key.toLowerCase()
     if (modified && (key === "z" || key === "y")) {
@@ -446,7 +457,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       ? arrow === "ArrowUp" || arrow === "ArrowLeft" ? "backward" : "forward"
       : arrow === "ArrowLeft" ? "left" : "right"
     selection.modify(modifiers?.shiftKey ? "extend" : "move", direction, granularity)
-    keepCaretAfterMarker(editor)
+    keepCaretInText(editor)
   }
 
   function leaveCode(editor: HTMLDivElement, arrow: ArrowKey) {
@@ -613,6 +624,12 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       setInputRepair(count => count + 1)
       return
     }
+    if (event && text === value) {
+      // The edit removed only a separator the source keeps. Restore it on screen.
+      nextCaret.current = editorSelection(editor)?.caret ?? value.length
+      setInputRepair(count => count + 1)
+      return
+    }
     if (text !== value) editKind.current = event?.inputType === "insertText" ? "typing" : "edit"
     reportSelection(editor)
     change(text)
@@ -639,7 +656,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       onCompositionEnd={event => { composing.current = false; input(event.currentTarget) }}
       onPointerDown={() => { history.current.lastTyping = 0 }}
       onKeyDown={keyDown}
-      onKeyUp={event => { if (!composing.current) keepCaretAfterMarker(event.currentTarget) }}
+      onKeyUp={event => { if (!composing.current) keepCaretInText(event.currentTarget) }}
       onBlur={onBlur}
       onPaste={event => {
         event.preventDefault()
