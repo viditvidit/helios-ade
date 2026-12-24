@@ -770,7 +770,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   function floating(conversation: ReactNode) {
     if (!compact || !slot) return null
     return createPortal(<div data-browser-overlay={expanded || undefined} className={expanded
-      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-footer-height:0px] [--conversation-bottom-fade:16px]"
+      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-bottom-fade:16px]"
       : "flex min-h-0 flex-col gap-1.5"}>
       <Button data-browser-overlay type="button" size="xs" variant={expanded ? "ghost" : "outline"}
         className={expanded ? "pointer-events-auto m-1.5 shrink-0 self-end" : "pointer-events-auto me-1 shrink-0 self-end rounded-full bg-card shadow-sm"}
@@ -785,7 +785,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     </div>, slot, "full-view-composer")
   }
 
-  if (empty) return <div data-chat-workspace data-chat-id={session.id} onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
+  if (empty) return <div data-chat-workspace data-chat-id={session.id} data-quick-inset onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
     {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
@@ -820,7 +820,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
+    <div data-workspace-focus data-focus-default data-quick-inset className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
       const scroll = event.currentTarget
       const top = scroll.scrollTop
       events.onScroll(scroll, top)
@@ -871,16 +871,16 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       </div>
     </div>
     </div>
-  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-bottom-fade:60px]">
     {floating(conversation)}
     {!expanded && conversation}
-    <div ref={footer} className={[
+    <div ref={footer} data-quick-inset className={[
       "pointer-events-none absolute start-0 end-1.5 bottom-0 isolate z-2 pe-[calc(var(--quick-rail-inset,0px)-6px)]",
       "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background before:transform-gpu",
       "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
-    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
+    <div data-quick-inset className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
       <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}

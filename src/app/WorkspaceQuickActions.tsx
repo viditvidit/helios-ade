@@ -25,8 +25,9 @@ const railHidden = "@min-[75rem]/main:hidden"
 /**
  * For the `main` container: while the rail shows, the primary chat's transcript and composer inset by the rail
  * (196px + 16px edge + 16px gap) and center beside it; the scroller itself keeps its scrollbar at the pane edge.
+ * Targeted directly at `[data-quick-inset]` with a non-inherited `@property` so toggling never walks transcript descendants.
  */
-export const quickRailInset = "@min-[75rem]/main:[&_[data-chat-pane=primary]]:[--quick-rail-inset:228px]"
+export const quickRailInset = "@min-[75rem]/main:[&_[data-chat-pane=primary]_[data-quick-inset]]:[--quick-rail-inset:228px]"
 
 const rowClass = "flex h-[30px] w-full min-w-0 shrink-0 items-center gap-2 rounded-lg px-2 text-left text-[length:13px] outline-none [&_svg]:shrink-0"
 const railRow = `${rowClass} text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:text-foreground aria-pressed:text-foreground`

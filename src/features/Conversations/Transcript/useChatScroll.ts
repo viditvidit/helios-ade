@@ -52,38 +52,51 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
   }
   useLayoutEffect(() => {
     const scroll = scroller.current, content = transcript.current, dock = footer.current
-    const thread = dock?.parentElement
-    if (!scroll || !content || (!expanded && (!dock || !thread))) return
+    if (!scroll || !content || (!expanded && !dock)) return
     const saved = savedScrollPositions.get(id)
     following.current = saved ? saved.following : true
     setUnread(false)
     restoreTop.current = saved && !saved.following ? saved.scrollTop : undefined
     let lastFooterHeight: number | undefined
-    const follow = () => {
-      if (following.current && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 0.5) {
-        scroll.scrollTop = scroll.scrollHeight
+    const applyFooterHeight = (height: number) => {
+      const px = `${height}px`
+      if (height !== lastFooterHeight) {
+        lastFooterHeight = height
+        scroll.style.setProperty("--conversation-footer-height", px)
+        content.style.setProperty("--conversation-footer-height", px)
       }
-      lastTop.current = scroll.scrollTop
-      lastScrollHeight.current = scroll.scrollHeight
-      const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
-      setAtLatest(current => current === bottom ? current : bottom)
-      if (bottom) setUnread(false)
-      syncTopFade(scroll.scrollTop <= 1)
+      const outline = container.current?.querySelector<HTMLElement>("[data-message-outline]")
+      if (outline && outline.style.getPropertyValue("--conversation-footer-height") !== px) {
+        outline.style.setProperty("--conversation-footer-height", px)
+      }
     }
-    const measure = () => {
-      if (dock && thread && !expanded) {
-        const height = dock.offsetHeight
-        if (height !== lastFooterHeight) {
-          lastFooterHeight = height
-          thread.style.setProperty("--conversation-footer-height", `${height}px`)
+    const measure = (entries?: ResizeObserverEntry[]) => {
+      if (dock && !expanded) {
+        const dockEntry = entries?.find(entry => entry.target === dock)
+        if (!entries || dockEntry) {
+          applyFooterHeight(Math.round(dockEntry?.borderBoxSize?.[0]?.blockSize ?? dock.offsetHeight))
+        } else if (lastFooterHeight !== undefined) {
+          applyFooterHeight(lastFooterHeight)
         }
       }
-      const top = restoreTop.current
-      if (top !== undefined && (!historyLoading || scroll.scrollHeight - scroll.clientHeight >= top)) {
+      const height = scroll.scrollHeight
+      const client = scroll.clientHeight
+      let top = scroll.scrollTop
+      const pendingTop = restoreTop.current
+      if (pendingTop !== undefined && (!historyLoading || height - client >= pendingTop)) {
         restoreTop.current = undefined
+        top = Math.min(pendingTop, Math.max(0, height - client))
         scroll.scrollTop = top
+      } else if (following.current && height - top - client > 0.5) {
+        scroll.scrollTop = height
+        top = Math.max(0, height - client)
       }
-      follow()
+      lastTop.current = top
+      lastScrollHeight.current = height
+      const bottom = height - top - client < 24
+      setAtLatest(current => current === bottom ? current : bottom)
+      if (bottom) setUnread(false)
+      syncTopFade(top <= 1)
     }
     measure()
     const observer = new ResizeObserver(measure)

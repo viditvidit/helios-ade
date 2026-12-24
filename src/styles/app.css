@@ -7,10 +7,22 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Keep the scrollbar thumb color non-inherited so toggling scroll/hover never recalculates descendant styles. */
+/* Keep layout/scroll custom properties non-inherited so toggling the rail, scrollbar, or footer never recalculates descendant styles. */
 @property --scrollbar-thumb {
   syntax: "*";
   inherits: false;
+}
+
+@property --quick-rail-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --conversation-footer-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 @utility transcript-fade {
