@@ -1,6 +1,8 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { remarkReply } from "./remarkReply"
+import { QuoteButton } from "../Selection/SelectionToChat"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
+import { CopyButton } from "@/components/CopyButton"
 import { WebLink } from "@/components/WebLink"
 import { Children, createContext, lazy, memo, Suspense, useContext, useMemo } from "react"
 import type { ComponentProps, ComponentType, ReactNode } from "react"
@@ -212,6 +214,17 @@ const markdownComponents: Components = {
   a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
   pre: MarkdownCodeBlock,
+  table: ({ node, ...props }) => {
+    const markdown = node?.properties["data-markdown"]
+    if (typeof markdown !== "string") return <table {...props} />
+    return <div className="group/table relative first:[&>table]:mt-0! last:[&>table]:mb-0!">
+      <table {...props} />
+      <span className="absolute end-1 top-1 flex rounded-md bg-background/80 opacity-0 group-hover/table:opacity-100 focus-within:opacity-100">
+        <QuoteButton text={markdown} content="table" />
+        <CopyButton text={markdown} content="table" />
+      </span>
+    </div>
+  },
   span: ({ node, ...props }) => {
     const raw = node?.properties["data-latex"]
     return typeof raw === "string" ? <Suspense fallback={<span data-pending-gui>{raw}</span>}><MathFormula raw={raw} /></Suspense> : <span {...props} />

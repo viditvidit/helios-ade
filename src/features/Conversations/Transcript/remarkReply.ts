@@ -1,5 +1,6 @@
 import { markdownLineEnding, markdownSpace } from "micromark-util-character"
 import type { Construct, State } from "micromark-util-types"
+import type { Nodes, Root } from "mdast"
 import type { Plugin } from "unified"
 import type {} from "remark-parse"
 import { staticPreviewFences } from "@/shared/staticPreview"
@@ -95,7 +96,15 @@ const formula = (block: boolean): Construct => ({
 const text = formula(false)
 const display = formula(true)
 
-export const remarkReply: Plugin = function () {
+/** Keeps each table's Markdown beside it, without the indent or quote markers of a surrounding block, so it can be copied. */
+function tableSources(node: Nodes, markdown: string) {
+  if (node.type === "table" && node.position) {
+    const source = markdown.slice(node.position.start.offset, node.position.end.offset).replace(/^[ \t>]+/gm, "")
+    node.data = { ...node.data, hProperties: { "data-markdown": source } }
+  } else if ("children" in node) for (const child of node.children) tableSources(child, markdown)
+}
+
+export const remarkReply: Plugin<[], Root> = function () {
   const data = this.data()
   data.micromarkExtensions ??= []
   data.micromarkExtensions.push({
@@ -119,4 +128,5 @@ export const remarkReply: Plugin = function () {
     },
     exit: { latexFormula(token) { this.exit(token) } },
   })
+  return (tree, file) => tableSources(tree, String(file))
 }
