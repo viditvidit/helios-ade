@@ -19,7 +19,7 @@ export default memo(function MathFormula({ raw }: { raw: string }) {
     if (!display) return equation
     return <span className="group/math relative my-2 block">
       {equation}
-      <span className="absolute end-0 top-0 rounded-md bg-background/80 opacity-0 group-hover/math:opacity-100 focus-within:opacity-100">
+      <span className="absolute end-0 top-0 opacity-0 group-hover/math:opacity-100 focus-within:opacity-100">
         <CopyButton text={tex} content="LaTeX" />
       </span>
     </span>

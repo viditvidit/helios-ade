@@ -217,9 +217,9 @@ const markdownComponents: Components = {
   table: ({ node, ...props }) => {
     const markdown = node?.properties["data-markdown"]
     if (typeof markdown !== "string") return <table {...props} />
-    return <div className="group/table relative first:[&>table]:mt-0! last:[&>table]:mb-0!">
+    return <div className="group/table relative first:[&>table]:mt-0! last:[&>table]:mb-0! [&_th:last-child]:pe-14!">
       <table {...props} />
-      <span className="absolute end-1 top-1 flex rounded-md bg-background/80 opacity-0 group-hover/table:opacity-100 focus-within:opacity-100">
+      <span className="absolute end-1 top-1 flex opacity-0 group-hover/table:opacity-100 focus-within:opacity-100">
         <QuoteButton text={markdown} content="table" />
         <CopyButton text={markdown} content="table" />
       </span>
