@@ -18,7 +18,7 @@ To check whether two checkouts agree, ask the agent to compare them. It can insp
 
 ## Run independent work
 
-To hand out several tasks, put a command for each in one message, such as `/delegate @model:… the API, and /delegate @model:… the settings page`. The current agent starts them in parallel, writes each agent its own task, and handles the rest of the message itself.
+To hand out several tasks, put a command for each in one message, such as `/delegate @model:… the API, and /delegate @model:… the settings page`. The current agent starts them in parallel, writes each agent its own task, and handles the rest of the message itself. To have both work on one task, say so, for example `work on this with /delegate @model:…, I want both of you on it`.
 
 Build delegations use a separate Git worktree by default. Helios creates a branch from the selected checkout's current commit, leaves uncommitted files in the source checkout, and retains the worktree for inspection and Git integration. Ask the agent to use the shared checkout when the task needs those uncommitted files. The parent and its delegated chats can work concurrently; a queued card explains when a checkout operation or conflicting work is blocking it.
 

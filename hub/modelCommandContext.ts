@@ -33,7 +33,7 @@ export function modelCommandContext(prompt: string, models: readonly CatalogMode
   return [
     "The user's message has these Helios commands. Make each call yourself, all before waiting for any result, and give each agent only its own part of the message. If the user means an earlier delegated chat, continue it with continueTaskId.",
     ...lines,
-    used.has("delegate") && "Leave each /delegate part to its agent and do the rest of the message yourself.",
+    used.has("delegate") && "Leave each /delegate part to its agent and do the rest of the message yourself. If the user wants you and that agent on the same task, work on it too, and tell the agent how you are splitting it so your changes don't overlap.",
     used.has("consult") && "For /consult, ask the user's question and form your own view while the answers are pending. Then give each model's answer attributed by name, followed by your view.",
     used.has("review") && "For /review, ask for findings ranked by severity with file references, on the scope the user gave or otherwise the uncommitted changes in this checkout. Relay the review; add your own only if the user asks for it.",
   ].filter(Boolean).join("\n")
