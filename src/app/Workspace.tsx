@@ -219,7 +219,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     if (hasSplit || !sidePane || !panel) return
     const pixels = width ?? DEFAULT_WORKBENCH_WIDTH
     // The group adopts the open pane's size limits in a nested render after this effect. A microtask runs once it has,
-    // and still before paint, so the chat is laid out and painted only at its final width.
+    // and still before paint, so the pane never shows at its minimum width first.
     let current = true
     queueMicrotask(() => {
       if (!current || chatGroup.current?.getLayout()?.context === undefined) return
