@@ -289,10 +289,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const primaryLeads = split?.side !== "left"
   const dragRegion = header.nativeOverlay || undefined
   const splitHeader = (pane: ChatPane, leading: boolean) => split && !fullView && <header
-    className={`absolute inset-x-0 top-0 z-30 flex h-[44px] min-w-0 items-center gap-1.5 pe-3 select-none ${leading && header.navigation ? "" : "ps-3"}`}
+    className="absolute inset-x-0 top-0 z-30 flex h-[44px] min-w-0 items-center gap-1.5 pe-3 select-none"
     data-tauri-drag-region={dragRegion}>
     {leading && header.navigation}
-    <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">{split.tabs[pane]}</div>
+    <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain first:ms-3 [scrollbar-width:none]">{split.tabs[pane]}</div>
     {leading && split.swap}
     <div className="flex-1 self-stretch" data-tauri-drag-region={dragRegion} />
     {!leading && split.actions}

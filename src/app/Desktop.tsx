@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
-import { useAnimatedPane } from "./useAnimatedPane"
+import { usePanelRef } from "react-resizable-panels"
 import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
 import { useChatHistory } from "./useChatHistory"
@@ -135,20 +135,26 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
 }) {
   const sidebar = usePreference(state => state.preferences.sidebarVisible)
   const updatePreferences = usePreference(state => state.update)
-  const collapseSidebar = useCallback(() => updatePreferences({ sidebarVisible: false }), [updatePreferences])
-  // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
-  const sidebarPane = useAnimatedPane(sidebar, 256, 180, { onCollapse: collapseSidebar, onCommit: onCommitWidth })
+  const sidebarPanel = usePanelRef()
+  const sidebarWidth = useRef(256)
+  useLayoutEffect(() => {
+    sidebarPanel.current?.resize(sidebar ? sidebarWidth.current : 0)
+  }, [sidebar, sidebarPanel])
+
   return <ResizableGroup orientation="horizontal"
     className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}
     onLayoutChanged={(_layout, { isUserInteraction }) => {
       if (!isUserInteraction) return
-      const pixels = sidebarPane.panelRef.current?.getSize().inPixels ?? 0
-      if (pixels >= 180) sidebarPane.commit(pixels)
+      const pixels = sidebarPanel.current?.getSize().inPixels ?? 0
+      if (pixels >= 180) onCommitWidth(pixels)
     }}>
-    <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPane.panelRef} defaultSize={sidebar ? "256px" : 0} minSize={sidebarPane.minSize} maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
-      onResize={sidebarPane.onResize}>
-      {/* Keep a fixed width while animating or collapsed so rows clip smoothly instead of reflowing every frame. */}
-      <div ref={sidebarPane.contentRef} className="h-full w-full min-w-0 shrink-0 [contain:layout_style] transition-opacity duration-180 ease-out motion-reduce:transition-none"
+    <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPanel} defaultSize={256} minSize={180} maxSize="36%" collapsible groupResizeBehavior="preserve-pixel-size"
+      onResize={({ inPixels }) => {
+        if (sidebar && inPixels === 0) updatePreferences({ sidebarVisible: false })
+        else if (inPixels >= 180) sidebarWidth.current = inPixels
+      }}>
+      {/* Keep the list mounted at its usual width while collapsed. */}
+      <div className={`h-full [contain:layout_style] ${sidebar ? "w-full" : "invisible w-(--sidebar-width,256px)"}`}
         inert={!sidebar}>
         {sidebarContent}
       </div>

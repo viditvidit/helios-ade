@@ -36,6 +36,7 @@ import { ScratchpadsSection } from "./Scratchpads/ScratchpadsSection"
 import type { ProjectScratchpadsStore } from "./Scratchpads/useProjectScratchpads"
 
 const GitHubPane = lazy(() => import("./GitHub/GitHubPane"))
+const tabTriggerClass = "min-w-0 flex-1 justify-start rounded-xl px-1.5 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
 
 function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratchpadsStore) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
@@ -394,7 +395,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
 
   const tabStrip = <>
     <div ref={heading} data-slot="workbench-header"
-      className="flex min-h-(--header-height) min-w-0 items-center overflow-x-auto overscroll-x-contain scroll-ps-2 ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)]">
+      className="flex min-h-(--header-height) min-w-0 items-center overflow-x-auto overscroll-x-contain scroll-ps-[7px] ps-[7px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)]">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
         className="shrink-0 gap-1 py-[3px]">
         {tabs.map((tab) => {
@@ -412,13 +413,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted data-[counts]:max-w-none" data-slot="workbench-tab" data-active={active === tab.id || undefined} data-counts={tab.id === "changes" || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
               onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
-              <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+              <TabsTrigger className={tabTriggerClass}
                 value={tab.id} title={title} aria-description={working ? "Working" : undefined} aria-keyshortcuts="Delete"
                 onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
                 {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <Icon icon={icon} size={14} />}
                 <span className="truncate">{title}</span>
               </TabsTrigger>
-            </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+            </ThreadMenu> : <TabsTrigger className={tabTriggerClass}
               value={tab.id} title={dirty ? `${title} · Unsaved` : title} aria-description={working ? "Working" : tab.kind === "file" ? [dirty ? "Unsaved changes" : undefined, [tab.directory?.replace(/\/$/, "") ?? tab.root?.directory, tab.path].filter(Boolean).join("/")].filter(Boolean).join(". ") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
@@ -432,7 +433,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
               className="shrink-0 text-muted-foreground" label={`Delete ${title}`} title="Delete side chat" size="icon-xs"
               onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={13} /></IconButton>}
-            {active === tab.id && <IconButton className="me-0.5 shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
+            {active === tab.id && <IconButton className="shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
               onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
         })}
