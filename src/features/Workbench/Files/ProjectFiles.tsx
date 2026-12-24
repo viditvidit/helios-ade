@@ -28,7 +28,7 @@ import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./Proj
 import { ChatImage, isImagePath } from "@/features/Conversations"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
 import { isNotebookPath } from "./notebook"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import { CopyButton } from "@/components/CopyButton"
 import { staticPreviewCsp } from "@/shared/staticPreview"
 import { fileEditDirty, fileEditDraft, setFileEditDraft } from "./fileEditDrafts"
@@ -51,8 +51,8 @@ export const ProjectFile = memo(function ProjectFile({ tabId, active, directory,
 }) {
   const openRelative = useCallback((nextPath: string, nextFragment?: string) => openFile(nextPath, nextFragment, tabDirectory, tabRoot), [openFile, tabDirectory, tabRoot])
   const access = useWorkspaceAccess()
-  const { dark, preferences } = usePreferences()
-  const defaultEdit = preferences.fileOpenMode === "edit"
+  const dark = usePreference(state => state.dark)
+  const defaultEdit = usePreference(state => state.preferences.fileOpenMode === "edit")
   const delimiter = /\.csv$/i.test(path) ? "," : /\.tsv$/i.test(path) ? "\t" : undefined
   const [explicitEditing, setExplicitEditing] = useState(() => !delimiter && !defaultEdit && !!fileEditDraft(tabId))
   const [editUnsupportedKey, setEditUnsupportedKey] = useState<string>()

@@ -10,7 +10,7 @@ import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDispla
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { MessageFiles } from "./Transcript/MessageText"
@@ -118,7 +118,7 @@ type Props = {
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -892,4 +892,4 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     {compact ? null : composer}
     </div>
   </div>
-}
+})

@@ -30,13 +30,13 @@ import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
-import { usePreference, useWorkspacePreferences } from "@/shared/PreferencesProvider"
+import { usePreference, useReadPreferences, useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
 import { SettingsPage, ThemeSheet, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { Dispatch, ReactNode, SetStateAction } from "react"
+import type { Dispatch, ReactNode, Ref, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, prColor, prIcons, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
 import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
 import { localPorts, RunMenu, watchNewPort, type ProjectScript } from "@/features/Run"
@@ -60,7 +60,7 @@ import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ComposerOperation, Mode, Model, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
-import { Workspace } from "./Workspace"
+import { isWorkbenchOpen, Workspace } from "./Workspace"
 import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ModelMentionCatalog, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
@@ -127,6 +127,51 @@ function CollapsedHomeNavigation({ nativeOverlay, canGoBack, canGoForward, onBac
     canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
 }
 
+function WorkbenchToggleSlot({ chatId, hasTabs, splitFits, showWhenOpen, toggleSidePane, sidePaneToggleRef }: {
+  chatId?: string
+  hasTabs: boolean
+  splitFits: boolean
+  showWhenOpen: boolean
+  toggleSidePane: () => void
+  sidePaneToggleRef: Ref<HTMLButtonElement>
+}) {
+  const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, chatId, hasTabs, splitFits))
+  if (sidePane !== showWhenOpen) return null
+  return <RightSidebarToggle sidePane={sidePane} toggleSidePane={toggleSidePane} sidePaneToggleRef={sidePaneToggleRef} />
+}
+
+function QuickActionsMenuSlot({ chatId, hasTabs, splitFits, canGutter, title, actions, extra }: {
+  chatId?: string
+  hasTabs: boolean
+  splitFits: boolean
+  canGutter: boolean
+  title: string
+  actions: QuickAction[]
+  extra?: (rowClassName: string) => ReactNode
+}) {
+  const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, chatId, hasTabs, splitFits))
+  return <QuickActionsMenu title={title} actions={actions} gutter={canGutter && !sidePane} extra={extra} />
+}
+
+function HomeMainSurface({ mainRef, chatId, hasTabs, splitFits, canGutter, quickTitle, quickActions, runMenu, children }: {
+  mainRef?: Ref<HTMLElement>
+  chatId?: string
+  hasTabs: boolean
+  splitFits: boolean
+  canGutter: boolean
+  quickTitle: string
+  quickActions: QuickAction[]
+  runMenu: (rowClassName: string) => ReactNode
+  children: ReactNode
+}) {
+  const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, chatId, hasTabs, splitFits))
+  const quickGutter = canGutter && !sidePane
+  return <main ref={mainRef} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
+    {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
+    {children}
+  </main>
+}
+
 function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainContent }: {
   inHome: boolean
   onCommitWidth: (pixels: number) => void
@@ -182,7 +227,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const desktopRef = useRef(desktop)
   desktopRef.current = desktop
   const { preferences, update: updatePreferences } = useWorkspacePreferences()
-  const { contextVisible, defaultMode, defaultModel, browserRemember } = preferences
+  const readPreferences = useReadPreferences()
+  const { defaultMode, defaultModel, browserRemember } = preferences
   const [destination, setDestination] = useState<Destination>("home")
   const inHome = destination === "home"
   const settingsOpen = destination === "settings"
@@ -442,7 +488,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const session = source.session ?? draft
   const relatedChats = useMemo(() => session?.id ? chatProject?.sessions.filter(item => workbenchParent(chatProject, item, delegations)?.id === session.id) ?? [] : [], [chatProject, session?.id, delegations])
   const activeId = session?.id
-  const chatVisibility = preferences.chatContextVisible
   const tabs = session ? workbenchTabs(session, relatedChats) : []
   const hasWorkbenchTabs = tabs.length > 0
   function canSplit(chat: Session, _owner: Project) {
@@ -478,11 +523,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     })
     return () => { current = false }
   }, [claimedSplitId, claimChatWindow, connecting, split, setSplit, validSplitId])
-  const wantsWorkbench = Boolean(activeId && hasWorkbenchTabs && (chatVisibility?.[activeId] ?? contextVisible))
-  const sidePane = wantsWorkbench && (!splitVisible || workspaceWidth >= CHAT_PANE_MIN * 2 + 170)
+  const splitFits = !splitVisible || workspaceWidth >= CHAT_PANE_MIN * 2 + 170
+  const readSidePane = useCallback(() => isWorkbenchOpen(readPreferences(), activeId, hasWorkbenchTabs, splitFits), [activeId, hasWorkbenchTabs, readPreferences, splitFits])
+  const splitBlocksWorkbench = usePreference(state => {
+    if (!splitVisible || splitFits || !activeId || !hasWorkbenchTabs) return false
+    return state.preferences.chatContextVisible?.[activeId] ?? state.preferences.contextVisible
+  })
   const setWorkbenchVisible = useCallback((visible: boolean, id = activeId) => {
-    if (id && chatVisibility?.[id] !== visible) updatePreferences({ chatContextVisible: { ...chatVisibility, [id]: visible } })
-  }, [activeId, chatVisibility, updatePreferences])
+    if (!id) return
+    updatePreferences(current => current.chatContextVisible?.[id] === visible
+      ? current
+      : { chatContextVisible: { ...current.chatContextVisible, [id]: visible } })
+  }, [activeId, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const pendingInput = useMemo(() => pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats), [sidebarProjects, pendingApprovals, preferences.archivedChats])
@@ -527,7 +579,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mainDelegation = session && delegationByChild.get(session.id)
   const activeTab = session && activeWorkbenchTab(session, tabs)
   const activeView = tabs.find(tab => tab.id === activeTab)
-  const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
+  const activeSideChatId = activeView?.kind === "side-chat" ? activeView.chatId : undefined
+  const visibleSideChatId = usePreference(state => activeSideChatId && isWorkbenchOpen(state.preferences, activeId, hasWorkbenchTabs, splitFits) ? activeSideChatId : undefined)
   function delegatedTabs(owner: Project | undefined, parentId: string | undefined) {
     const state = splitVisible && parentId ? splitDelegations[parentId] : undefined
     return (state?.tabs ?? []).flatMap(id => {
@@ -541,7 +594,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const secondaryChild = secondaryDelegationTabs.find(chat => splitChat && chat.id === splitDelegations[splitChat.id]?.active)
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && task.child.id !== primaryChild?.id && relatedChats.some(chat => chat.id === task.child.id))
   const changesTab = tabs.find((tab): tab is Extract<WorkbenchTab, { kind: "panel"; id: "changes" }> => tab.kind === "panel" && tab.id === "changes")
-  const paneChatId = sidePane ? (visibleSideChatId ?? changesTab?.chatId) : undefined
+  const targetPaneChatId = activeSideChatId ?? changesTab?.chatId
+  const paneChatId = usePreference(state => targetPaneChatId && isWorkbenchOpen(state.preferences, activeId, hasWorkbenchTabs, splitFits) ? targetPaneChatId : undefined)
   const paneMatch = paneChatId ? (() => {
     const local = chatProject?.sessions.find(chat => chat.id === paneChatId)
     if (local && chatProject) return { project: chatProject, chat: local }
@@ -844,17 +898,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [projectId, activeId, draft])
 
   const toggleWorkbench = useCallback(() => {
-    if (!sidePane && splitVisible && workspaceWidth < CHAT_PANE_MIN * 2 + 170) {
+    const open = readSidePane()
+    if (!open && splitVisible && !splitFits) {
       setSplitFeedback("Widen the window or close the split to show the right sidebar.")
       return
     }
-    if (!sidePane && !hasWorkbenchTabs) {
+    if (!open && !hasWorkbenchTabs) {
       const tab = { id: uid(), kind: "browser" } as const
       editCurrent(current => openWorkbenchTab(current, tab))
     }
     setSplitFeedback("")
-    setWorkbenchVisible(!sidePane)
-  }, [editCurrent, hasWorkbenchTabs, setWorkbenchVisible, sidePane, splitVisible, workspaceWidth])
+    setWorkbenchVisible(!open)
+  }, [editCurrent, hasWorkbenchTabs, readSidePane, setWorkbenchVisible, splitFits, splitVisible])
 
   const openWorkbenchBrowser = useCallback(() => {
     if (!activeId || connecting || !inHome || searchOpen || chatDialog || opening) return false
@@ -1099,7 +1154,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!inHome || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents" && id !== "fullView")) return false
     if (id === "fullView") {
       // Full view applies to an open right sidebar; with it hidden, the shortcut opens the sidebar first.
-      if (sidePane) window.dispatchEvent(new Event("helios-toggle-full-view"))
+      if (readSidePane()) window.dispatchEvent(new Event("helios-toggle-full-view"))
       else toggleWorkbench()
       return true
     }
@@ -1159,7 +1214,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   useEffect(() => {
     function browserShortcut(action: "address" | "refresh") {
-      if (!sidePane || connecting || !inHome || chatDialog || searchOpen ||
+      if (!readSidePane() || connecting || !inHome || chatDialog || searchOpen ||
           document.querySelector('[role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return false
       const browser = mainRef.current?.querySelector('[data-slot="workbench-view"][data-state="active"] [data-slot="browser-address"]')
       if (action === "address") {
@@ -1228,7 +1283,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         void browse()
       } else if (command && !event.shiftKey && key === "t") {
         if (openWorkbenchBrowser()) event.preventDefault()
-      } else if (inHome && key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
+      } else if (inHome && key === "tab" && event.ctrlKey && !event.metaKey && readSidePane() && projectId && activeId) {
         event.preventDefault()
         editCurrent(current => {
           const tabs = workbenchTabs(current, relatedChats)
@@ -1265,7 +1320,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
       window.removeEventListener("helios-browser-shortcut", onBrowserShortcut)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, inHome, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, inHome, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, readSidePane, relatedChats, searchOpen, settingsOpen, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function activatePane(activePane: ChatPane) {
     setSplit(current => current && current.activePane !== activePane ? { ...current, activePane } : current)
@@ -1338,7 +1393,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       setSplitFeedback("Widen the workspace or hide the project sidebar to open a split.")
       return
     }
-    if (!splitVisible && wantsWorkbench && width < SPLIT_WORKBENCH_BREAKPOINT) setWorkbenchVisible(false)
+    const currentPrefs = readPreferences()
+    const currentlyWantsWorkbench = Boolean(activeId && hasWorkbenchTabs && (currentPrefs.chatContextVisible?.[activeId] ?? currentPrefs.contextVisible))
+    if (!splitVisible && currentlyWantsWorkbench && width < SPLIT_WORKBENCH_BREAKPOINT) setWorkbenchVisible(false)
     setWorkspaceWidth(width)
     setSplitFeedback("")
     setClaimedSplitId(id)
@@ -2165,13 +2222,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }).join(",")
   const stableFindReferencedThread = useCallback((nativeId: string) => findReferencedRef.current(nativeId), [importedThreadsKey, session?.importInfo?.sourceHost, session?.importInfo?.sourceHome])
 
-  const workbenchHeader = Boolean(sidePane && session && projectId && directory)
+  const hasWorkspace = Boolean(session && projectId && directory)
   const homeNavigation = <CollapsedHomeNavigation nativeOverlay={nativeOverlay}
     canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
   const focusWorkbenchToggle = () => requestAnimationFrame(() => rightSidebarToggle.current?.focus({ preventScroll: true }))
-  const workbenchToggle = session && <RightSidebarToggle sidePane={sidePane}
-    toggleSidePane={() => { toggleWorkbench(); focusWorkbenchToggle() }}
-    sidePaneToggleRef={rightSidebarToggle} />
+  const handleToggleWorkbench = () => { toggleWorkbench(); focusWorkbenchToggle() }
+  const closedWorkbenchToggle = session && <WorkbenchToggleSlot chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
+    showWhenOpen={false} toggleSidePane={handleToggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />
+  const openWorkbenchToggle = session && <WorkbenchToggleSlot chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
+    showWhenOpen={true} toggleSidePane={handleToggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />
   // The same workbench shortcuts sit in the right gutter when a Normal-width transcript leaves room, and in a header card otherwise.
   const sideChatCount = relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id)).length
   // Scratchpads count only when the chat's own messages mention them.
@@ -2199,7 +2258,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   ] : []
   const quickTitle = project ? projectName(project) : ""
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
-  const quickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible && !sidePane
+  const canQuickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible
   const runScript = async (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
     const local = root.computerId === "local"
@@ -2225,8 +2284,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const runMenu = (rowClassName: string, inMenu = false) => <RunMenu key={activeId}
     folders={scriptFolders} custom={project?.runScripts} run={runScript} rowClassName={rowClassName} inMenu={inMenu}
     unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />
-  const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions}
-    gutter={quickGutter} extra={rowClassName => runMenu(rowClassName, true)} />
+  const quickMenu = quickActions.length > 0 && <QuickActionsMenuSlot chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
+    canGutter={canQuickGutter} title={quickTitle} actions={quickActions} extra={rowClassName => runMenu(rowClassName, true)} />
   const homeActions = (toggle?: ReactNode) => <HomeHeaderActions
     sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId}
     openSideChat={id => selectSession(id)} quickActions={quickMenu}>{toggle}</HomeHeaderActions>
@@ -2242,7 +2301,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     session={session}
     temporary={Boolean(session?.temporary || (session && preferences.expiresAt[session.id]))}
     navigation={homeNavigation}
-    actions={homeActions(workbenchHeader ? undefined : workbenchToggle)}
+    actions={homeActions(closedWorkbenchToggle)}
     nativeOverlay={nativeOverlay}
     onSelectProject={item => {
       const key = projectKey(item)
@@ -2270,7 +2329,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       onAction: (action, trigger) => chatAction(session.id, action, trigger, project),
     } : undefined}
   />
-  const splitNotice = (splitFeedback || (splitChat && !splitVisible) || (splitVisible && wantsWorkbench && !sidePane)) && <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
+  const splitNotice = (splitFeedback || (splitChat && !splitVisible) || splitBlocksWorkbench) && <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
     <span>{splitFeedback || (splitVisible ? "Widen the workspace or close the split to show the right sidebar." : "Widen the workspace to restore the second chat.")}</span>
     {splitFeedback
       ? <Button size="xs" variant="ghost" onClick={() => setSplitFeedback("")}>Dismiss</Button>
@@ -2312,10 +2371,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           }
           mainContent={
             <div className="flex h-full min-w-0 flex-col">
-              <main ref={inHome ? mainRef : undefined} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
-                {!workbenchHeader && !splitTabs && homeHeader}
-                {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
-                {!workbenchHeader && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
+              <HomeMainSurface mainRef={inHome ? mainRef : undefined} chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
+                canGutter={canQuickGutter} quickTitle={quickTitle} quickActions={quickActions} runMenu={runMenu}>
+                {!hasWorkspace && !splitTabs && homeHeader}
+                {!hasWorkspace && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ModelMentionCatalog.Provider value={runner?.models ?? noModels}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
@@ -2331,7 +2390,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading || loadingReview}
-                      sidePane={sidePane} chatNotice={splitNotice} header={{ nativeOverlay, chat: homeHeader, navigation: homeNavigation, actions: workbenchToggle, fullViewActions: homeActions(workbenchToggle) }}
+                      splitFits={splitFits} chatNotice={splitNotice} header={{ nativeOverlay, chat: homeHeader, navigation: homeNavigation, actions: openWorkbenchToggle, fullViewActions: homeActions(openWorkbenchToggle) }}
                       terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
@@ -2356,7 +2415,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           secondary: secondaryChild && renderChatPane(secondaryChild, true, "secondary"),
                         },
                         swap: <IconButton size="icon-xs" label="Swap panes" title="Swap panes" onClick={swapSplit}><Icon icon={ArrowLeftRightIcon} /></IconButton>,
-                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{!sidePane && workbenchToggle}</div>,
+                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{closedWorkbenchToggle}</div>,
                         resize: ratio => setSplit(current => current && current.ratio !== ratio ? { ...current, ratio } : current),
                       } : undefined}
                       accessSplitRoot={splitRootAccess}
@@ -2388,7 +2447,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       </SessionPanelFrame>
                     </SessionRouteFrame>}
                 {inHome && (!session || !projectId || !directory) && <SwipeIndicator />}
-              </main>
+              </HomeMainSurface>
             </div>
           }
         />

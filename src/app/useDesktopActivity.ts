@@ -4,7 +4,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { useEffect, useRef } from "react"
 import { projectKey, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
-import type { Preferences } from "@/shared/PreferencesProvider"
+import type { WorkspacePreferences } from "@/shared/PreferencesProvider"
 import { participantDisplayLabel } from "@/shared/runtime"
 
 const notificationAsked = "helios:notification-permission-asked"
@@ -20,7 +20,7 @@ export function pendingChatInput(projects: Project[], approvals: ReadonlyMap<str
   }).sort((a, b) => a.startedAt - b.startedAt)
 }
 
-export function useDesktopActivity(projects: Project[], pending: ReturnType<typeof pendingChatInput>, preferences: Omit<Preferences, "sidebarVisible">, working: ReadonlySet<string>, connecting: boolean, mac: boolean) {
+export function useDesktopActivity(projects: Project[], pending: ReturnType<typeof pendingChatInput>, preferences: WorkspacePreferences, working: ReadonlySet<string>, connecting: boolean, mac: boolean) {
   const seen = useRef<{ requests: Set<string>; replies: Map<string, number> }>(undefined)
   const count = pending.length
   // Ask macOS once, on first launch, so the system prompt appears before a notification is wanted.

@@ -1,4 +1,4 @@
-import { usePreference } from "@/shared/PreferencesProvider"
+import { usePreference, type Preferences } from "@/shared/PreferencesProvider"
 import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
@@ -73,7 +73,7 @@ type WorkspaceProps = {
     resize: (ratio: number) => void
   }
   accessSplitRoot?: (root: FileRoot) => ReturnType<typeof checkoutAccess>
-  sidePane: boolean
+  splitFits: boolean
   chatNotice?: ReactNode
   header: {
     chat: ReactNode
@@ -128,7 +128,19 @@ function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hi
   </div>
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function isWorkbenchOpen(
+  preferences: Pick<Preferences, "chatContextVisible" | "contextVisible">,
+  chatId: string | undefined,
+  hasTabs: boolean,
+  splitFits: boolean,
+) {
+  return Boolean(chatId && hasTabs && (preferences.chatContextVisible?.[chatId] ?? preferences.contextVisible) && splitFits)
+}
+
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+  const tabs = workbenchTabs(session, sideChats)
+  const hasTabs = tabs.length > 0
+  const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, session.id, hasTabs, splitFits))
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -243,7 +255,6 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     return () => cancelAnimationFrame(frame)
   }, [chatGroup, splitLayout])
 
-  const tabs = workbenchTabs(session, sideChats)
   const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
   const composerPreference = usePreference(state => state.preferences.fullViewComposer)
   const showFullViewComposer = fullView && composerPreference && activeKind !== "side-chat" && activeKind !== "panel" && activeKind !== "file"
@@ -300,12 +311,12 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   // The collapsed sidebar puts window navigation on the chat's leading edge.
   const chatMinSize = split ? `${CHAT_PANE_MIN}px` : sidePane ? (header.navigation ? "270px" : "25%") : 0
   const primary = <ResizablePanel key="chat" id="chat" className="relative" minSize={chatMinSize}>
-    {split ? splitHeader("primary", primaryLeads) : sidePane && !fullView && header.chat}
+    {split ? splitHeader("primary", primaryLeads) : !fullView && header.chat}
     <div ref={chatPanel} data-chat-pane="primary" tabIndex={-1}
       data-active={split?.activePane === "primary" || undefined}
       onPointerDownCapture={() => split?.activate("primary")} onFocusCapture={() => split?.activate("primary")}
       inert={fullView && hasSplit} className={`@container ${chatPaneClass} ${split ? "pt-[44px]" : ""}`}>
-      {(sidePane || split) && primaryLeads && chatNotice && <div className={split ? "shrink-0" : "mt-[44px] shrink-0"}>{chatNotice}</div>}
+      {primaryLeads && chatNotice && <div className={split ? "shrink-0" : "mt-[44px] shrink-0"}>{chatNotice}</div>}
       <SplitPaneContent delegated={split?.delegatedContent.primary && <PreviewLinks.Provider value={openPreview}>{split.delegatedContent.primary}</PreviewLinks.Provider>}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} projectComputers={projectComputers} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
