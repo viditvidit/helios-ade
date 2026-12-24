@@ -213,16 +213,19 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
   })
   const [openedWorkbench, setOpenedWorkbench] = useState(sidePane)
-  useLayoutEffect(() => { if (sidePane) setOpenedWorkbench(true) }, [sidePane])
+  if (sidePane && !openedWorkbench) setOpenedWorkbench(true)
   useLayoutEffect(() => {
     const panel = contextPanel.current
     if (hasSplit || !sidePane || !panel) return
     const pixels = width ?? DEFAULT_WORKBENCH_WIDTH
-    const frame = requestAnimationFrame(() => {
-      if (chatGroup.current?.getLayout()?.context === undefined) return
+    // The group adopts the open pane's size limits in a nested render after this effect. A microtask runs once it has,
+    // and still before paint, so the chat is laid out and painted only at its final width.
+    let current = true
+    queueMicrotask(() => {
+      if (!current || chatGroup.current?.getLayout()?.context === undefined) return
       if (Math.abs(panel.getSize().inPixels - pixels) > 1) panel.resize(pixels)
     })
-    return () => cancelAnimationFrame(frame)
+    return () => { current = false }
   }, [sidePane, contextPanel, chatGroup, width, hasSplit])
   // Full view lets the right sidebar cover the chat, which stays mounted beneath it.
   const [fullscreen, setFullscreen] = useState(false)
@@ -247,12 +250,14 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }, [contextSize, split?.side, splitRatio])
   useLayoutEffect(() => {
     if (!splitLayout) return
-    const frame = requestAnimationFrame(() => {
+    let current = true
+    queueMicrotask(() => {
+      if (!current) return
       const group = chatGroup.current
       const layout = group?.getLayout()
       if (layout && Object.keys(layout).length === Object.keys(splitLayout).length) group?.setLayout(splitLayout)
     })
-    return () => cancelAnimationFrame(frame)
+    return () => { current = false }
   }, [chatGroup, splitLayout])
 
   const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind

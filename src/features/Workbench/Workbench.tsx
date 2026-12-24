@@ -59,7 +59,7 @@ function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratc
 
 function revealTab(trigger: Element) {
   const strip = trigger.closest('[data-slot="workbench-header"]')
-  if (!strip) return
+  if (!strip || strip.scrollWidth <= strip.clientWidth) return
   const viewport = strip.getBoundingClientRect()
   const padding = getComputedStyle(strip)
   const left = viewport.left + (parseFloat(padding.scrollPaddingLeft) || 0)
@@ -138,8 +138,11 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (!visible) return
     const trigger = heading.current?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]')
     if (focusTab.current) trigger?.focus({ preventScroll: true })
-    if (trigger) revealTab(trigger)
     focusTab.current = false
+    if (!trigger) return
+    // Defer tab-strip measurement past parent panel resize so opening the workbench never forces a pre-resize reflow.
+    const frame = requestAnimationFrame(() => { if (trigger.isConnected) revealTab(trigger) })
+    return () => cancelAnimationFrame(frame)
   }, [active, fullscreen, tabs.length, visible])
 
   function select(id: string) {
@@ -461,7 +464,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+        <ChangesReview visible={visible && active === "changes"} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
           trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined, source: "turn" })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
