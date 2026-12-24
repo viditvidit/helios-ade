@@ -28,7 +28,7 @@ A new participant’s handoff includes the original objective when available, th
 
 For example, on the first Codex turn after a Cursor diagnosis, Codex receives recent Cursor work as quoted evidence. When you switch back to Cursor after Codex changes the code, Cursor resumes its own conversation and receives new peer work since its last acknowledged position. If Codex wrote on a different computer, the receiving agent gets context about that work and a snapshot of its own checkout. The changed files still need to reach that checkout separately.
 
-The position advances after the runtime acknowledges context delivery. Native commands that bypass the packet leave that context pending. Side chats include excerpts from their parent on the first turn and can read the original parent transcript. [Context builder](../../hub/context.ts) · [Participant cursor](../../hub/participants.ts)
+The position advances after the runtime acknowledges context delivery. Native commands that bypass the packet leave that context pending. Side chats and Compare attempts include excerpts from their parent on the first turn. Delegated tasks receive only a link to it. All can read the original parent transcript. [Context builder](../../hub/context.ts) · [Participant cursor](../../hub/participants.ts)
 
 ## Reading original evidence
 

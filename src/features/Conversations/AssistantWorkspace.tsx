@@ -52,7 +52,7 @@ import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { heliosMenuCommands } from "./Composer/heliosCommands"
-import { modelCommand } from "@/shared/heliosCommands"
+import { modelCommandCalls } from "@/shared/heliosCommands"
 import { reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
@@ -270,7 +270,10 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })
   }
   const latestByChild = new Map<string, DelegationView>()
-  for (const task of childTasks) latestByChild.set(task.child.id, task)
+  // Follow-ups to one child run in turn, so the running one stands for the chat until it settles.
+  for (const task of childTasks) {
+    if (!["starting", "running", "uncertain"].includes(latestByChild.get(task.child.id)?.state ?? "")) latestByChild.set(task.child.id, task)
+  }
   const activeDelegations = [...latestByChild.values()].filter(task => {
     const request = approvals.get(task.child.id)
     return ["queued", "preparing", "starting", "running", "uncertain"].includes(task.state) || Boolean(request && !request.sending)
@@ -391,7 +394,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommand(prompt) ? "Send attachments in a regular message." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommandCalls(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
     compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
@@ -481,7 +484,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     Boolean(runner?.queueFollowUp)
   const activeSteerRunId = nativeRunning && !parked && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
     !lastTurn.steers?.some(steer => steer.state === "sending") ? lastTurn.id : undefined
-  const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
+  const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/") && !modelCommandCalls(followUp)
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   // While comparing, only a valid 2–4 model send submits; queued or steered follow-ups never stand in for it.
@@ -499,9 +502,10 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
   const pauseTargets = parked ? (responseActiveTasks.length ? responseActiveTasks : pendingTask ? [pendingTask] : []) : []
-  const pausableTasks = pauseTargets.filter(task => task.state !== "preparing" && task.state !== "uncertain")
+  const pausableTasks = pauseTargets.filter(task => !task.compare && task.state !== "uncertain" && task.continuation !== "discarded")
   const pauseUnavailable = pauseTargets.length && !pausableTasks.length
-    ? (pauseTargets[0].state === "preparing" ? "Preparing the delegated checkout" : "Reconcile the delegated task first")
+    ? (pauseTargets[0].state === "uncertain" ? "Reconcile the delegated task first"
+      : pauseTargets[0].compare ? "Stop attempts from the comparison card" : "Stopping the delegated task")
     : undefined
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
@@ -540,7 +544,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   async function submitFollowUp(action: "queue" | "steer") {
     if (sendingFollowUp || attachments.busy || (!followUp && !files.length)) return
     if (!lastTurn || !(action === "steer" ? canSteer : canQueue)) {
-      setComposerNotice({ text: attachmentBlock ?? (action === "steer" ? "This turn can’t accept steering right now." : "This turn can’t queue a follow-up right now."), error: true })
+      setComposerNotice({ text: attachmentBlock ?? (action === "steer" ? modelCommandCalls(followUp) ? "Queue this message so its delegation commands run in their own turn." : "This turn can’t accept steering right now." : "This turn can’t queue a follow-up right now."), error: true })
       return
     }
     setComposerNotice(undefined)

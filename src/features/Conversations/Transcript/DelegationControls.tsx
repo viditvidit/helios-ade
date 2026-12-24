@@ -98,6 +98,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
     {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
     {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
     {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}
+    {task.continuation === "discarded" && !task.compare && <p className="px-3 pb-2 text-xs text-muted-foreground">Result discarded</p>}
     {held && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
     {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2 pb-1">
       {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("reconcile")}>Reconcile</Button>}

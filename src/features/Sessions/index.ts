@@ -9,7 +9,7 @@ export {
   loadDesktop, openSession, projectKey, projectName, recentSessions, registeredProjectFolders, saveDesktop, sessionStatus, sideChatParent, summaryOf, uid, workbenchTabs,
 } from "./workspaceState"
 export type { Project, Session, SessionEdit, Turn, TurnReview, WorkbenchTab } from "./workspaceState"
-export { closeWorkbenchTab, desktopForStorage, mergeHistory, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "./workspaceState"
+export { closeWorkbenchTab, desktopForStorage, mergeHistory, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withDelegatedSettings, withNativeTitle } from "./workspaceState"
 export { addReferenceToChatDraft, appendToChatDraft } from "./addToChat"
 export { workbenchParent } from "./workbenchParent"
 export type { DesktopState, FileRoot } from "./workspaceState"

@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs"
 import type { QueuedRun, QueuedRunAction, QueuedTurnSettings, RunRequest } from "../src/shared/runtime.ts"
 import { activeRun, sameAgentSettings } from "../src/shared/runtime.ts"
+import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 import type { ChatAttachment } from "../src/shared/chatAttachments.ts"
@@ -17,7 +18,7 @@ function readQueueTarget(value: unknown): QueueTarget {
 
 function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
-    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
+    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && !modelCommandCalls(row.prompt) && row.threadId === run.threadId &&
     row.request.participantId === run.participantId &&
     sameAgentSettings(row.request, { ...run.request, agentMode: !row.request.agentMode && !run.request.agentMode && !run.turn.implementationPlanId
       ? undefined : run.agentMode ?? run.request.agentMode }) &&
@@ -76,7 +77,7 @@ export class QueuedRuns {
   }
 
   add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }, attachments?: ChatAttachment[]) {
-    const { id: _id, prompt: _prompt, operation: _operation, freshSession: _freshSession, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
+    const { id: _id, prompt: _prompt, operation: _operation, delegated: _delegated, freshSession: _freshSession, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: attachments?.length ? attachments : undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const checkout = selection?.checkout ?? previousCheckout

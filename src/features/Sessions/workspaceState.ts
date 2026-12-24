@@ -283,6 +283,11 @@ export function editProject(state: DesktopState, id: string, edit: (project: Pro
   return { ...state, projects: state.projects.map(project => projectKey(project) === id ? edit(project) : project) }
 }
 
+/** Moves a delegated chat's composer to the model and mode of its newest delegation. */
+export function withDelegatedSettings(session: Session, { modelId, mode, permission, reasoningEffort }: Pick<Session, "modelId" | "mode" | "permission" | "reasoningEffort">): Session {
+  return { ...session, modelId, mode, permission, reasoningEffort, agentMode: undefined, participantId: undefined, fast: undefined }
+}
+
 /** Adopts the latest agent-given title until the user renames the chat. */
 export function withNativeTitle(session: Session, previous: readonly Turn[]): Session {
   const title = [...session.turns].reverse().find(turn => turn.nativeTitle && !isHeliosContextTitle(turn.nativeTitle))?.nativeTitle

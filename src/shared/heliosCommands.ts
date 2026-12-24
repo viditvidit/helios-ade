@@ -26,38 +26,35 @@ export function modelMentions(text: string) {
     .map(match => ({ start: match.index, token: match[0], kind: "model", name: match[1] }))
 }
 
-function findModelCommandMatch(prompt: string) {
+export type ModelCommandCall = { name: ModelCommandName; targets: { id: string; effort?: string }[] }
+
+function findModelCommands(prompt: string) {
   const fences = codeFences(prompt)
-  const pattern = new RegExp(String.raw`(?:^|\s)\/(delegate|consult|review)((?:\s+@model:${modelRef})+)(?=\s|$)`, "gi")
-  for (const match of prompt.matchAll(pattern)) {
-    const start = match.index + match[0].indexOf("/")
-    if (fences.some(({ start: s, end }) => start >= s && start < end)) continue
-    return { match, start, end: match.index + match[0].length }
-  }
+  const pattern = new RegExp(String.raw`(?<!\S)\/(delegate|consult|review)((?:\s+@model:${modelRef})+)(?=\s|$)`, "gi")
+  return [...prompt.matchAll(pattern)].filter(match => !fences.some(({ start, end }) => match.index >= start && match.index < end))
 }
 
-/** A `/delegate`, `/consult` or `/review` command anywhere in a prompt, followed by the chosen models. `/consult` accepts several models; the others take one. */
-export function modelCommand(prompt: string): { name: ModelCommandName; modelIds: string[]; targets: { id: string; effort?: string }[]; task: string } | undefined {
-  const found = findModelCommandMatch(prompt)
-  if (!found) return
-  const { match, start, end } = found
-  const name = match[1].toLowerCase() as ModelCommandName
-  const seen = new Set<string>()
-  const targets: { id: string; effort?: string }[] = []
-  for (const mention of modelMentions(match[2])) {
-    const parsed = parseModelMention(mention.name)
-    if (seen.has(parsed.id)) continue
-    seen.add(parsed.id)
-    targets.push(parsed)
-  }
-  const task = [prompt.slice(0, start).trim(), prompt.slice(end).trim()].filter(Boolean).join(" ")
-  if ((name !== "consult" && targets.length !== 1) || targets.length > 4 || (name !== "review" && !task)) return
-  return { name, modelIds: targets.map(target => target.id), targets, task }
+/**
+ * Every `/delegate`, `/consult` or `/review` command in a prompt, each followed by its chosen models, or undefined when one is incomplete.
+ * `/consult` accepts several models; the others take one. The commands share the message's text, because a phrase such as
+ * "for this part" can belong to either side of a command.
+ */
+export function modelCommandCalls(prompt: string): ModelCommandCall[] | undefined {
+  const found = findModelCommands(prompt)
+  if (!found.length) return
+  const calls = found.map(match => {
+    const targets = modelMentions(match[2]).map(mention => parseModelMention(mention.name))
+    return { name: match[1].toLowerCase() as ModelCommandName, targets: targets.filter((target, index) => targets.findIndex(({ id }) => id === target.id) === index) }
+  })
+  if (calls.some(({ name, targets }) => name === "consult" ? targets.length > 4 : targets.length !== 1)) return
+  const text = found.reduceRight((rest, match) => rest.slice(0, match.index) + rest.slice(match.index + match[0].length), prompt)
+  if (!text.trim() && calls.some(({ name }) => name !== "review")) return
+  return calls
 }
 
 /** A model command whose models are chosen but whose task is missing or which names too many models. */
 export function incompleteModelCommand(prompt: string) {
-  return Boolean(findModelCommandMatch(prompt) && !modelCommand(prompt))
+  return findModelCommands(prompt).length > 0 && !modelCommandCalls(prompt)
 }
 
 /**

@@ -1,12 +1,12 @@
 // A per-participant MCP bridge. Tokens authorize context reads and bounded delegation commands only.
 import { createInterface } from "node:readline"
-import { appsExecuteTool, appsSearchTool, attachTool, delegateTool, delegationStatusTool, projectExecTool, projectReadTool, skillReadTool } from "./coordinationTools.ts"
+import { appsExecuteTool, appsSearchTool, attachTool, delegateTool, delegationStatusTool, discardDelegationTool, projectExecTool, projectReadTool, skillReadTool } from "./coordinationTools.ts"
 import { contextTool } from "./context.ts"
 import { uiGuideResult, uiGuideTool } from "./generativeUi.ts"
 
 const token = process.env.HELIOS_CONTEXT_TOKEN
 const endpoint = process.env.HELIOS_CONTEXT_URL
-const tools = [contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool, uiGuideTool, attachTool, appsSearchTool, appsExecuteTool, skillReadTool]
+const tools = [contextTool, delegateTool, delegationStatusTool, discardDelegationTool, projectReadTool, projectExecTool, uiGuideTool, attachTool, appsSearchTool, appsExecuteTool, skillReadTool]
 if (!token || !endpoint || !/^http:\/\/127\.0\.0\.1:\d+\/context\/read$/.test(endpoint)) throw new Error("Missing context connection")
 createInterface({ input: process.stdin }).on("line", line => {
   void (async () => {
