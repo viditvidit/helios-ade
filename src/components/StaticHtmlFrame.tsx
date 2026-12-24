@@ -126,7 +126,7 @@ export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, m
     return <iframe ref={frame} title={title} sandbox="" className={className ?? "block h-full w-full border-0 bg-background"} />
   }
 
-  return <div ref={holder} className={className} style={{ minHeight: height ?? minHeight }}>
-    {near && <iframe ref={frame} title={title} sandbox="allow-same-origin" className="block w-full border-0" style={{ height: height ?? minHeight }} />}
+  return <div ref={holder} className={className} style={{ height: height ?? minHeight }}>
+    {near && <iframe ref={frame} title={title} sandbox="allow-same-origin" className="block h-full w-full border-0" />}
   </div>
 }

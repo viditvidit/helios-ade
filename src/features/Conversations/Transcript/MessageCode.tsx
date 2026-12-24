@@ -5,6 +5,7 @@ import { CopyButton } from "@/components/CopyButton"
 import { renderCodeToken, useCodeScrollPassthrough } from "@/components/CodeTokens"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { guessCodeLanguage, highlightCode } from "@/shared/highlightCode"
+import { staticPreviewFences } from "@/shared/staticPreview"
 import { GenerativeUiReply, generativeUiFences } from "../GenerativeUi/send"
 
 const GenerativeUi = lazy(() => import("../GenerativeUi/GenerativeUi"))
@@ -14,8 +15,8 @@ const StaticPreview = lazy(() => import("./StaticPreview"))
 export const StreamingReply = createContext(false)
 
 type BoundaryProps = { source: string; fallback: ReactNode; children: ReactNode }
-// A streamed program retries when its source grows instead of remounting on every chunk.
-class RenderBoundary extends Component<BoundaryProps, { failedSource?: string }> {
+// Retry a failed message or visual when its source changes without remounting on every chunk.
+export class RenderBoundary extends Component<BoundaryProps, { failedSource?: string }> {
   state: { failedSource?: string } = {}
   static getDerivedStateFromError() { return { failedSource: "" } }
   componentDidCatch() { this.setState({ failedSource: this.props.source }) }
@@ -27,15 +28,21 @@ class RenderBoundary extends Component<BoundaryProps, { failedSource?: string }>
 
 export function MessageCode({ text, language, previewTitle }: { text: string; language?: string; previewTitle?: string }) {
   const agentReply = useContext(GenerativeUiReply)
+  const streaming = useContext(StreamingReply)
   const source = <CodeBlock text={text} language={language} />
   const normalized = language?.toLowerCase()
   if (!agentReply) return source
   const ui = normalized && generativeUiFences.includes(normalized)
-  if (!ui && previewTitle === undefined) return source
+  const kind = normalized === "svg-preview" ? "svg" : "html"
+  const pending = streaming && normalized && staticPreviewFences.includes(normalized)
+    ? <div role="status" className="my-2 text-xs text-muted-foreground"><span className="text-shimmer">Generating {kind.toUpperCase()}…</span></div>
+    : undefined
+  // Only a closing fence supplies a preview title (possibly empty).
+  if (!ui && previewTitle === undefined) return pending ?? source
   return <RenderBoundary source={text} fallback={source}>
-    <Suspense fallback={<span data-pending-gui />}>
+    <Suspense fallback={pending ?? <span data-pending-gui />}>
       {ui ? <GenerativeUi source={text} fallback={source} />
-        : <StaticPreview source={text} kind={normalized === "svg-preview" ? "svg" : "html"} title={previewTitle} fallback={source} />}
+        : <StaticPreview source={text} kind={kind} title={previewTitle} fallback={source} />}
     </Suspense>
   </RenderBoundary>
 }
@@ -56,13 +63,13 @@ export const MarkdownCodeBlock: NonNullable<Components["pre"]> = ({ node, childr
   />
 }
 
-export function CodeSource({ text, language, expanded }: { text: string; language?: string; expanded?: boolean }) {
+export function CodeSource({ text, language, fillHeight }: { text: string; language?: string; fillHeight?: boolean }) {
   const streaming = useContext(StreamingReply)
   const preRef = useRef<HTMLPreElement>(null)
   useCodeScrollPassthrough(preRef)
   const tokens = useMemo(() => highlightCode(text, language || (streaming ? undefined : guessCodeLanguage(text))), [text, language, streaming])
   return <pre ref={preRef}
-    className={`${expanded ? "h-[72dvh]" : "max-h-[300px]"} overflow-auto overscroll-y-auto rounded-sm bg-muted p-2 text-[length:12px] select-text ${syntax.syntax}`}
+    className={`${fillHeight ? "h-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground" : "max-h-[300px] rounded-sm"} overflow-auto overscroll-y-auto bg-muted p-2 text-[length:12px] select-text ${syntax.syntax}`}
     tabIndex={0} aria-label={language ? `${language} code` : "Code block"}>
     <code>{tokens?.map((token, index) => renderCodeToken(token, index)) ?? text}</code>
   </pre>

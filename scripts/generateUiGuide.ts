@@ -35,7 +35,7 @@ const interactive = added.slice(start, end + 1).join("\n")
 const mockups = `Static UI mockups and SVG sketches in replies
 
 - Use a \`\`\`html-preview (optional title on the opening fence) or \`\`\`svg-preview fence. Ordinary \`html\` and \`svg\` fences stay source code.
-- Helios labels the preview **Mockup** once the fence closes. Scripts, external resources, form submission and navigation are blocked. Use helios_attach for captured screenshots and recordings.
+- Helios displays the static preview once the fence closes. Scripts, external resources, form submission and navigation are blocked. Use helios_attach for captured screenshots and recordings.
 - Theme CSS variables (--background, --foreground, --card, --muted, --muted-foreground, --border, --primary, --radius) are available in both light and dark mode.
 - For before/after or multi-view mockups (up to 6 views), place shared \`<style>\` first and separate views with comments on their own lines.
 
