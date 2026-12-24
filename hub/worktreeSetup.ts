@@ -3,6 +3,7 @@ import type { RunRequest, SetupView } from "../src/shared/runtime.ts"
 import type { Store } from "./store.ts"
 import type { Runtime } from "./runtime.ts"
 import type { HostTerminals } from "./hostTerminals.ts"
+import { UncertainWorkError } from "./queuedRuns.ts"
 import { config, defaults, launch } from "./setupTerminal.ts"
 
 type Job = SetupView & { request?: RunRequest; stopped?: boolean; cancelled?: boolean }
@@ -12,6 +13,7 @@ const digest = (job: Job) => createHash("sha256").update(JSON.stringify(config(j
 
 export class WorktreeSetup {
   private jobs = new Map<string, Job>()
+  private launches = new Map<string, Promise<unknown>>()
   private store: Store
   private runtime: Runtime
   private terminals: HostTerminals
@@ -41,19 +43,22 @@ export class WorktreeSetup {
     for (const job of this.jobs.values()) if (job.directory === directory && job.computerId === computerId && job.state !== "done")
       return job.state === "uncertain" ? "uncertain" : "busy"
   }
-  /** Ends setup for a task stopped before launch, so its command stops and the checkout is released. */
+  /** Ends setup for a task stopped before launch. Throws until the command is known to have ended, and keeps the checkout reserved meanwhile. */
   async cancel(threadId: string) {
     const job = this.jobs.get(threadId)
-    // An unverified setup keeps its checkout until it is reconciled.
-    if (!job || job.state === "done" || job.state === "uncertain") return
-    const running = job.state === "running"
-    Object.assign(job, { cancelled: true, stopped: true, request: undefined, output: undefined, state: "done", error: "Stopped with its task" })
+    if (!job || job.state === "done") return
+    if (job.state === "uncertain") throw new UncertainWorkError("Worktree setup may still be running. Open this chat to reconcile it.")
+    if (job.state === "running") await this.stop(job)
+    Object.assign(job, { cancelled: true, request: undefined, output: undefined, state: "done", error: "Stopped with its task" })
     this.save(job)
-    if (!running) return
-    try { await this.close(job) }
-    catch (error) {
-      // The command may still be running, so the checkout stays reserved until someone checks.
-      job.cancelled = undefined
+  }
+  private async stop(job: Job) {
+    job.stopped = true
+    try {
+      // Closing a terminal that has not opened yet would look like a confirmed stop.
+      await this.launches.get(job.attempt)
+      await this.close(job)
+    } catch (error) {
       this.fail(job, error, true)
       throw error
     }
@@ -125,8 +130,7 @@ export class WorktreeSetup {
       this.store.db.prepare("INSERT INTO setup_preferences(repo,approval) VALUES (?,?) ON CONFLICT(repo) DO UPDATE SET approval=excluded.approval").run(key(job), digest(job))
       void this.run(job)
     } else if (job.state === "running" && action === "Stop") {
-      job.stopped = true
-      await this.close(job)
+      await this.stop(job)
     } else if (job.state === "uncertain" && action === "Reconcile") this.fail(job, "Reconciled. Retry or skip setup.")
     else if (job.state === "failed" && action === "Retry") {
       const { threadId, parent, computerId, checkout, directory } = job
@@ -142,11 +146,15 @@ export class WorktreeSetup {
     let launched = false
     try {
       const { request, ...view } = job
-      if (local) await launch(this.terminals, job)
-      else await this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
+      const starting = local ? launch(this.terminals, job) : this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
+      // A failed local launch started nothing. A device may have started the command without confirming it.
+      const settled = starting.catch(error => { if (!local) throw error })
+      settled.catch(() => {})
+      this.launches.set(job.attempt, settled)
+      await starting
       launched = true
       if (job.stopped) {
-        try { await this.close(job) } catch (error) { job.cancelled = undefined; throw error }
+        await this.close(job)
         return this.fail(job, "Stopped")
       }
       let after = 0
@@ -157,6 +165,8 @@ export class WorktreeSetup {
         for (const event of batch.events) {
           after = event.sequence
           if (event.type === "exit") {
+            // The exit event looks the same when cleanup failed, so it cannot settle a stop that is still uncertain.
+            if (this.lock(job.directory, job.computerId) === "uncertain") return
             job.code = event.code
             job.duration = Date.now() - start
             if (job.stopped || job.code !== 0) return this.fail(job, job.stopped ? "Stopped" : "Setup failed")
@@ -168,9 +178,7 @@ export class WorktreeSetup {
         if (batch.events.length) this.save(job)
       }
     } catch (error) {
-      // A device that never confirmed the launch may still have started the command.
-      if (!launched && !local) job.cancelled = undefined
       this.fail(job, error, launched || !local)
-    }
+    } finally { this.launches.delete(job.attempt) }
   }
 }

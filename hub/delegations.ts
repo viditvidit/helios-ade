@@ -666,7 +666,14 @@ export class Delegations {
       this.acceptedStops.add(run.id)
       return
     }
-    await this.runtime.setup?.cancel(task.child.id)
+    try { await this.runtime.setup?.cancel(task.child.id) }
+    catch (error) {
+      // The task stays open, and its parent keeps waiting, until the setup command is known to have ended.
+      const pending = this.receipt(id)
+      const waitReason = error instanceof Error ? error.message : String(error)
+      if (pending && pending.result === undefined && pending.waitReason !== waitReason) this.save({ ...pending, waitReason })
+      throw error
+    }
     const latest = this.receipt(id)
     if (!latest || latest.result !== undefined) return
     latest.state = "interrupted"
