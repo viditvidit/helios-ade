@@ -1,7 +1,7 @@
 // Images and videos an agent chose to attach to its reply. The run's computer reads and checks the file; the
 // coordinating hub keeps its own copy, so a removed worktree or disconnected device cannot break the reply.
 import { constants, existsSync } from "node:fs"
-import { open, realpath } from "node:fs/promises"
+import { open, readlink, realpath, type FileHandle } from "node:fs/promises"
 import { basename, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { sanitizeAttachmentName } from "../src/shared/chatImages.ts"
@@ -14,6 +14,20 @@ import type { Store } from "./store.ts"
 
 type Receipt = { state: "completed"; attached: Omit<ReplyMedia, "hash">[] } | { state: "running"; note: string }
 const running: Receipt = { state: "running", note: "Still copying. Repeat the same call to check. Finished files appear beneath this reply." }
+
+// macOS refuses a symlink anywhere in the path while opening. Node has no name for this flag.
+const O_NOFOLLOW_ANY = 0x20000000
+const noSymlinks = process.platform === "darwin" ? O_NOFOLLOW_ANY : constants.O_NOFOLLOW
+
+/** Opens the exact path that was checked, so a folder swapped for a symlink after the check cannot lead outside the workspace. */
+async function openChecked(path: string): Promise<FileHandle> {
+  const file = await open(path, constants.O_RDONLY | noSymlinks | constants.O_NONBLOCK)
+  try {
+    // Linux reports where the opened file really is.
+    if (process.platform !== "darwin" && await readlink(`/proc/self/fd/${file.fd}`) !== path) throw new Error("The file moved while it was being opened.")
+    return file
+  } catch (error) { await file.close(); throw error }
+}
 
 export class ReplyMediaFiles {
   private store: Store
@@ -99,7 +113,7 @@ export class ReplyMediaFiles {
   private async save(label: string, path: string, roots: string[], caption?: string): Promise<ReplyMedia> {
     const physical = await realpath(path).catch(() => { throw new Error(`${label} was not found on this computer.`) })
     if (!workspaceFile(physical, roots, false)) throw new Error(`Choose a regular file in this turn's workspace. Copy ${label} there first if needed.`)
-    const file = await open(physical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const file = await openChecked(physical).catch(() => { throw new Error(`${label} changed while it was being opened. Try again.`) })
     try {
       const stat = await file.stat()
       if (!stat.isFile() || stat.nlink !== 1) throw new Error(`${label} must be a regular file without hard links.`)
