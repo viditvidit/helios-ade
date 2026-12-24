@@ -363,8 +363,10 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary) => {
     if (keepDraft || (mode && !operation)) flushDraft()
     else setDraftImmediate("")
+    // Sending can load the whole earlier history above the view, so follow the new message even if the user had scrolled up.
+    latest()
     return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary)
-  }, [flushDraft, send, setDraftImmediate])
+  }, [flushDraft, latest, send, setDraftImmediate])
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft)
     return () => {
@@ -669,6 +671,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
         else if (!comparing && commands.submit) commands.submit()
         else if (comparing && canSendCompare && sendCompare) {
           setDraftImmediate("")
+          latest()
           void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
             .then(() => setCompareActive(false))
             .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
@@ -832,7 +835,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt) => { latest(); return editFrom(turnId, prompt) } : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
           renderCompare={tasks => openDelegation && runner?.delegations && <CompareCard tasks={tasks} access={runner.delegations}
@@ -840,8 +843,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
             usage={runner.usage} computerName={delegationComputerName ?? runner.computerName}
             keepCompare={keepCompare} judgeCompare={judgeCompare} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
-            implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
-            revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
+            implement={() => void sendPrompt(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
+            revise={feedback => void sendPrompt(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
         {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

@@ -27,7 +27,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     if (top) delete node.dataset.fadeTop
     else if (!node.hasAttribute("data-fade-top")) node.dataset.fadeTop = ""
   }
-  function latest() {
+  const latest = useCallback(() => {
     restoreTop.current = undefined
     following.current = true
     const scroll = scroller.current
@@ -49,7 +49,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     })
     setAtLatest(true)
     setUnread(false)
-  }
+  }, [])
   useLayoutEffect(() => {
     const scroll = scroller.current, content = transcript.current, dock = footer.current
     if (!scroll || !content || (!expanded && !dock)) return
@@ -126,13 +126,15 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
         if (!scroll.isConnected || restoreTop.current !== undefined) return
         const currentTop = scroll.scrollTop
         const height = scroll.scrollHeight
-        const bottom = height - currentTop - scroll.clientHeight < 24
+        const gap = height - currentTop - scroll.clientHeight
+        const bottom = gap < 24
         const up = currentTop < lastTop.current - 0.5 && height >= lastScrollHeight.current - 0.5
         const down = currentTop > lastTop.current + 0.5
         lastTop.current = currentTop
         lastScrollHeight.current = height
         if (up) following.current = false
-        else if (bottom && down) {
+        // A nudge up and back within one frame shows no movement, so resting at the very bottom also resumes following.
+        else if (bottom && down || gap < 1) {
           following.current = true
           setUnread(false)
         }
