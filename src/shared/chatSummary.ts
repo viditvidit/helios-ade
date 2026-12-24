@@ -8,7 +8,7 @@ type SummaryTurn = SavedTurn & { pendingAdmission?: true }
 export type ChatSummary = {
   hasHistory: boolean
   hasFileChanges?: boolean
-  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
+  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "media" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
   preview: string
   lastAcceptedPromptAt?: number
   notification: string
@@ -69,12 +69,12 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
   const githubRefs = [...turns].reverse().flatMap(turn => turnFacts(turn).githubRefs.map(ref => ({ runId: turn.id, ref })))
   const run = [...runs].reverse().find(run => run.id === last?.id)
   const lastTurn = last && (() => {
-    const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, steers: _steers, commands: _commands, ...metadata } = last
+    const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, media: _media, steers: _steers, commands: _commands, ...metadata } = last
     const hasProposedPlan = parts.some(part => part.type === "text" && !part.phase && part.text.search(proposedPlanTag) !== -1)
     return { ...metadata, hasReply: parts.some(part => part.type === "text" && part.phase !== "reasoning" && Boolean(part.text.trim())), changedFiles: fileChanges?.length ?? 0, hasProposedPlan: hasProposedPlan || undefined }
   })()
   // Plain text, so the system notification shows no Markdown, links' paths, or plan tags.
-  const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
+  const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid|html-preview|svg-preview)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
   let lastAcceptedPromptAt: number | undefined
   for (let index = turns.length - 1; index >= 0; index--) {
     const turn = turns[index]

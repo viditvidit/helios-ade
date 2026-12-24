@@ -105,6 +105,15 @@ export class Devices {
       throw error
     }
   }
+  /** Streams a saved artifact, so a large file is never held in memory or encoded as JSON. */
+  async artifact(hostId: string, hash: string) {
+    const device = this.connection(hostId)
+    const port = await this.hosts.tunnel(hostId, device.port)
+    const response = await fetch(`http://127.0.0.1:${port}/artifacts/${hash}`, { headers: { Authorization: `Bearer ${device.token}` }, signal: AbortSignal.timeout(600_000) })
+    if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
+    if (!response.ok || !response.body) throw new Error('The device could not supply the file.')
+    return response.body
+  }
   discover(hostId: string) {
     void this.connect(hostId, true).catch(() => { /* The catalog exposes the failure for retry. */ })
   }

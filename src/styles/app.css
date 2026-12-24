@@ -7,10 +7,22 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Keep the scrollbar thumb color non-inherited so toggling scroll/hover never recalculates descendant styles. */
+/* Keep layout/scroll custom properties non-inherited so toggling the rail, scrollbar, or footer never recalculates descendant styles. */
 @property --scrollbar-thumb {
   syntax: "*";
   inherits: false;
+}
+
+@property --quick-rail-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --conversation-footer-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 @utility transcript-fade {
@@ -117,31 +129,6 @@
 /* Pause spinners inside hidden/inert subtrees (collapsed sidebar, inactive tabs, hidden buttons). */
 :is([inert], [data-hidden], .invisible) [data-helios-mark] * {
   animation: none !important;
-}
-
-@property --sidebar-animated-width {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --pinned-context {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-/* Drive sidebar open/close purely via CSS so react-resizable-panels never re-renders per frame and the right pane stays still. */
-[data-sidebar-animating] > #projects {
-  flex: 0 0 var(--sidebar-animated-width) !important;
-}
-
-[data-sidebar-animating="active"] > #projects {
-  transition: flex-basis 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-}
-
-[data-sidebar-animating] #context[data-pinned-context] {
-  flex: 0 0 var(--pinned-context) !important;
 }
 
 /* Skip layout, paint, and layerization for off-screen completed turns once their real height is recorded. */

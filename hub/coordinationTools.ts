@@ -57,6 +57,27 @@ export const projectExecTool = {
   },
 }
 
+export const attachTool = {
+  name: "helios_attach",
+  description: "Show images or videos to the user beneath your reply, such as test screenshots or a screen recording. Use it for files the user asked to see or that are evidence for the result, after the recorder has finished writing them. Pass only the files you chose. Helios keeps its own copy, so the originals can be deleted afterwards. Attached media is not added to your context or another agent's.",
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["files"],
+    properties: {
+      files: {
+        type: "array", minItems: 1, maxItems: 20,
+        items: {
+          type: "object", additionalProperties: false, required: ["path"],
+          properties: {
+            path: { type: "string", description: "Regular file in this turn's workspace, absolute or relative to the working folder. Copy external recordings into the workspace first. PNG, JPEG, GIF or WebP up to 20 MiB each. MP4, MOV or WebM up to 100 MiB each." },
+            caption: { type: "string", maxLength: 500, description: "What the image or video shows" },
+          },
+        },
+      },
+    },
+  },
+}
+
 export const appsSearchTool = {
   name: "helios_apps_search",
   description: "Find actions in the apps the user connected for this Helios project, such as Gmail, Slack, Linear, or Notion. Search by task to get connectionId, tool, and its exact inputSchema, then call helios_apps_execute. Searching finds actions, not app content; put content filters in the action's arguments. Use only listed connections and tools. Never guess names or switch accounts.",

@@ -1,6 +1,7 @@
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { writeFileSync, renameSync } from "node:fs"
+import { createReadStream, writeFileSync, renameSync } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
@@ -48,7 +49,8 @@ import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
-import { discardDelegationTool } from "./coordinationTools.ts"
+import { ReplyMediaFiles } from "./replyMedia.ts"
+import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
 import { wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
@@ -114,6 +116,7 @@ const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefin
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
+const replyMedia = new ReplyMediaFiles(store, runtime, devices)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
@@ -173,6 +176,8 @@ const hostCatalog = () => {
 }
 async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
+  // Only devices reach this: an agent's own call is handled by the computer running it, in /context/team.
+  if (input.tool === attachTool.name) return replyMedia.receive(caller, input.args)
   if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
   if (input.tool === "helios_project_exec") return projectOperations.start(caller, input.args)
   if (input.tool === "helios_apps_search" || input.tool === "helios_apps_execute") {
@@ -320,8 +325,11 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
-      const bytes = store.artifact(url.pathname.slice(11))
-      response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
+      const file = store.artifactPath(url.pathname.slice(11))
+      const { size } = await stat(file)
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size })
+      await pipeline(createReadStream(file), response).catch(() => response.destroy())
+      return
     } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
@@ -477,7 +485,10 @@ const server = createServer(async (request, response) => {
           case "/compare/judge-prompt": result = delegations.judgePrompt(input.threadId, input.groupId); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
+            const relayed = deviceService.owns(caller.id)
+            result = input.tool === attachTool.name
+              ? await replyMedia.attach(caller, input.args, relayed ? media => deviceService.context(caller.id, "team", { tool: attachTool.name, args: { media } }) : undefined)
+              : relayed ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
             break
           }
           case "/context/read": {

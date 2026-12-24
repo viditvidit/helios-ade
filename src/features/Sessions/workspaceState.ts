@@ -28,6 +28,8 @@ export type Turn = {
   parts: TranscriptPart[]
   images?: string[]
   attachments?: ChatAttachment[]
+  /** Images and videos the agent attached to this reply. */
+  media?: import("@/shared/replyMedia").ReplyMedia[]
   startedAt?: number
   finishedAt?: number
   error?: string

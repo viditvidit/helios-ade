@@ -1,14 +1,17 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { remarkReply } from "./remarkReply"
+import { QuoteButton } from "../Selection/SelectionToChat"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
+import { CopyButton } from "@/components/CopyButton"
 import { WebLink } from "@/components/WebLink"
-import { Children, createContext, memo, useContext, useMemo } from "react"
-import type { ComponentProps, ReactNode } from "react"
+import { Children, createContext, lazy, memo, Suspense, useContext, useMemo } from "react"
+import type { ComponentProps, ComponentType, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
-import { MarkdownCodeBlock } from "./MessageCode"
+import { MarkdownCodeBlock, RenderBoundary } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
@@ -18,6 +21,10 @@ import type { Root } from "mdast"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { GitHubLink } from "./GitHubLink"
 import { gitHubMentionRef, gitHubMentionScheme, githubMentions } from "./githubMentions"
+
+const MathFormula = lazy<ComponentType<{ raw: string }>>(() => import("@/components/MathFormula").catch(() => ({
+  default: ({ raw }) => <span>{raw}</span>,
+})))
 
 function mentionLinks(skillNames?: readonly string[]) {
   return (tree: Root) => {
@@ -207,6 +214,21 @@ const markdownComponents: Components = {
   a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
   pre: MarkdownCodeBlock,
+  table: ({ node, ...props }) => {
+    const markdown = node?.properties["data-markdown"]
+    if (typeof markdown !== "string") return <table {...props} />
+    return <div className="group/table relative first:[&>table]:mt-0! last:[&>table]:mb-0! [&_th:last-child]:pe-14!">
+      <table {...props} />
+      <span className="absolute end-1 top-1 flex opacity-0 group-hover/table:opacity-100 focus-within:opacity-100">
+        <QuoteButton text={markdown} content="table" />
+        <CopyButton text={markdown} content="table" />
+      </span>
+    </div>
+  },
+  span: ({ node, ...props }) => {
+    const raw = node?.properties["data-latex"]
+    return typeof raw === "string" ? <Suspense fallback={<span data-pending-gui>{raw}</span>}><MathFormula raw={raw} /></Suspense> : <span {...props} />
+  },
 }
 const previewComponents: Components = {
   a: props => renderLink(props, true),
@@ -217,10 +239,14 @@ const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames, preview }: { text: string; inBubble?: boolean; skillNames?: readonly string[]; preview?: boolean }) {
-  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
-  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
   const source = useMemo(() => quoteLinks(text), [text])
+  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
+  const plugins = useMemo(() => [
+    remarkGfm, ...(preview ? [] : [remarkReply]), () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions]),
+  ], [preview, skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+    <RenderBoundary source={source} fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}>
+      <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+    </RenderBoundary>
   </MarkdownSurface>
 })

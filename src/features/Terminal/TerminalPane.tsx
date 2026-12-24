@@ -12,7 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { projectName, uid } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions"
@@ -222,7 +222,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
   const sessionId = tab.id
   const directory = tab.root.directory
   const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, pinned: true, owner, action})
-  const { preferences, dark, colorThemeId } = usePreferences()
+  const { preferences, dark, colorThemeId } = useWorkspacePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
   const options = useRef<Pick<Terminal["options"], "theme" | "fontSize" | "scrollback" | "cursorStyle" | "cursorBlink">>({})
   const live = useRef<{ terminal: Terminal; fit: () => void }>(undefined)

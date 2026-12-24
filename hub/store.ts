@@ -4,6 +4,7 @@ import { OrchestrationStore } from "./orchestrationStore.ts"
 import { restoreSteerPositions } from "./steerHistory.ts"
 import type { SavedThread } from "../src/shared/hub.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
+import { open, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
@@ -394,8 +395,34 @@ export class Store {
     }
     return hash
   }
-  artifact(hash: string) {
+  /** Saves a stream of up to `limit` bytes without holding it in memory. */
+  async putArtifactStream(source: AsyncIterable<Uint8Array>, limit: number) {
+    const temporary = join(this.artifacts, `stream.${randomUUID()}`)
+    const digest = createHash("sha256")
+    let size = 0
+    try {
+      const file = await open(temporary, "wx", 0o600)
+      try {
+        for await (const chunk of source) {
+          size += chunk.length
+          if (size > limit) throw new Error("The file is larger than expected.")
+          digest.update(chunk)
+          await file.writeFile(chunk)
+        }
+      } finally { await file.close() }
+      const hash = digest.digest("hex")
+      await rename(temporary, join(this.artifacts, hash))
+      return { hash, size }
+    } catch (error) {
+      await rm(temporary, { force: true })
+      throw error
+    }
+  }
+  artifactPath(hash: string) {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid artifact identity")
-    return readFileSync(join(this.artifacts, hash))
+    return join(this.artifacts, hash)
+  }
+  artifact(hash: string) {
+    return readFileSync(this.artifactPath(hash))
   }
 }

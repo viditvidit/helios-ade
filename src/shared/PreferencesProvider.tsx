@@ -202,7 +202,8 @@ type PreferencesValue = {
   reset: () => void
 }
 
-type WorkspacePreferencesValue = Omit<PreferencesValue, "preferences"> & { preferences: Omit<Preferences, "sidebarVisible"> }
+export type WorkspacePreferences = Omit<Preferences, "sidebarVisible" | "chatContextVisible" | "contextVisible">
+type WorkspacePreferencesValue = Omit<PreferencesValue, "preferences"> & { preferences: WorkspacePreferences }
 
 type PreferencesStore = {
   snapshot: PreferencesValue
@@ -221,7 +222,7 @@ function sameWorkspacePreferences(a: PreferencesValue, b: PreferencesValue) {
   if (pa === pb) return true
   const keys = new Set([...Object.keys(pa), ...Object.keys(pb)])
   for (const key of keys) {
-    if (key === "sidebarVisible") continue
+    if (key === "sidebarVisible" || key === "chatContextVisible" || key === "contextVisible") continue
     if (pa[key as keyof Preferences] !== pb[key as keyof Preferences]) return false
   }
   return true
@@ -327,11 +328,18 @@ export function usePreference<T>(select: (state: PreferencesValue) => T): T {
   return useSyncExternalStore(store.subscribe, () => select(store.getSnapshot()))
 }
 
-/** Preferences excluding `sidebarVisible`, so toggling the project sidebar never re-renders unrelated subtrees. */
+/** Preferences excluding sidebar and workbench visibility, so toggling either pane never re-renders unrelated subtrees. */
 export function useWorkspacePreferences(): WorkspacePreferencesValue {
   const store = useContext(PreferencesContext)
   if (!store) throw new Error("PreferencesProvider is required.")
   return useSyncExternalStore(store.subscribe, store.getWorkspaceSnapshot)
+}
+
+/** Reads the latest preferences synchronously inside event handlers without subscribing to updates. */
+export function useReadPreferences() {
+  const store = useContext(PreferencesContext)
+  if (!store) throw new Error("PreferencesProvider is required.")
+  return useCallback(() => store.getSnapshot().preferences, [store])
 }
 
 export function usePreferences() {

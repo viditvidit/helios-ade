@@ -40,13 +40,15 @@ export function ChangesReview({ visible, tab, session, prWritingModelId, review,
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
   const [choice, setChoice] = useState<{ tab?: object; review?: TurnReview; source: Source }>()
   // A turn still editing counts once it has recorded files, so Last turn follows the agent live; until then the previous completed turn stays.
-  const last = useMemo(() => {
+  const { selected, liveFiles } = useMemo(() => {
+    if (review) return { selected: session?.turns.find(turn => turn.id === review.turnId) }
     const turns = visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().filter(turn => !turn.pendingAdmission && !turn.error && !turn.stopped)
     const running = turns.find(turn => turn.runState === "starting" || turn.runState === "running")
-    return (running && turnFileChanges(running).length ? running : undefined) ?? turns.find(turn => !turn.runState || turn.runState === "completed")
-  }, [session?.turns, session?.history])
-  const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
-  const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
+    const files = running && turnFileChanges(running)
+    if (files?.length) return { selected: running, liveFiles: files }
+    return { selected: turns.find(turn => !turn.runState || turn.runState === "completed") }
+  }, [session?.turns, session?.history, review])
+  const turnFiles = useMemo(() => liveFiles ?? (selected ? turnFileChanges(selected) : []), [liveFiles, selected])
   // The tab title and source menu both use the current checkout totals.
   const pane = useRef<HTMLElement>(null)
   const polledTrees = useRef(trees)
@@ -103,6 +105,13 @@ export function ChangesReview({ visible, tab, session, prWritingModelId, review,
   const currentBulk = bulk?.source === source && bulk.review === review ? bulk : undefined
   const expanded = currentBulk?.expanded ?? recorded
   const current = sources.find(option => option.id === source)
+  // Keep a recorded review intact while a different turn streams in the chat.
+  const readPatch = runner?.readTurnPatch
+  const turnList = useMemo(() => source === "turn" && <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
+    checkout={turnTree && { directory: turnTree.root.directory, access: turnTree.access }}
+    openFile={turnTree && (path => openFile(path, { stage: "unstaged" }, turnTree.root))}
+    renderDiff={(file, order) => <RecordedDiff wrap={wrap} order={order} key={file.patch?.hash} file={file} readPatch={readPatch} />} empty="No file changes were recorded for this turn." />,
+  [source, selected?.id, expanded, review, find.active, turnFiles, turnTree, openFile, wrap, readPatch])
   return <ReviewFindContext.Provider value={find}><section ref={pane} aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <header className={`relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2 ${recorded ? "border-b" : ""}`}>
       <DropdownMenu.Root>
@@ -135,10 +144,7 @@ export function ChangesReview({ visible, tab, session, prWritingModelId, review,
         {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} threadId={session?.id} runner={runner} modelId={prWritingModelId ?? session?.modelId ?? (session && summaryOf(session).lastTurn?.modelId)} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
       </div>
     </header>
-    {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
-      checkout={turnTree && { directory: turnTree.root.directory, access: turnTree.access }}
-      openFile={turnTree && (path => openFile(path, { stage: "unstaged" }, turnTree.root))}
-      renderDiff={(file, order) => <RecordedDiff wrap={wrap} order={order} key={file.patch?.hash} file={file} readPatch={runner?.readTurnPatch} />} empty="No file changes were recorded for this turn." />
+    {source === "turn" ? turnList
       : typeof source === "object" ? owner ? <WorkspaceAccessContext.Provider value={owner.access}>
         <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} checkout={{ directory: owner.root.directory, access: owner.access }} openFile={path => openFile(path, { stage: "unstaged" }, owner.root)} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
           renderDiff={(file, order) => <ReviewDiff wrap={wrap} order={order} directory={owner.root.directory} path={file.path} revision={{ stage: "unstaged", commit: source.hash }} />} />

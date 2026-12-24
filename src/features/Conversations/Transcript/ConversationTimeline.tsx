@@ -20,6 +20,7 @@ import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
 import { ImageGallery } from "../Attachments/ImageGallery"
+import { ReplyMediaList } from "../Attachments/ReplyMediaList"
 import { TurnFiles } from "./TurnFiles"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ElapsedTime } from "./ElapsedTime"
@@ -267,7 +268,8 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   const compareOnly = compareTasks.length > 0 && !turn.modelId && !parts.length
   const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
   const copyText = withoutGenerativeUi(responseText)
-  const hasResponse = !compareOnly && (parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || waiting || sending || response.stopped || response.error)
+  const media = segments.flatMap(segment => segment.media ?? [])
+  const hasResponse = !compareOnly && (parts.length > 0 || media.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || waiting || sending || response.stopped || response.error)
   return <>
     {!turn.continuationOf && turn.handoffFrom && handoff && <p className="mb-6 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} identity={previousAccount?.agentId ?? turn.handoffFrom} size={12} />}{previousAccount?.provider ?? turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} identity={currentAgentId} size={12} />{currentAccount?.provider ?? participantDisplayLabel(turn.participantName, turn.providerKind)}</p>}
     {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantDisplayLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
@@ -288,6 +290,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
         <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
         </StreamingReply.Provider>
+        {!delegationStatus && !active && <ReplyMediaList files={media} read={readAttachment} />}
         {!delegationStatus && !active && <TurnFiles segments={segments} reviewChanges={reviewChanges} />}
         {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
           {copyText && <CopyButton text={copyText} content="message" />}

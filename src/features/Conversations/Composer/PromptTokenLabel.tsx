@@ -6,7 +6,7 @@ import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
 import { ModelMentionCatalog } from "./modelMentionCatalog"
 import { AgentIcon } from "@/components/AgentIcon"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
-import { parseModelMention } from "@/shared/heliosCommands"
+import { modelMentions, parseModelMention } from "@/shared/heliosCommands"
 import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon, QuoteDownIcon, Cursor01Icon, GithubIcon, GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -58,11 +58,20 @@ function ModelLabel({ raw }: { raw: string }) {
   </span>
 }
 
+/** A `/delegate`, `/consult` or `/review` command and its models as one badge. */
+function CommandLabel({ name, token }: { name: string; token: string }) {
+  return <span className="mx-0.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-xl bg-foreground/10 px-2 py-px align-baseline text-[0.92em] leading-snug" data-mention-kind="command">
+    <span className="text-muted-foreground capitalize">{name}</span>
+    {modelMentions(token).map(model => <ModelLabel key={model.start} raw={model.name} />)}
+  </span>
+}
+
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
+  if (kind === "command") return <CommandLabel name={name} token={mention.token} />
   if (kind === "model") return <ModelLabel raw={name} />
   if (kind === "quote" || kind === "element" || kind === "github") return <QuoteLabel text={name} kind={kind} />
   const label = kind === "skill" ? (mention.token.startsWith("/$") ? name : name.split(":").at(-1))

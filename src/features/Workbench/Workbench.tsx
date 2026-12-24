@@ -36,6 +36,7 @@ import { ScratchpadsSection } from "./Scratchpads/ScratchpadsSection"
 import type { ProjectScratchpadsStore } from "./Scratchpads/useProjectScratchpads"
 
 const GitHubPane = lazy(() => import("./GitHub/GitHubPane"))
+const tabTriggerClass = "min-w-0 flex-1 justify-start rounded-xl px-1.5 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
 
 function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratchpadsStore) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
@@ -58,7 +59,7 @@ function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratc
 
 function revealTab(trigger: Element) {
   const strip = trigger.closest('[data-slot="workbench-header"]')
-  if (!strip) return
+  if (!strip || strip.scrollWidth <= strip.clientWidth) return
   const viewport = strip.getBoundingClientRect()
   const padding = getComputedStyle(strip)
   const left = viewport.left + (parseFloat(padding.scrollPaddingLeft) || 0)
@@ -137,8 +138,11 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (!visible) return
     const trigger = heading.current?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]')
     if (focusTab.current) trigger?.focus({ preventScroll: true })
-    if (trigger) revealTab(trigger)
     focusTab.current = false
+    if (!trigger) return
+    // Defer tab-strip measurement past parent panel resize so opening the workbench never forces a pre-resize reflow.
+    const frame = requestAnimationFrame(() => { if (trigger.isConnected) revealTab(trigger) })
+    return () => cancelAnimationFrame(frame)
   }, [active, fullscreen, tabs.length, visible])
 
   function select(id: string) {
@@ -163,9 +167,9 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (blank) close(blank, false, true)
   }
 
-  function openFile(path: string, revision: FileRevision, root: FileRoot) {
-    open({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
-  }
+  const openFile = useCallback((path: string, revision: FileRevision, root: FileRoot) => {
+    openLatest({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
+  }, [])
 
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
@@ -283,7 +287,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
   }
 
   const openedBrowserTabs = useRef(new Set<string>())
+  const mountedBrowsers = useRef(new Set<string>())
   const profilesSupported = useBrowserProfilesSupported()
+  if (visible && activeTab?.kind === "browser" && profilesSupported !== undefined) mountedBrowsers.current.add(activeTab.id)
+  useEffect(() => {
+    const openIds = new Set(tabs.filter(tab => tab.kind === "browser").map(tab => tab.id))
+    for (const id of mountedBrowsers.current) if (!openIds.has(id)) mountedBrowsers.current.delete(id)
+  }, [tabs])
   // A temporary chat browses privately, including tabs pinned to a named profile before it became temporary.
   const browserProfiles = profilesSupported && !session.temporary ? preferences.browserProfiles : []
   const knownProfile = (id?: string) => id === "private" || browserProfiles.some(profile => profile.id === id) ? id : undefined
@@ -338,7 +348,8 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (!created) return
     launch({ id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId }, event)
   }
-  const launcher = <>
+  const hasMountedBrowser = tabs.some(tab => tab.kind === "browser" && mountedBrowsers.current.has(tab.id))
+  const launcher = hasMountedBrowser && <>
     <div className="grid auto-rows-max grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-2" role="group" aria-label="Workspace shortcuts">
       <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
       <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "changes" }, event)}><Icon icon={GitPullRequestIcon} />Changes</Button>
@@ -394,7 +405,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
 
   const tabStrip = <>
     <div ref={heading} data-slot="workbench-header"
-      className="flex min-h-(--header-height) min-w-0 items-center overflow-x-auto overscroll-x-contain scroll-ps-2 ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)]">
+      className="flex min-h-(--header-height) min-w-0 items-center overflow-x-auto overscroll-x-contain scroll-ps-[7px] ps-[7px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)]">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
         className="shrink-0 gap-1 py-[3px]">
         {tabs.map((tab) => {
@@ -412,13 +423,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted data-[counts]:max-w-none" data-slot="workbench-tab" data-active={active === tab.id || undefined} data-counts={tab.id === "changes" || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
               onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
-              <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+              <TabsTrigger className={tabTriggerClass}
                 value={tab.id} title={title} aria-description={working ? "Working" : undefined} aria-keyshortcuts="Delete"
                 onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
                 {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <Icon icon={icon} size={14} />}
                 <span className="truncate">{title}</span>
               </TabsTrigger>
-            </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+            </ThreadMenu> : <TabsTrigger className={tabTriggerClass}
               value={tab.id} title={dirty ? `${title} · Unsaved` : title} aria-description={working ? "Working" : tab.kind === "file" ? [dirty ? "Unsaved changes" : undefined, [tab.directory?.replace(/\/$/, "") ?? tab.root?.directory, tab.path].filter(Boolean).join("/")].filter(Boolean).join(". ") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
@@ -432,7 +443,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
               className="shrink-0 text-muted-foreground" label={`Delete ${title}`} title="Delete side chat" size="icon-xs"
               onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={13} /></IconButton>}
-            {active === tab.id && <IconButton className="me-0.5 shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
+            {active === tab.id && <IconButton className="shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
               onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
         })}
@@ -460,7 +471,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview visible={visible} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+        <ChangesReview visible={visible && active === "changes"} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} tab={changesTab} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
           trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined, source: "turn" })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
@@ -485,16 +496,21 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
             </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
           </TabsContent>
         }
+      if (tab.kind === "browser") {
+        if (!mountedBrowsers.current.has(tab.id)) return null
+        return <TabsContent key={tab.id} value={tab.id} forceMount className="min-h-0 min-w-0 flex-col overflow-clip data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
+          {profilesSupported !== undefined && <BrowserPane visible={visible && active === tab.id} openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
+            pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
+            root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+            profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
+            openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
+            onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
+        </TabsContent>
+      }
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
-      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {visible && tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
-          pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
-          root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
-          profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
-          openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
-          onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
+      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined

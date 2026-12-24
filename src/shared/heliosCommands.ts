@@ -1,4 +1,5 @@
 import { codeFences } from "./codeFences.ts"
+import { promptLiterals } from "./promptLiterals.ts"
 
 /** Helios commands that hand work to other models. The selected agent performs the delegation through the context bridge. */
 export const modelCommands = ["delegate", "consult", "review"] as const
@@ -20,18 +21,25 @@ export function parseModelMention(raw: string): { id: string; effort?: string } 
 
 /** `@model:<account/model>` (optionally `#<effort>`) names a model in a Helios command. */
 export function modelMentions(text: string) {
-  const fences = codeFences(text)
+  const literal = promptLiterals(text)
   return [...text.matchAll(new RegExp(String.raw`(?<!\S)@model:(${modelRef})(?=\s|$)`, "g"))]
-    .filter(match => !fences.some(({ start, end }) => match.index >= start && match.index < end))
+    .filter(match => !literal(match.index))
     .map(match => ({ start: match.index, token: match[0], kind: "model", name: match[1] }))
 }
 
 export type ModelCommandCall = { name: ModelCommandName; targets: { id: string; effort?: string }[] }
 
 function findModelCommands(prompt: string) {
-  const fences = codeFences(prompt)
+  const literal = promptLiterals(prompt)
   const pattern = new RegExp(String.raw`(?<!\S)\/(delegate|consult|review)((?:\s+@model:${modelRef})+)(?=\s|$)`, "gi")
-  return [...prompt.matchAll(pattern)].filter(match => !fences.some(({ start, end }) => match.index >= start && match.index < end))
+  return [...prompt.matchAll(pattern)].filter(match => !literal(match.index))
+}
+
+/** Each model command with its chosen models as one token, shown as a single badge. `tail` is where its last model starts. */
+export function modelCommandMentions(text: string) {
+  return findModelCommands(text).map(match => ({
+    start: match.index, token: match[0], kind: "command", name: match[1].toLowerCase(), tail: match[0].lastIndexOf("@model:"),
+  }))
 }
 
 /**

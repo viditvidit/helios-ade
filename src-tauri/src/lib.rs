@@ -1,5 +1,6 @@
 mod browser;
 mod browser_profiles;
+mod chat_media;
 mod chat_windows;
 mod managed_hub;
 #[cfg(target_os = "macos")]
@@ -125,6 +126,7 @@ pub fn run() {
             project::project_office,
             project::project_model,
             project::chat_image,
+            chat_media::save_chat_media,
             project::project_search,
             project::project_changes,
             project::project_diff,

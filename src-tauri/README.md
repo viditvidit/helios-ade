@@ -4,6 +4,8 @@ Tauri hosts the React renderer and exposes native commands for local workspace o
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 
+[Reply media](src/chat_media.rs) saves an image or video from a chat reply to the Downloads folder under a free name. The renderer sends the bytes, and only image and video extensions are accepted.
+
 On macOS the main window applies the shared **Keep Mac awake while Helios is running** preference at startup and when it changes. [Keep awake](src/keep_awake.m) holds one Foundation activity for idle system sleep across all workspace windows. Disabling the preference or quitting ends the activity. Display sleep and locking stay under system control.
 
 [Chat windows](src/chat_windows.rs) are secondary workspace windows that share a chat ownership registry. The native side keeps the state each window opened with (so a reload restores it), focuses an existing chat window instead of opening a second, and tells the main window when a chat window closes so its chat returns there. Closing the main window hides it while detached chats are open, so they can still save through it. Menu commands, Command+W, and the clipboard bridge act on the focused window. A browser preview reparents into the window that attaches it, so a moved chat keeps its open pages; closing a chat window closes the previews in it. Terminal shells outlive their window like a reload, and the next window to attach takes ownership of the same shell.

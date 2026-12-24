@@ -40,6 +40,7 @@
     "allow-project-office",
     "allow-project-model",
     "allow-chat-image",
+    "allow-save-chat-media",
     "allow-project-search",
     "allow-project-changes",
     "allow-project-diff",

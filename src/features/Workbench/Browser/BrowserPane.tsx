@@ -142,6 +142,7 @@ function paneBounds(element: HTMLElement): Bounds | null {
 
 export type BrowserPage = { url: string; title: string; favicon: string | null }
 type BrowserProps = {
+  visible: boolean
   tabId: string; url?: string; directory: string; root?: FileRoot; preview?: PreviewRoute
   /** The project's folders; local dev servers started inside them appear as address suggestions. */
   projectRoots?: readonly FileRoot[]
@@ -292,7 +293,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
+function BrowserView({ visible, openSettings, attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -332,8 +333,11 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
   const [download, setDownload] = useState<DownloadNotice>()
   const mounted = useRef(true)
   const nativeLive = useRef(false)
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
+  const visibilityControl = useRef<{ show: () => void; hide: () => void }>(undefined)
   const [requested, setRequested] = useState(Boolean(initial.current))
-  const servers = useProjectServers(projectRoots, !requested)
+  const servers = useProjectServers(projectRoots, visible && !requested)
   const openUrl = useRef<(url: string, replace?: boolean) => void>(undefined)
   const pendingRoute = useRef<PreviewRoute>(undefined)
   const requestVersion = useRef(0)
@@ -346,16 +350,22 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
     openNewTab.current = openTab
   }, [onUrl, onPage, openTab])
 
-  // Hide the native preview synchronously before paint when switching away or opening a blank New tab.
+  // Keep the React view mounted across workbench hides and tab switches, hiding only the native webview and pausing watchers.
   useLayoutEffect(() => {
-    if (!requested) hideWindowBrowsers()
-    return () => {
+    if (!visible) {
+      visibilityControl.current?.hide()
+      setFinding(false)
+      setPicking(false)
       if (nativeLive.current) {
         nativeLive.current = false
         void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
       }
+      void invoke("browser_pick", { sessionId: tabId, cancel: true }).catch(() => undefined)
+      return
     }
-  }, [tabId, requested])
+    if (!requested) hideWindowBrowsers()
+    else visibilityControl.current?.show()
+  }, [tabId, requested, visible])
 
   useEffect(() => {
     const element = host.current
@@ -445,7 +455,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
 
     function move() {
       frame = 0
-      if (stopped) return
+      if (stopped || !visibleRef.current) return
       if (layingOut) { dirty = true; return }
       const slot = document.querySelector("[data-composer-slot]")
       if (slot !== composer) {
@@ -472,6 +482,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
             attached = true
             setReady(true)
             if (desired === target && requestedByUser) remember(target)
+            if (!visibleRef.current) return
             geometry = JSON.stringify([bounds, cutouts])
             locate()
             schedule()
@@ -484,6 +495,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
       const key = cutouts ? JSON.stringify([bounds, cutouts]) : "suspended"
       if (geometry === key) return
       geometry = key
+      nativeLive.current = Boolean(bounds && cutouts)
       // Send only one layout at a time. On completion, re-measure only if another change arrived.
       layingOut = true
       dirty = false
@@ -492,16 +504,16 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
         .catch(report)
         .finally(() => {
           layingOut = false
-          if (dirty && !stopped) { dirty = false; schedule() }
+          if (dirty && !stopped && visibleRef.current) { dirty = false; schedule() }
         })
     }
 
     function schedule() {
-      if (!stopped && !frame) frame = requestAnimationFrame(move)
+      if (!stopped && visibleRef.current && !frame) frame = requestAnimationFrame(move)
     }
 
     function locate() {
-      if (!attached || stopped || busy || document.hidden) return
+      if (!attached || stopped || busy || document.hidden || !visibleRef.current) return
       busy = true
       // Read-only polling runs off browserQueue so layout and hide updates never wait behind it.
       void invoke<BrowserLocation | null>("browser_control", { sessionId: tabId, action: { kind: "location" } })
@@ -538,22 +550,72 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
     size.observe(element)
     // Page watchers start with the first requested URL, so an empty tab costs nothing while idle.
     let started = false
+    let observing = false
     let overlays: MutationObserver | undefined
     let watch = 0
     let reconnect = 0
-    function begin() {
-      if (started || stopped) return
-      started = true
+    function onScroll(event: Event) {
+      const target = event.target
+      if (target instanceof Element && target.closest("[data-chat-workspace]") && !target.closest("[data-composer-slot]")) return
+      schedule()
+    }
+    function startWatching() {
+      if (observing || stopped || !started || !visibleRef.current) return
+      observing = true
       // Native views paint above DOM overlays. Popper also positions its wrapper after mounting.
-      overlays = new MutationObserver(schedule)
+      overlays = new MutationObserver(records => {
+        for (const record of records) {
+          const target = record.target instanceof Element ? record.target : record.target.parentElement
+          if (!target) { schedule(); return }
+          // Ignore chat transcript and project sidebar updates; portals mount under document.body and overlays mount in the workbench or composer slot.
+          if (target.closest("[data-chat-pane]") && !target.closest("[data-composer-slot]")) continue
+          if (target.closest("#projects")) continue
+          schedule()
+          return
+        }
+      })
       overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "inert", "style"] })
       document.addEventListener("animationend", schedule, true)
       document.addEventListener("transitionend", schedule, true)
       window.addEventListener("resize", schedule)
-      window.addEventListener("scroll", schedule, true)
+      window.addEventListener("scroll", onScroll, true)
       document.addEventListener("visibilitychange", schedule)
       watch = window.setInterval(locate, 750)
       reconnect = window.setInterval(checkConnection, 5000)
+    }
+    function stopWatching() {
+      if (!observing) return
+      observing = false
+      overlays?.disconnect()
+      overlays = undefined
+      document.removeEventListener("animationend", schedule, true)
+      document.removeEventListener("transitionend", schedule, true)
+      window.removeEventListener("resize", schedule)
+      window.removeEventListener("scroll", onScroll, true)
+      document.removeEventListener("visibilitychange", schedule)
+      window.clearInterval(watch)
+      window.clearInterval(reconnect)
+      watch = 0
+      reconnect = 0
+    }
+    function begin() {
+      if (started || stopped) return
+      started = true
+      startWatching()
+    }
+    visibilityControl.current = {
+      show() {
+        if (stopped) return
+        if (started) startWatching()
+        schedule()
+      },
+      hide() {
+        cancelAnimationFrame(frame)
+        frame = 0
+        geometry = ""
+        dirty = false
+        stopWatching()
+      },
     }
     let resolving = false
     let connectionLost = false
@@ -605,19 +667,13 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
 
     return () => {
       stopped = true
+      visibilityControl.current = undefined
       for (const unlisten of unlisteners) unlisten()
       layout.current = undefined
       openUrl.current = undefined
       cancelAnimationFrame(frame)
-      window.clearInterval(watch)
-      window.clearInterval(reconnect)
+      stopWatching()
       size.disconnect()
-      overlays?.disconnect()
-      document.removeEventListener("animationend", schedule, true)
-      document.removeEventListener("transitionend", schedule, true)
-      window.removeEventListener("resize", schedule)
-      window.removeEventListener("scroll", schedule, true)
-      document.removeEventListener("visibilitychange", schedule)
       if (nativeLive.current || attached || attaching) {
         nativeLive.current = false
         void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})

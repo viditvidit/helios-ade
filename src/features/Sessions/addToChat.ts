@@ -9,7 +9,7 @@ function chatPrompt(chatId: string) {
 export function addReferenceToChatDraft(edit: (update: SessionEdit) => void, chatId: string, text: string, separator?: string) {
   const field = chatPrompt(chatId)
   if (field && !field.dispatchEvent(new CustomEvent("helios-insert-reference", { detail: text, cancelable: true }))) return
-  appendToChatDraft(edit, chatId, text, separator)
+  appendToChatDraft(edit, chatId, `${text} `, separator)
 }
 
 /** Appends text to a chat's draft and puts the composer caret after it, the way generative UI actions join the draft. */

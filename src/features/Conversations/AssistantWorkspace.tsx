@@ -10,7 +10,7 @@ import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDispla
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { MessageFiles } from "./Transcript/MessageText"
@@ -118,7 +118,7 @@ type Props = {
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -366,8 +366,10 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary) => {
     if (keepDraft || (mode && !operation)) flushDraft()
     else setDraftImmediate("")
+    // Sending can load the whole earlier history above the view, so follow the new message even if the user had scrolled up.
+    latest()
     return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary)
-  }, [flushDraft, send, setDraftImmediate])
+  }, [flushDraft, latest, send, setDraftImmediate])
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft)
     return () => {
@@ -493,8 +495,9 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   // Include adjacent continuations under the same prompt, just like the reply's files card.
   let responseStart = session.turns.length - 1
   while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
-  const responseFiles = useMemo(() => replyFileChanges(session.turns.slice(responseStart)), [session.turns, responseStart])
-  const latestDiff = (!nativeRunning || parentExecuting || parked) && responseFiles.some(file => file.additions || file.deletions)
+  const responseFiles = useMemo(() => parentExecuting || parked ? replyFileChanges(session.turns.slice(responseStart)) : [],
+    [parentExecuting, parked, session.turns, responseStart])
+  const latestDiff = responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
@@ -672,6 +675,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         else if (!comparing && commands.submit) commands.submit()
         else if (comparing && canSendCompare && sendCompare) {
           setDraftImmediate("")
+          latest()
           void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
             .then(() => setCompareActive(false))
             .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
@@ -773,7 +777,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   function floating(conversation: ReactNode) {
     if (!compact || !slot) return null
     return createPortal(<div data-browser-overlay={expanded || undefined} className={expanded
-      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-footer-height:0px] [--conversation-bottom-fade:16px]"
+      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-bottom-fade:16px]"
       : "flex min-h-0 flex-col gap-1.5"}>
       <Button data-browser-overlay type="button" size="xs" variant={expanded ? "ghost" : "outline"}
         className={expanded ? "pointer-events-auto m-1.5 shrink-0 self-end" : "pointer-events-auto me-1 shrink-0 self-end rounded-full bg-card shadow-sm"}
@@ -788,7 +792,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     </div>, slot, "full-view-composer")
   }
 
-  if (empty) return <div data-chat-workspace data-chat-id={session.id} onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
+  if (empty) return <div data-chat-workspace data-chat-id={session.id} data-quick-inset onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
     {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
@@ -823,7 +827,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
+    <div data-workspace-focus data-focus-default data-quick-inset className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
       const scroll = event.currentTarget
       const top = scroll.scrollTop
       events.onScroll(scroll, top)
@@ -835,7 +839,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt) => { latest(); return editFrom(turnId, prompt) } : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
           renderCompare={tasks => openDelegation && runner?.delegations && <CompareCard tasks={tasks} access={runner.delegations}
@@ -843,8 +847,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             usage={runner.usage} computerName={delegationComputerName ?? runner.computerName}
             keepCompare={keepCompare} judgeCompare={judgeCompare} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
-            implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
-            revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
+            implement={() => void sendPrompt(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
+            revise={feedback => void sendPrompt(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
         {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -874,25 +878,25 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
       </div>
     </div>
     </div>
-  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-bottom-fade:60px]">
     {floating(conversation)}
     {!expanded && conversation}
-    <div ref={footer} className={[
+    <div ref={footer} data-quick-inset className={[
       "pointer-events-none absolute start-0 end-1.5 bottom-0 isolate z-2 pe-[calc(var(--quick-rail-inset,0px)-6px)]",
       "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background before:transform-gpu",
       "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
-    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
-      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running || latestDiff ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+    <div data-quick-inset className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
+      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
         {latestDiff && <TurnDiffTotals files={responseFiles} compact />}
-        {!running && !latestDiff && <Icon icon={ArrowDown02Icon} />}
+        {!running && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}
     </div>
   </div>
-}
+})

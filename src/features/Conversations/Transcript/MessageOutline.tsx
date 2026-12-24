@@ -95,7 +95,6 @@ export function MessageOutline({ turns, partial, delegations, sourceChat, comput
     }
     const update = () => {
       frame = 0
-      if (scroller.closest("[data-sidebar-animating]")) return
       const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3
       index = Math.min(index, Math.max(0, messages.length - 1))
       while (index > 0 && messageTop(messages[index]) > top) index--

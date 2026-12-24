@@ -28,8 +28,9 @@ import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./Proj
 import { ChatImage, isImagePath } from "@/features/Conversations"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
 import { isNotebookPath } from "./notebook"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import { CopyButton } from "@/components/CopyButton"
+import { staticPreviewCsp } from "@/shared/staticPreview"
 import { fileEditDirty, fileEditDraft, setFileEditDraft } from "./fileEditDrafts"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
@@ -50,8 +51,8 @@ export const ProjectFile = memo(function ProjectFile({ tabId, active, directory,
 }) {
   const openRelative = useCallback((nextPath: string, nextFragment?: string) => openFile(nextPath, nextFragment, tabDirectory, tabRoot), [openFile, tabDirectory, tabRoot])
   const access = useWorkspaceAccess()
-  const { dark, preferences } = usePreferences()
-  const defaultEdit = preferences.fileOpenMode === "edit"
+  const dark = usePreference(state => state.dark)
+  const defaultEdit = usePreference(state => state.preferences.fileOpenMode === "edit")
   const delimiter = /\.csv$/i.test(path) ? "," : /\.tsv$/i.test(path) ? "\t" : undefined
   const [explicitEditing, setExplicitEditing] = useState(() => !delimiter && !defaultEdit && !!fileEditDraft(tabId))
   const [editUnsupportedKey, setEditUnsupportedKey] = useState<string>()
@@ -163,7 +164,7 @@ export const ProjectFile = memo(function ProjectFile({ tabId, active, directory,
         : <Suspense fallback={loading}>{showNotebook
             ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openRelative} />
             : showPreview && delimiter ? <FileDelimited text={data.text} delimiter={delimiter} tabId={tabId} truncated={data.truncated} />
-            : showPreview && html ? <iframe title={`Preview of ${path}`} sandbox="" style={{ colorScheme: dark ? "dark" : "light" }} srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}</style>${data.text}`} className="min-h-0 w-full flex-auto border-0 bg-background" />
+            : showPreview && html ? <iframe title={`Preview of ${path}`} sandbox="" style={{ colorScheme: dark ? "dark" : "light" }} srcDoc={`<meta http-equiv="Content-Security-Policy" content="${staticPreviewCsp}"><style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}</style>${data.text}`} className="min-h-0 w-full flex-auto border-0 bg-background" />
             : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openRelative} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}

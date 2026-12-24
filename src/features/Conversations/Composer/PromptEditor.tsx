@@ -31,7 +31,7 @@ export function PromptEditor({ skillNames, computerName, value, ...props }: Prop
     tokens={tokens} tokenDeps={skillNames}
     skipToken={(mention, caret) =>
       caret === mention.start + mention.token.length && (
-        mention.token.startsWith("/") && !mention.token.startsWith("/$") && caret === value.length ||
+        mention.kind !== "command" && mention.token.startsWith("/") && !mention.token.startsWith("/$") && caret === value.length ||
         mention.token.startsWith("@file:") || mention.token.startsWith("@folder:")
       )}
     renderToken={(mention) => <PromptTokenLabel mention={mention} computerName={computerName} />} />
