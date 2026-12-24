@@ -3,7 +3,8 @@ import { ArrowExpand01Icon } from "@hugeicons/core-free-icons"
 import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
 import { sanitizeStaticHtml, StaticHtmlFrame } from "@/components/StaticHtmlFrame"
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { PreviewDialogContent } from "@/components/PreviewDialog"
+import { Dialog, DialogTrigger } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
 import { QuoteButton } from "../Selection/SelectionToChat"
 import { CodeSource } from "./MessageCode"
@@ -56,7 +57,7 @@ function PreviewViewport({ views, activeView, kind, label, code, showSource, fil
   fillHeight?: boolean
 }) {
   const split = activeView === "split"
-  return <div className={`relative isolate bg-background ${fillHeight ? "h-[72dvh]" : "h-full"}`}>
+  return <div className="relative isolate h-full bg-background">
     {/* Keep the iframe painted under the opaque source panel so switching back needs no redraw. */}
     <div inert={showSource} aria-hidden={showSource} className={`grid h-full grid-cols-1 ${split ? "divide-y divide-border/30 @lg:grid-cols-2 @lg:divide-x @lg:divide-y-0" : ""}`}>
       {views.map((view, index) => {
@@ -137,14 +138,8 @@ function StaticPreviewCard({ source, kind, title, views }: {
         <PreviewViewport {...preview} />
       </div>
     </section>
-    <DialogContent aria-describedby={undefined} className={`@container max-h-[92dvh] auto-rows-max grid-cols-1 gap-2.5 overflow-auto overscroll-contain bg-background motion-reduce:animate-none sm:max-w-[min(92vw,72rem)] ${focus}`}>
-      <div className={`${toolbar} pe-8`}>
-        <DialogTitle className="min-w-0 flex-1 basis-32 text-sm wrap-anywhere">{heading}</DialogTitle>
-        {controls()}
-      </div>
-      <div className="min-w-0 overflow-hidden rounded-xl border border-border/30">
-        <PreviewViewport {...preview} fillHeight />
-      </div>
-    </DialogContent>
+    <PreviewDialogContent title={heading} controls={controls()} className={focus}>
+      <PreviewViewport {...preview} fillHeight />
+    </PreviewDialogContent>
   </Dialog>
 }

@@ -38,7 +38,7 @@ Messages and plans render fences labeled `mermaid` as theme-aware diagrams on th
 
 While an agent streams a `html-preview` or `svg-preview` fence, [MessageCode](Transcript/MessageCode.tsx) shows **Generating HTML…** or **Generating SVG…**. A closed fence in a reply or plan opens a [static mockup](Transcript/StaticPreview.tsx). Ordinary `html` and `svg` blocks remain code. If the reply ends with an unclosed, empty or oversized preview, the source stays available. The [sandboxed frame](../../components/StaticHtmlFrame.tsx) blocks scripts, external resources and navigation.
 
-The toolbar shows the format and optional title from the opening fence. Use **Source**, **Copy code** or **Expand preview** to inspect a mockup. Split a mockup into up to six views with `<!-- view: Label -->` lines after any shared styles. Two versions also offer **Split**. The source panel mounts on first use over the preview. Both stay mounted across tab changes to preserve scroll positions. Switching versions keeps the initial preview height so the chat stays in place.
+The toolbar shows the format and optional title from the opening fence. Use **Source**, **Copy code** or **Expand preview** to inspect a mockup. Split a mockup into up to six views with `<!-- view: Label -->` lines after any shared styles. Two versions also offer **Split**. The source panel mounts on first use over the preview. Both stay mounted across tab changes to preserve scroll positions. Switching versions keeps the initial preview height so the chat stays in place. The expanded view uses the shared [PreviewDialog](../../components/PreviewDialog.tsx).
 
 ### Generative UI replies
 

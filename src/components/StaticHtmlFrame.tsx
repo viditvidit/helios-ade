@@ -29,8 +29,8 @@ export function sanitizeStaticHtml(markup: string, kind: "html" | "svg") {
   return body.innerHTML
 }
 
-function staticFrameDocument(html: string, { dark, kind = "html", extraCss }: {
-  dark: boolean; kind?: "html" | "svg"; extraCss?: string
+function staticFrameDocument(html: string, { dark, kind = "html", extraCss, fillHeight }: {
+  dark: boolean; kind?: "html" | "svg"; extraCss?: string; fillHeight?: boolean
 }) {
   const style = getComputedStyle(document.body)
   const token = (name: string) => style.getPropertyValue(name).trim()
@@ -39,7 +39,7 @@ function staticFrameDocument(html: string, { dark, kind = "html", extraCss }: {
     return value ? `${name}:${value}` : ""
   }).filter(Boolean).join(";")
   const layoutCss = extraCss ?? (kind === "svg"
-    ? "body{padding:12px;display:grid;place-items:center}svg{display:block}"
+    ? `body{padding:12px;display:grid;place-items:center${fillHeight ? ";min-height:100vh" : ""}}svg{display:block}`
     : "body{padding:12px;display:flow-root}")
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${staticPreviewCsp}"><style>
 :root{color-scheme:${dark ? "dark" : "light"};${vars}}
@@ -119,8 +119,8 @@ export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, m
     if (!near || !frame.current) return
     // Read theme tokens after PreferencesProvider applies them to document.body.
     const safeHtml = sanitize ? sanitizeStaticHtml(html, kind) : html
-    frame.current.srcdoc = staticFrameDocument(safeHtml, { dark, kind, extraCss })
-  }, [html, dark, kind, sanitize, extraCss, near, colorThemeId, preferences.uiFont])
+    frame.current.srcdoc = staticFrameDocument(safeHtml, { dark, kind, extraCss, fillHeight })
+  }, [html, dark, kind, sanitize, extraCss, fillHeight, near, colorThemeId, preferences.uiFont])
 
   if (fillHeight) {
     return <iframe ref={frame} title={title} sandbox="" className={className ?? "block h-full w-full border-0 bg-background"} />
