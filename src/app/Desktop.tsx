@@ -70,7 +70,7 @@ import { projectName, type FileRoot, type Project, type Session, type ThreadActi
 import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind, runsByThread } from "@/shared/runtime"
-import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
+import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withDelegatedSettings, withNativeTitle } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent, type SpotlightAction } from "@/features/Sessions"
@@ -255,6 +255,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const runtimeSnapshot = useRef<import("@/shared/runtime").RunView[]>([])
   const runtimeReceiver = useRef<(runs: import("@/shared/runtime").RunView[]) => void>(undefined)
   const runHistoryRequests = useRef(new Set<string>())
+  const mountedAt = useRef(Date.now())
+  const seenDelegations = useRef(new Set<string>())
   const requestRunHistory = useCallback((id: string) => {
     if (runHistoryRequests.current.has(id)) return
     runHistoryRequests.current.add(id)
@@ -272,6 +274,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
       setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
       const tasks = runner?.delegations?.views() ?? []
+      // A follow-up can move a delegated chat to another model. Settings chosen in the chat after that stay.
+      const followUps = new Map<string, DelegationView>()
+      for (const task of tasks) {
+        if (seenDelegations.current.has(task.id)) continue
+        seenDelegations.current.add(task.id)
+        if ((task.child.updatedAt ?? 0) > mountedAt.current) followUps.set(task.child.id, task)
+      }
       const needsHistory = new Set(runs.filter(run => activeRun(run.state)).map(run => run.threadId))
       for (const task of tasks) if (delegationWait(task) === "held") {
         needsHistory.add(task.parentThreadId)
@@ -289,7 +298,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               changed = true
             }
           }
-          return { ...project, sessions: sessions.map(session => {
+          return { ...project, sessions: sessions.map(saved => {
+            const followUp = followUps.get(saved.id)
+            const session = followUp ? withDelegatedSettings(saved, followUp.child) : saved
+            if (session !== saved) changed = true
             // A settled run without its turn is already in the chat history.
             const updates = byThread.get(session.id)?.filter((run): run is typeof run & { turn: NonNullable<typeof run.turn> } => run.turn !== undefined)
             if (!updates?.length || session.history === "none") return session

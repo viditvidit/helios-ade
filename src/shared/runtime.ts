@@ -54,7 +54,7 @@ export const cursorPlanRequest = "cursor/create_plan"
 /** How strongly a turn asks the agent for generative UI components in its reply. */
 export type VisualReplies = "off" | "auto" | "prefer"
 export const visualRepliesModes: readonly VisualReplies[] = ["off", "auto", "prefer"]
-export type RunRequest = { freshSession?: true; id: string; visualReplies?: VisualReplies; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
+export type RunRequest = { /** Written by an agent, so a leading slash is not a native command. */ delegated?: true; freshSession?: true; id: string; visualReplies?: VisualReplies; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type QueuedTurnSettings = Pick<RunRequest, "modelId" | "mode" | "agentMode" | "permission" | "reasoningEffort" | "serviceTier" | "projectFolder"> & { computerId: string }
 type AgentSettings = Omit<QueuedTurnSettings, "computerId" | "projectFolder">
 export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {

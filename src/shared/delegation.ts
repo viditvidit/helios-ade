@@ -58,6 +58,7 @@ export type DelegationView = {
   projectDirectory: string
   child: SavedThread
   computerId: string
+  projectFolder?: string
   directory: string
   worktree: boolean
   base?: string

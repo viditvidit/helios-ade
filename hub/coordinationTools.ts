@@ -1,11 +1,11 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Delegate a bounded task when the user asks for another agent, or when the project delegation policy in your context allows it. Delegating to another agent on the same computer is normal. Use plan for a read-only review only on a model whose supportsReadOnlyPlan is true in helios_delegation_status. Other agents cannot enforce it, so use build with a prompt that says not to change files. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
+  description: "Delegate a bounded task when the user asks for another agent, or when the project delegation policy in your context allows it. Delegating to another agent on the same computer is normal. Use plan for a read-only review only on a model whose supportsReadOnlyPlan is true in helios_delegation_status. Other agents cannot enforce it, so use build with a prompt that says not to change files. The agent gets your prompt and a link to this chat, not the conversation. Keep the prompt short: the goal, what you already know that saves it time, and any real constraints. Leave out project descriptions and rules it can read itself, such as AGENTS.md, causes you have not checked, report templates, and other agents' tasks unless their work overlaps. Say so if it should commit. Start independent tasks together, then keep working on the original request and its steering. Use continueTaskId for related follow-ups and whenever the user refers to an earlier delegated chat. If the named target is unavailable, report its reason and keep its assigned work pending.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {
       id: { type: "string", description: "Stable request ID for retries" },
-      continueTaskId: { type: ["string", "null"], description: "Receipt ID of the completed or explicitly resumed task to continue in its original chat. Use a fresh id for this follow-up. When handling a returned result, its matching chat is the default. Pass null for an independent chat." },
+      continueTaskId: { type: ["string", "null"], description: "Receipt ID of the finished, stopped, or failed task to continue in its original chat and checkout. Use a fresh id for this follow-up. A different modelId or reasoningEffort continues the same chat with a lighter or heavier model. When handling a returned result, its matching chat is the default. Pass null for an independent chat." },
       prompt: { type: "string" },
       computerId: { type: "string", description: "Mapped computer ID (the ID in @device:<id> when the user names the target). Defaults to the current computer." },
       projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
@@ -19,9 +19,15 @@ export const delegateTool = {
 
 export const delegationStatusTool = {
   name: "helios_delegation_status",
-  description: "Read this chat’s delegations and available targets. Supply waitForTaskId to wait for a result from this turn. Repeat a timed-out wait while waitForResult is true. If it is false and the task is pending, finish independent work and yield with a brief waiting update. Give the final answer once you have handled the delegated result.",
+  description: "Read this chat’s delegations and available targets. Finish your independent work before waiting. Then either end your turn with a brief waiting update, since Helios resumes you with the result, or supply waitForTaskId when you need the result within this turn. Repeat a timed-out wait only while waitForResult is true. Give the final answer once you have handled the delegated result.",
   annotations: { readOnlyHint: true },
   inputSchema: { type: "object", properties: { waitForTaskId: { type: "string", description: "The id returned by helios_delegate_task" } }, additionalProperties: false },
+}
+
+export const discardDelegationTool = {
+  name: "helios_delegation_discard",
+  description: "Drop a delegation from this chat that is wrong, a duplicate, or no longer needed. It stops the agent if it is running, and its result is not returned to you. Its chat and worktree are kept. To redirect useful work, continue the task with continueTaskId instead.",
+  inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: { type: "string", description: "The id returned by helios_delegate_task" } } },
 }
 
 const projectTarget = {
