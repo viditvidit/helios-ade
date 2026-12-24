@@ -23,10 +23,13 @@ const formula = (block: boolean): Construct => ({
     let close: number
     let length = 0
     let escaped = false
+    const openLine = this.now().line
     // Micromark maps each line ending back to a separate Markdown chunk.
     // Keep the outer token intact so sliceSerialize still yields one formula.
     const lineStart: State = code => {
-      if (block && this.parser.lazy[this.now().line]) return fail(code)
+      // The opening line may be lazy: the first line after a list closes the list. Later lines may not.
+      const { line } = this.now()
+      if (block && line > openLine && this.parser.lazy[line]) return fail(code)
       if (markdownLineEnding(code)) {
         // Paragraph interruption only needs the first line. The real parse requires a close.
         if (this.interrupt) return ok(code)
