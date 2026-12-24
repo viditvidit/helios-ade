@@ -1,11 +1,11 @@
 import { chatMentions } from "@/shared/chatMentions"
 import { scratchpadMentions } from "@/shared/scratchpadMentions"
 import { skillMentions } from "@/shared/skillMentions"
-import { modelMentions } from "@/shared/heliosCommands"
+import { modelCommandMentions, modelMentions } from "@/shared/heliosCommands"
 import { codeFences } from "@/shared/codeFences"
 import { qualifiedProjectMentions, type ProjectReference } from "@/shared/projectReference"
 
-export type PromptToken = { start: number; token: string; kind: string; name: string; root?: ProjectReference }
+export type PromptToken = { start: number; token: string; kind: string; name: string; root?: ProjectReference; tail?: number }
 
 const textToken = /(?<!\S)@(quote|element|github):("(?:\\.|[^"\\\n])*")/g
 
@@ -43,7 +43,9 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
   // Text inside a quote, element, or GitHub pill belongs to it, so a mention written there is not a second token.
   const pills = quotes.map(({ start, token }) => ({ start, end: start + token.length }))
   const outside = (entry: { start: number }) => !pills.some(({ start, end }) => entry.start > start && entry.start < end)
-  const references = [...legacy, ...qualified, ...chatMentions(value), ...scratchpadMentions(value), ...apps, ...modelMentions(value)].filter(outside).concat(quotes)
+  const commands = modelCommandMentions(value)
+  const models = modelMentions(value).filter(({ start }) => !commands.some(command => start > command.start && start < command.start + command.token.length))
+  const references = [...legacy, ...qualified, ...chatMentions(value), ...scratchpadMentions(value), ...apps, ...commands, ...models].filter(outside).concat(quotes)
   const skills = skillMentions(value).filter(({ token, name }) => token.includes("$") || skillNames?.includes(name))
     .filter(skill => !references.some(entry => skill.start >= entry.start && skill.start < entry.start + entry.token.length))
   return [...references, ...skills].sort((a, b) => a.start - b.start)

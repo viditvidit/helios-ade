@@ -147,7 +147,8 @@ function placeCaret(editor: HTMLElement, offset: number) {
   else if (caret.bottom > bottom) editor.scrollTop += caret.bottom - bottom
 }
 
-export type EditorToken = { start: number; token: string }
+/** `tail` is the offset of the part Backspace removes first, when a token has several parts. */
+export type EditorToken = { start: number; token: string; tail?: number }
 
 type Props<T extends EditorToken> = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-activedescendant" | "className" | "onBlur" | "onKeyDown" | "onDrop"> & {
   field?: RefObject<HTMLDivElement | null>
@@ -367,8 +368,9 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       const token = current?.lastToken
       if (current?.selection.isCollapsed && token && /^[ \u00a0]?$/.test(current.beforeCaret.slice(token.end))) {
         event.preventDefault()
-        const doubledSpace = value[token.start - 1] === " " && value[current.caret] === " "
-        replaceSource(token.start, current.caret + Number(doubledSpace), "")
+        const start = token.start + (tokens.find(entry => entry.start === token.start)?.tail ?? 0)
+        const doubledSpace = value[start - 1] === " " && value[current.caret] === " "
+        replaceSource(start, current.caret + Number(doubledSpace), "")
         return
       }
     }

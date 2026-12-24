@@ -34,6 +34,13 @@ function findModelCommands(prompt: string) {
   return [...prompt.matchAll(pattern)].filter(match => !fences.some(({ start, end }) => match.index >= start && match.index < end))
 }
 
+/** Each model command with its chosen models as one token, shown as a single badge. `tail` is where its last model starts. */
+export function modelCommandMentions(text: string) {
+  return findModelCommands(text).map(match => ({
+    start: match.index, token: match[0], kind: "command", name: match[1].toLowerCase(), tail: match[0].lastIndexOf("@model:"),
+  }))
+}
+
 /**
  * Every `/delegate`, `/consult` or `/review` command in a prompt, each followed by its chosen models, or undefined when one is incomplete.
  * `/consult` accepts several models; the others take one. The commands share the message's text, because a phrase such as
