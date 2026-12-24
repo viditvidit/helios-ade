@@ -9,7 +9,7 @@ import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
-import { MarkdownCodeBlock } from "./MessageCode"
+import { MarkdownCodeBlock, RenderBoundary } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
@@ -232,6 +232,8 @@ export const MessageText = memo(function MessageText({ text, inBubble, skillName
     remarkGfm, ...(preview ? [] : [remarkReply]), () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions]),
   ], [preview, skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+    <RenderBoundary source={source} fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}>
+      <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+    </RenderBoundary>
   </MarkdownSurface>
 })

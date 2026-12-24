@@ -62,6 +62,8 @@ export default defineConfig(({ command, mode, isPreview }) => ({
     command === "serve" && mode === "tauri" && !isPreview && tauriDevHub(),
   ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  // The desktop font policy requires local files, even for the small math delimiter font.
+  build: { assetsInlineLimit: path => path.endsWith(".woff2") ? false : undefined },
   // Pre-bundle lazy viewer deps so opening a 3D or PDF file in dev never triggers a full page reload.
   optimizeDeps: {
     include: [
