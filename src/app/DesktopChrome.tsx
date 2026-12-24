@@ -168,12 +168,13 @@ export function HomeFloatingHeader({
   const title = chat?.title ?? (session ? "New chat" : project ? "Chats" : "Workspace")
 
   return <header
-    className={cn("absolute inset-x-0 top-0 z-30 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none", !navigation && "ps-3")}
+    className="absolute inset-x-0 top-0 z-30 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none"
     data-tauri-drag-region={nativeOverlay || undefined}
   >
     <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
+      {/* The navigation renders nothing while the sidebar is open, so the breadcrumb takes the edge inset only when it comes first. */}
       {navigation}
-      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 ps-1 text-[length:13px] [&>button]:shrink">
+      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 ps-1 text-[length:13px] first:ms-3 [&>button]:shrink">
         {project && <>
           <ProjectBreadcrumbPicker
             projects={projects}
