@@ -79,14 +79,15 @@ export function CodeSource({ text, language, fillHeight }: { text: string; langu
 function CodeBlock({ text, language }: { text: string; language?: string }) {
   const code = <CodeSource text={text} language={language} />
   const diagram = language?.toLowerCase() === "mermaid"
+  const header = (actions?: ReactNode) => <div className="flex items-center justify-between gap-2 px-2 pt-1">
+    <span className="min-w-0 truncate text-xs text-muted-foreground">{language || "Code"}</span>
+    <span className="flex shrink-0 items-center gap-1">
+      {actions}
+      <QuoteButton text={text} content={diagram ? "diagram" : "code"} />
+      <CopyButton text={text} content="code" />
+    </span>
+  </div>
   return <div data-message-code className="my-2 min-w-0 rounded-md border border-border/30 bg-muted">
-    <div className="flex items-center justify-between gap-2 px-2 pt-1">
-      <span className="min-w-0 truncate text-xs text-muted-foreground">{language || "Code"}</span>
-      <span className="flex shrink-0 items-center gap-1">
-        <QuoteButton text={text} content={diagram ? "diagram" : "code"} />
-        <CopyButton text={text} content="code" />
-      </span>
-    </div>
-    {diagram ? <MermaidDiagram source={text} fallback={code} /> : code}
+    {diagram ? <MermaidDiagram source={text} fallback={code} header={header} /> : <>{header()}{code}</>}
   </div>
 }

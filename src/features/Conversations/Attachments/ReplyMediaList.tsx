@@ -1,10 +1,11 @@
 import { Download04Icon, PlayIcon } from "@hugeicons/core-free-icons"
-import { invoke, isTauri } from "@tauri-apps/api/core"
+import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { isReplyVideo, type ReplyImage, type ReplyMedia, type ReplyVideo } from "@/shared/replyMedia"
+import { saveToDownloads } from "@/shared/saveToDownloads"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ChatImage } from "./ChatImage"
 import { ImageGallery } from "./ImageGallery"
@@ -20,16 +21,7 @@ const defaultExtension: Record<ReplyMedia["mimeType"], string> = {
 }
 const sizeLabel = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
-/** Saves to Downloads and returns the path, or nothing in a browser, which handles the download itself. */
-async function saveMedia(file: ReplyMedia, blob: Blob) {
-  const name = extensions[file.mimeType].test(file.name) ? file.name : file.name + defaultExtension[file.mimeType]
-  if (isTauri()) return invoke<string>("save_chat_media", new Uint8Array(await blob.arrayBuffer()), {
-    headers: { name: JSON.stringify(name).replace(/[^\x20-\x7e]/g, char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0")) },
-  })
-  const url = URL.createObjectURL(new Blob([blob], { type: file.mimeType }))
-  Object.assign(document.createElement("a"), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
+const fileName = (file: ReplyMedia) => extensions[file.mimeType].test(file.name) ? file.name : file.name + defaultExtension[file.mimeType]
 
 /** Loads the recording only once the user plays it. Native controls provide seeking, volume, and full screen. */
 function ReplyVideoPlayer({ file, read }: { file: ReplyVideo; read?: Read }) {
@@ -74,7 +66,7 @@ export function ReplyMediaList({ files, read }: { files: ReplyMedia[]; read?: Re
     setSaving(file.hash)
     setNotice(undefined)
     try {
-      const path = await saveMedia(file, await read(file.hash))
+      const path = await saveToDownloads(fileName(file), new Blob([await read(file.hash)], { type: file.mimeType }))
       if (path) setNotice({ text: `Saved ${path.split(/[/\\]/).at(-1)} to Downloads`, path })
     } catch (error) {
       setNotice({ text: `Couldn’t save ${file.name}. ${error instanceof Error ? error.message : String(error)}`, error: true })
