@@ -287,7 +287,13 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
   }
 
   const openedBrowserTabs = useRef(new Set<string>())
+  const mountedBrowsers = useRef(new Set<string>())
   const profilesSupported = useBrowserProfilesSupported()
+  if (visible && activeTab?.kind === "browser" && profilesSupported !== undefined) mountedBrowsers.current.add(activeTab.id)
+  useEffect(() => {
+    const openIds = new Set(tabs.filter(tab => tab.kind === "browser").map(tab => tab.id))
+    for (const id of mountedBrowsers.current) if (!openIds.has(id)) mountedBrowsers.current.delete(id)
+  }, [tabs])
   // A temporary chat browses privately, including tabs pinned to a named profile before it became temporary.
   const browserProfiles = profilesSupported && !session.temporary ? preferences.browserProfiles : []
   const knownProfile = (id?: string) => id === "private" || browserProfiles.some(profile => profile.id === id) ? id : undefined
@@ -342,7 +348,8 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
     if (!created) return
     launch({ id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId }, event)
   }
-  const launcher = <>
+  const hasMountedBrowser = tabs.some(tab => tab.kind === "browser" && mountedBrowsers.current.has(tab.id))
+  const launcher = hasMountedBrowser && <>
     <div className="grid auto-rows-max grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-2" role="group" aria-label="Workspace shortcuts">
       <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
       <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "changes" }, event)}><Icon icon={GitPullRequestIcon} />Changes</Button>
@@ -489,16 +496,21 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
             </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
           </TabsContent>
         }
+      if (tab.kind === "browser") {
+        if (!mountedBrowsers.current.has(tab.id)) return null
+        return <TabsContent key={tab.id} value={tab.id} forceMount className="min-h-0 min-w-0 flex-col overflow-clip data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
+          {profilesSupported !== undefined && <BrowserPane visible={visible && active === tab.id} openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
+            pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
+            root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+            profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
+            openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
+            onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
+        </TabsContent>
+      }
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
-      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {visible && tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane openSettings={openBrowserSettings} attachScreenshot={attachScreenshot} directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
-          pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
-          root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
-          profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
-          openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
-          onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
+      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
