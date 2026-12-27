@@ -42,7 +42,15 @@ export type FileRoot = { computerId: string; directory: string }
 
 export type TurnReview = { turnId: string; path: string }
 
-export type SidebarImage = { source: string; alt: string; directory?: string; clipboard?: boolean; readSourceImage?: (path: string) => Promise<string> }
+export type SidebarImage = {
+  source: string
+  alt: string
+  directory?: string
+  clipboard?: boolean
+  computerId?: string
+  access?: import("@/shared/hosts").WorkspaceAccess
+  readSourceImage?: (path: string) => Promise<string>
+}
 export type SidebarMedia =
   | { file: import("@/shared/replyMedia").ReplyMedia; image?: never }
   | { image: SidebarImage; file?: never }
@@ -154,7 +162,8 @@ export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
     (entry.kind === "media" && tab.kind === "media" && (entry.file && tab.file
       ? entry.file.hash === tab.file.hash && entry.file.name === tab.file.name
       : Boolean(entry.image && tab.image && entry.image.source === tab.image.source &&
-        entry.image.directory === tab.image.directory && entry.image.clipboard === tab.image.clipboard))) ||
+        entry.image.directory === tab.image.directory && entry.image.clipboard === tab.image.clipboard &&
+        entry.image.computerId === tab.image.computerId))) ||
     (entry.kind === "scratchpad" && tab.kind === "scratchpad" &&
       ((tab.scratchpadId && entry.scratchpadId === tab.scratchpadId) ||
        (tab.draftId && entry.draftId === tab.draftId))) ||

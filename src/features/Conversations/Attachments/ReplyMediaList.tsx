@@ -7,9 +7,10 @@ import { Icon } from "@/components/ui/icon"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { isReplyVideo, type ReplyMedia, type ReplyVideo } from "@/shared/replyMedia"
 import { saveToDownloads } from "@/shared/saveToDownloads"
+import { WorkspaceAccessContext } from "@/features/Hub"
 import type { SidebarImage } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { ChatImage, SourceImageContext } from "./ChatImage"
+import { ChatImage, SaveChatImage, SourceImageContext } from "./ChatImage"
 import { ImageGallery } from "./ImageGallery"
 import { OpenMedia } from "./mediaContext"
 
@@ -99,18 +100,21 @@ export function ReplyMediaPane({ file, image, read }: { file?: ReplyMedia; image
     ? isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} start={false} />
       : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} zoom={zoom} />
     : <ChatImage source={image!.source} alt={image!.alt} directory={image!.directory} clipboard={image!.clipboard} zoom={zoom} />
-  return <div className="flex min-h-0 flex-1 flex-col">
+  let pane = <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 items-center gap-1 border-b border-border/30 px-3 py-1.5">
       <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={label}>{label}</p>
       {!video && <ZoomControls zoom={zoom} />}
-      {file && read && <SaveMedia file={file} read={read} />}
+      {file && read ? <SaveMedia file={file} read={read} /> : image && <SaveChatImage image={image} />}
     </div>
     <div className="relative min-h-0 flex-1">
       <div className="absolute inset-3 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center">
-        {image?.readSourceImage ? <SourceImageContext.Provider value={image.readSourceImage}>{content}</SourceImageContext.Provider> : content}
+        {content}
       </div>
     </div>
   </div>
+  if (image?.readSourceImage) pane = <SourceImageContext.Provider value={image.readSourceImage}>{pane}</SourceImageContext.Provider>
+  if (image?.access) pane = <WorkspaceAccessContext.Provider value={image.access}>{pane}</WorkspaceAccessContext.Provider>
+  return pane
 }
 
 /** Images and videos an agent attached to its reply with `helios_attach`. */

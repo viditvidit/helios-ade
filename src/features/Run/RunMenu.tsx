@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { DropdownMenu } from "radix-ui"
 import { PlayIcon, ReloadIcon } from "@hugeicons/core-free-icons"
-import { IconButton } from "@/components/IconButton"
+import type { HugeiconsIconProps } from "@hugeicons/react"
 import { Icon } from "@/components/ui/icon"
 import { projectName, type FileRoot } from "@/features/Sessions"
 import { sameProjectFolder, type CustomProjectScript } from "@/shared/hub"
@@ -9,6 +9,7 @@ import type { ProjectScript } from "./projectScripts"
 import { readScriptFolder, refreshScriptFolders, type ScriptDiscovery, type ScriptFolder } from "./scriptDiscovery"
 
 type Rows = { inMenu?: boolean; rowClassName: string }
+type HeaderAction = { icon: HugeiconsIconProps["icon"]; label: string; size?: number; keepOpen?: boolean; onSelect: () => void }
 
 /** Discovered and custom scripts shown inside the workspace shortcuts Run scripts subview. */
 export function RunMenu({ folders, custom, unavailable, run, inMenu, rowClassName, header }: Rows & {
@@ -16,7 +17,7 @@ export function RunMenu({ folders, custom, unavailable, run, inMenu, rowClassNam
   custom?: CustomProjectScript[]
   unavailable?: string
   run: (root: FileRoot, script: ProjectScript) => void
-  header: (title: string, action?: ReactNode) => ReactNode
+  header: (title: string, action?: HeaderAction) => ReactNode
 }) {
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ scope: string; folders: ScriptDiscovery[] }>()
@@ -37,12 +38,8 @@ export function RunMenu({ folders, custom, unavailable, run, inMenu, rowClassNam
   }
   const refreshLabel = loaded?.some(folder => folder.error) ? "Retry" : "Refresh scripts"
   return <>
-    {header("Run scripts", !unavailable && folders.length > 0 && (
-      <IconButton size="icon-xs" className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
-        label={refreshLabel} title={refreshLabel} onClick={refresh}>
-        <Icon icon={ReloadIcon} size={13} />
-      </IconButton>
-    ))}
+    {header("Run scripts", !unavailable && folders.length > 0
+      ? { icon: ReloadIcon, label: refreshLabel, size: 13, keepOpen: true, onSelect: refresh } : undefined)}
     {unavailable ? <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{unavailable}</p>
       : !loaded ? <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">Reading scripts…</p>
       : <ScriptRows loaded={loaded} custom={custom} inMenu={inMenu} rowClassName={rowClassName} run={run} />}

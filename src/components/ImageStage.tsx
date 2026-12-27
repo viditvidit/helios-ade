@@ -17,6 +17,15 @@ function drawn(image: HTMLImageElement, natural: Size) {
   return { width, height, left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2 }
 }
 
+function fittedWidth(node: HTMLDivElement, natural: Size, size?: Size) {
+  const frame = node.getBoundingClientRect()
+  const style = getComputedStyle(node)
+  const innerWidth = frame.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  const innerHeight = frame.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+  if (innerWidth <= 0 || innerHeight <= 0) return
+  return natural.width * Math.min(size ? 2 : 1, innerWidth / natural.width, innerHeight / natural.height)
+}
+
 /** Connects an `ImageStage` to the `ZoomControls` in its header. Pass `size` for an SVG, whose natural size is not reliable. */
 export function useImageZoom(size?: Size) {
   // Undefined fits the whole image. Pixels rather than a scale keep the view steady when a thumbnail gives way to its original.
@@ -37,6 +46,20 @@ export function useImageZoom(size?: Size) {
     anchor.current = undefined
   }, [shown])
 
+  useEffect(() => {
+    const node = stage.current
+    if (!node || !shown || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (!image.current) return
+      const natural = size ?? { width: image.current.naturalWidth, height: image.current.naturalHeight }
+      if (!natural.width || !natural.height) return
+      const fitWidth = fittedWidth(node, natural, size)
+      if (fitWidth !== undefined && shown.width <= fitWidth + 0.5) fit()
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [shown, size])
+
   /** Keeps the given point in place, or the center of the stage. */
   function zoomBy(factor: number, at?: Point) {
     const node = stage.current
@@ -47,11 +70,8 @@ export function useImageZoom(size?: Size) {
     const { clientX, clientY } = at ?? { clientX: frame.left + frame.width / 2, clientY: frame.top + frame.height / 2 }
     const now = drawn(image.current, natural)
     if (!now.width) return
-    const style = getComputedStyle(node)
-    const innerWidth = frame.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    const innerHeight = frame.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-    if (innerWidth <= 0 || innerHeight <= 0) return
-    const fitWidth = natural.width * Math.min(size ? 2 : 1, innerWidth / natural.width, innerHeight / natural.height)
+    const fitWidth = fittedWidth(node, natural, size)
+    if (fitWidth === undefined) return
     const next = (asked.current ?? now.width) * factor
     if (next <= fitWidth + 0.5) {
       fit()

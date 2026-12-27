@@ -1,9 +1,13 @@
+import { Download04Icon } from "@hugeicons/core-free-icons"
 import { isTauri } from "@tauri-apps/api/core"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps } from "react"
+import { ActionIconButton } from "@/components/ActionIconButton"
 import { isRasterImageData } from "@/shared/chatImages"
+import { saveToDownloads } from "@/shared/saveToDownloads"
 import { ImageStage, useImageZoom, ZoomControls, type ImageZoom } from "@/components/ImageStage"
 import { PreviewDialogContent } from "@/components/PreviewDialog"
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -23,11 +27,53 @@ async function downsampleDataUrl(dataUrl: string, maxSide: number) {
   return { url: URL.createObjectURL(resized), objectUrl: true }
 }
 
-type ImageSource = Pick<ComponentProps<typeof ChatImage>, "directory" | "source" | "alt" | "clipboard" | "attachment" | "readAttachment">
+export type ImageSource = Pick<ComponentProps<typeof ChatImage>, "directory" | "source" | "alt" | "clipboard" | "attachment" | "readAttachment">
+
+const imageExtensions: Record<string, RegExp> = {
+  "image/png": /\.png$/i, "image/jpeg": /\.jpe?g$/i, "image/gif": /\.gif$/i, "image/webp": /\.webp$/i,
+}
+const defaultImageExtension: Record<string, string> = {
+  "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+}
+const sniffImageMime = (data: Uint8Array) =>
+  data[0] === 0x89 ? "image/png" : data[0] === 0xff ? "image/jpeg" : data[0] === 0x47 ? "image/gif" : "image/webp"
+
+export function SaveChatImage({ image, name }: { image: ImageSource; name?: string }) {
+  const sourceImage = useContext(SourceImageContext)
+  const { invoke } = useWorkspaceAccess()
+  const label = name ?? image.alt
+  const canSave = Boolean(
+    (image.attachment && image.readAttachment) ||
+    isRasterImageData(image.source) ||
+    sourceImage ||
+    (image.directory && isTauri()),
+  )
+  if (!canSave) return null
+  return <ActionIconButton icon={Download04Icon} label={`Save ${label} to Downloads`} done="Saved to Downloads" failed={`Couldn’t save ${label}`}
+    action={async () => {
+      let blob: Blob | undefined
+      if (image.attachment && image.readAttachment) {
+        blob = new Blob([await image.readAttachment(image.source)], { type: image.attachment })
+      } else if (isRasterImageData(image.source)) {
+        blob = dataUrlToBlob(image.source)
+      } else if (sourceImage) {
+        const dataUrl = await sourceImage(image.source)
+        if (isRasterImageData(dataUrl)) blob = dataUrlToBlob(dataUrl)
+      } else if (image.directory) {
+        const bytes = await invoke<ArrayBuffer | number[]>("chat_image", { directory: image.directory, path: image.source, clipboard: image.clipboard })
+        const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes)
+        blob = new Blob([data], { type: sniffImageMime(data) })
+      }
+      if (!blob) throw new Error("Image unavailable")
+      const ext = defaultImageExtension[blob.type] ?? ".png"
+      const filename = imageExtensions[blob.type]?.test(label) ? label : label + ext
+      await saveToDownloads(filename, blob)
+    }} />
+}
 
 function ExpandedImage(image: ImageSource) {
   const zoom = useImageZoom()
-  return <PreviewDialogContent title={image.alt} controls={<div className="flex items-center gap-1"><ZoomControls zoom={zoom} /></div>}
+  return <PreviewDialogContent title={image.alt} controls={<div className="flex items-center gap-1"><ZoomControls zoom={zoom} /><SaveChatImage image={image} /></div>}
     overlayClassName="animate-none!" className="animate-none!">
     <div className="grid size-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center p-3"><ChatImage {...image} zoom={zoom} /></div>
   </PreviewDialogContent>
@@ -56,7 +102,8 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   // Returning to a chat paints its cached images with the first frame.
   const [cached] = useState(Boolean(cachedUrl))
   const holder = useRef<HTMLSpanElement>(null)
-  const [preview, setPreview] = useState<{ source: string; directory?: string; cacheKey?: string; url?: string }>()
+  const [attempt, setAttempt] = useState(0)
+  const [preview, setPreview] = useState<{ source: string; directory?: string; cacheKey?: string; attempt: number; url?: string }>()
   const [broken, setBroken] = useState<string>()
   const [expanded, setExpanded] = useState(false)
 
@@ -81,7 +128,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       void downsampleDataUrl(source, maxSide).then(result => {
         if (disposed) { if (result.objectUrl) URL.revokeObjectURL(result.url); return }
         if (result.objectUrl) url = result.url
-        setPreview({ source, directory, cacheKey, url: result.url })
+        setPreview({ source, directory, cacheKey, attempt, url: result.url })
       })
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
@@ -97,39 +144,39 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
           original.src = resolved
           await original.decode().catch(() => {})
         }
-        if (!disposed && resolved) setPreview({ source, directory, cacheKey, url: resolved })
-      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey }) })
+        if (!disposed && resolved) setPreview({ source, directory, cacheKey, attempt, url: resolved })
+      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey, attempt }) })
       return () => { disposed = true; handle.release() }
     }
     if (readSourceImage) {
       void readSourceImage(source).then(async image => {
         if (disposed) return
-        if (!isRasterImageData(image)) { setPreview({ source, directory, cacheKey }); return }
+        if (!isRasterImageData(image)) { setPreview({ source, directory, cacheKey, attempt }); return }
         const result = maxSide ? await downsampleDataUrl(image, maxSide) : { url: image, objectUrl: false }
         if (disposed) { if (result.objectUrl) URL.revokeObjectURL(result.url); return }
         if (result.objectUrl) url = result.url
-        setPreview({ source, directory, cacheKey, url: result.url })
-      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey }) })
+        setPreview({ source, directory, cacheKey, attempt, url: result.url })
+      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey, attempt }) })
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
     void invoke<ArrayBuffer | number[]>("chat_image", { directory, path: source, clipboard }).then(async bytes => {
       if (disposed) return
       // Tauri's IPC fallback can serialize raw bytes as an array on WebKit.
       const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes)
-      const type = data[0] === 0x89 ? "image/png" : data[0] === 0xff ? "image/jpeg" : data[0] === 0x47 ? "image/gif" : "image/webp"
-      const raw = new Blob([data], { type })
+      const raw = new Blob([data], { type: sniffImageMime(data) })
       const blob = maxSide ? await downsampleImage(raw, maxSide) : raw
       if (disposed) return
       url = URL.createObjectURL(blob)
-      setPreview({ source, directory, cacheKey, url })
+      setPreview({ source, directory, cacheKey, attempt, url })
     }).catch(() => {
-      if (!disposed) setPreview({ source, directory, cacheKey })
+      if (!disposed) setPreview({ source, directory, cacheKey, attempt })
     })
     return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
-  }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, invoke, readSourceImage, attachment, readAttachment])
+  }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, attempt, invoke, readSourceImage, attachment, readAttachment])
 
-  const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey ? preview : undefined
-  const url = embedded && !downsampleEmbedded ? source : current?.url ?? cachedUrl ?? placeholderUrl
+  const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey && preview.attempt === attempt ? preview : undefined
+  // Show the cached thumbnail only while the full-resolution load is still pending, never after it fails.
+  const url = embedded && !downsampleEmbedded ? source : current ? current.url : cachedUrl ?? placeholderUrl
   if (url && broken !== url) {
     if (zoom) return <ImageStage zoom={zoom} src={url} alt={alt} label="Expanded image" onError={() => setBroken(url)} />
     // No `loading="lazy"`: the bytes are already local, and WebKit leaves a lazy image empty at first even when it is cached.
@@ -144,6 +191,12 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
     </Dialog> : image
   }
   const loading = local && !current
+  if (full && local && !loading) {
+    return <div role="alert" className="flex flex-col items-center gap-2 px-3 text-center text-xs text-muted-foreground">
+      <p>Couldn’t load {alt}.</p>
+      <Button type="button" size="xs" variant="outline" onClick={() => { setBroken(undefined); setAttempt(count => count + 1) }}>Retry</Button>
+    </div>
+  }
   const label = loading ? `Loading ${alt}…` : `Image unavailable: ${alt}`
   return <span ref={holder} data-pending-gui={!thumbnail && near && loading ? "" : undefined}
     className={thumbnail ? "px-1 text-center text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>

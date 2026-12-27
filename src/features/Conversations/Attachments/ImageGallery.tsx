@@ -5,7 +5,7 @@ import { useImageZoom, ZoomControls } from "@/components/ImageStage"
 import { PreviewDialogContent } from "@/components/PreviewDialog"
 import { Dialog } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
-import { ChatImage } from "./ChatImage"
+import { ChatImage, SaveChatImage } from "./ChatImage"
 
 /** An image, or a video shown by the given player. */
 export type GalleryImage = Pick<ComponentProps<typeof ChatImage>, "source" | "alt" | "directory" | "clipboard" | "attachment" | "readAttachment"> & { video?: ReactNode }
@@ -16,7 +16,7 @@ export function ImageGallery({ images, selected, select, controls }: { images: G
   const zoom = useImageZoom()
   const show = (index?: number) => { zoom.fit(); select(index) }
   return <Dialog open={image !== undefined} onOpenChange={open => { if (!open) show(undefined) }}>
-    {image && <PreviewDialogContent title={image.alt} controls={<div className="flex items-center gap-1">{!image.video && <ZoomControls zoom={zoom} />}{controls}</div>} overlayClassName="animate-none!" className="animate-none!"
+    {image && <PreviewDialogContent title={image.alt} controls={<div className="flex items-center gap-1">{!image.video && <ZoomControls zoom={zoom} />}{controls ?? (!image.video && <SaveChatImage key={selected} image={image} />)}</div>} overlayClassName="animate-none!" className="animate-none!"
       onOpenAutoFocus={event => {
         trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
         // A repeated Enter would press the first control, which is Save for a video.

@@ -38,6 +38,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { ToolPart, TranscriptPart, WorkspaceRunner } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
+import { useWorkspaceAccess } from "@/features/Hub"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { RunSteer } from "@/shared/runtime"
 
@@ -139,6 +140,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   delivery?: RunSteer["state"]
 }) {
   const files = useContext(MessageFiles)
+  const access = useWorkspaceAccess()
   const openInSidebar = useContext(OpenMedia)
   const sourceImage = useContext(SourceImageContext)
   const sidebar = usePreference(state => state.preferences.replyMediaOpenIn === "sidebar")
@@ -185,7 +187,9 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border border-border/30 bg-card">
           <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => {
-            if (sidebar && openInSidebar) return openInSidebar({ image: { source, alt, directory: files?.directory, clipboard: sourceChat, readSourceImage: sourceImage } })
+            if (sidebar && openInSidebar) return openInSidebar({
+              image: { source, alt, directory: files?.directory, clipboard: sourceChat, computerId: files?.rootForRun()?.computerId ?? access.id, access, readSourceImage: sourceImage },
+            })
             setSelectedImage(attachedImages.length + index)
           }} />
         </li>)}

@@ -2325,10 +2325,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       id: "side-chat", label: "Side chat", icon: MessageMultiple01Icon,
       trailing: <QuickCount value={sortedSideChats.length} label="side chats" />,
       subview: ({ inMenu, rowClassName, header, close }: QuickSubviewContext) => <>
-        {header("Side chats", <IconButton size="icon-xs" className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
-          label="New side chat" title="New side chat" onClick={() => { createSideChat(); close() }}>
-          <Icon icon={Add01Icon} size={14} />
-        </IconButton>)}
+        {header("Side chats", { icon: Add01Icon, label: "New side chat", onSelect: () => { createSideChat(); close() } })}
         {sortedSideChats.map(chat => {
           const delegation = delegationByChild.get(chat.id)
           const run = delegation ? runner?.delegations?.run(delegation) : undefined
