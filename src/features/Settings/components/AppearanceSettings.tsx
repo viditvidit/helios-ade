@@ -159,7 +159,7 @@ export function AppearanceSettings() {
         <SettingRow id="appearance-live-work" title="Work while running" description="How much an agent shows while it works. Expand Working to see every step.">
           <Choice id="appearance-live-work" setting="liveWork" options={[["verbose", "Every step"], ["summary", "Latest step"], ["status", "Status only"]]} />
         </SettingRow>
-        <SettingRow id="appearance-reply-media" title="Open images and videos in" description="Where images and videos attached to a reply open when you select them.">
+        <SettingRow id="appearance-reply-media" title="Open images and videos in" description="Where images and videos in chat open when you select them.">
           <Choice id="appearance-reply-media" setting="replyMediaOpenIn" options={[["dialog", "Dialog"], ["sidebar", "Right sidebar"]]} />
         </SettingRow>
       </FieldGroup>

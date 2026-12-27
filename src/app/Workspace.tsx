@@ -18,11 +18,10 @@ import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
-import type { Session, SessionEdit, TurnReview } from "@/features/Sessions"
+import type { Session, SessionEdit, SidebarMedia, TurnReview } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions"
 import type { ProjectFolder } from "@/shared/hub"
 import { activeWorkbenchTab, openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
-import type { ReplyMedia } from "@/shared/replyMedia"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import { OpenMedia, OpenPlan, OpenedPlans } from "@/features/Conversations"
 import { ComposerSlot, MessageFiles } from "@/features/Conversations"
@@ -190,8 +189,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const openPlan = useCallback((markdown: string) => {
     openTabAndShow({ id: uid(), kind: "plan", markdown })
   }, [])
-  const openMedia = useCallback((file: ReplyMedia) => {
-    openTabAndShow({ id: uid(), kind: "media", file })
+  const openMedia = useCallback((item: SidebarMedia) => {
+    openTabAndShow({ id: uid(), kind: "media", ...item })
   }, [])
   const openFile = useCallback((path: string, fileDirectory?: string, root?: FileRoot) => {
     openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })

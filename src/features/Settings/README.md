@@ -14,7 +14,7 @@ On the macOS desktop, **General → Keep Mac awake while Helios is running** def
 
 **Appearance → Theme** lets you choose separate **Light theme** and **Dark theme** palettes. The options include High Contrast, Rosé Pine, and Catppuccin. The sun and moon controls beside the Theme heading switch the preview cards between modes. Selecting a palette applies your choice live when that mode is active. An older saved theme supplies both choices until you replace either one. The palettes in [colorThemes](../../shared/colorThemes.ts) override the surface tokens in [theme.css](../../styles/theme.css) and use its shared status, diff, syntax, and chart colors.
 
-**Appearance → Open images and videos in** chooses where media attached to a reply opens: the dialog (default) or a right sidebar tab.
+**Appearance → Open images and videos in** chooses where sent images and media attached to a reply open: the dialog (default) or a right sidebar tab.
 
 **Customize** sets Mode (System, Light, Dark, or Auto), interface font (Geist or System), and Density. Auto uses light from 7 AM and dark from 7 PM by default on this computer’s clock. **Auto schedule** changes both hours and supports schedules that cross midnight. [theme-init.js](../../../public/theme-init.js) restores the mode before the first paint. Typing a mode name in Spotlight puts its direct command first. Its **Change theme…** opens [ThemeSheet](components/ThemeSheet.tsx) for the active mode. Left and Right preview palettes live, Enter keeps the choice, and Escape restores the previous choices.
 

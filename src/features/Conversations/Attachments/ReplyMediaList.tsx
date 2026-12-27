@@ -7,8 +7,9 @@ import { Icon } from "@/components/ui/icon"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { isReplyVideo, type ReplyMedia, type ReplyVideo } from "@/shared/replyMedia"
 import { saveToDownloads } from "@/shared/saveToDownloads"
+import type { SidebarImage } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { ChatImage } from "./ChatImage"
+import { ChatImage, SourceImageContext } from "./ChatImage"
 import { ImageGallery } from "./ImageGallery"
 import { OpenMedia } from "./mediaContext"
 
@@ -90,19 +91,23 @@ function MediaCard({ file, read, open }: { file: ReplyMedia; read?: Read; open: 
 }
 
 /** One attached image or video in a right-sidebar tab. */
-export function ReplyMediaPane({ file, read }: { file: ReplyMedia; read?: Read }) {
-  const label = file.caption ?? file.name
+export function ReplyMediaPane({ file, image, read }: { file?: ReplyMedia; image?: SidebarImage; read?: Read }) {
+  const label = file ? file.caption ?? file.name : image!.alt
   const zoom = useImageZoom()
+  const video = Boolean(file && isReplyVideo(file))
+  const content = file
+    ? isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} start={false} />
+      : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} zoom={zoom} />
+    : <ChatImage source={image!.source} alt={image!.alt} directory={image!.directory} clipboard={image!.clipboard} zoom={zoom} />
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 items-center gap-1 border-b border-border/30 px-3 py-1.5">
       <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={label}>{label}</p>
-      {!isReplyVideo(file) && <ZoomControls zoom={zoom} />}
-      {read && <SaveMedia file={file} read={read} />}
+      {!video && <ZoomControls zoom={zoom} />}
+      {file && read && <SaveMedia file={file} read={read} />}
     </div>
     <div className="relative min-h-0 flex-1">
       <div className="absolute inset-3 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center">
-        {isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} start={false} />
-          : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} zoom={zoom} />}
+        {image?.readSourceImage ? <SourceImageContext.Provider value={image.readSourceImage}>{content}</SourceImageContext.Provider> : content}
       </div>
     </div>
   </div>
@@ -121,7 +126,7 @@ export const ReplyMediaList = memo(function ReplyMediaList({ files, read }: { fi
   return <section aria-label="Images and videos in this reply" className="min-w-0">
     <ul className="flex flex-wrap gap-2">
       {files.map((file, index) => <MediaCard key={`${file.hash}:${index}`} file={file} read={read} open={() => {
-        if (sidebar && openInSidebar) return openInSidebar(file)
+        if (sidebar && openInSidebar) return openInSidebar({ file })
         setOpened(index)
         setSelected(index)
       }} />)}

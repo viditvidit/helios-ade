@@ -7,7 +7,6 @@ type Size = { width: number; height: number }
 type Point = { clientX: number; clientY: number }
 export type ImageZoom = ReturnType<typeof useImageZoom>
 
-const minZoom = 0.1
 const maxZoom = 8
 
 /** The drawn image inside its box, which `object-contain` can letterbox. */
@@ -48,14 +47,25 @@ export function useImageZoom(size?: Size) {
     const { clientX, clientY } = at ?? { clientX: frame.left + frame.width / 2, clientY: frame.top + frame.height / 2 }
     const now = drawn(image.current, natural)
     if (!now.width) return
+    const style = getComputedStyle(node)
+    const innerWidth = frame.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    const innerHeight = frame.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    if (innerWidth <= 0 || innerHeight <= 0) return
+    const fitWidth = natural.width * Math.min(size ? 2 : 1, innerWidth / natural.width, innerHeight / natural.height)
+    const next = (asked.current ?? now.width) * factor
+    if (next <= fitWidth + 0.5) {
+      fit()
+      return
+    }
     anchor.current = { clientX, clientY, x: (clientX - now.left) / now.width, y: (clientY - now.top) / now.height }
-    const width = Math.min(maxZoom * natural.width, Math.max(Math.min(minZoom * natural.width, now.width), (asked.current ?? now.width) * factor))
+    const width = Math.min(maxZoom * natural.width, next)
     asked.current = width
     setShown({ width, height: width * natural.height / natural.width })
   }
 
   function fit() {
     asked.current = undefined
+    anchor.current = undefined
     setShown(undefined)
   }
 
@@ -65,7 +75,7 @@ export function useImageZoom(size?: Size) {
 export function ZoomControls({ zoom }: { zoom: ImageZoom }) {
   const quiet = "text-muted-foreground hover:text-foreground"
   return <>
-    <IconButton size="icon-xs" className={quiet} label="Zoom out" title="Zoom out" onClick={() => zoom.zoomBy(1 / 1.4)}><Icon icon={ZoomOutAreaIcon} /></IconButton>
+    <IconButton size="icon-xs" className={quiet} label="Zoom out" title="Zoom out" disabled={!zoom.shown} onClick={() => zoom.zoomBy(1 / 1.4)}><Icon icon={ZoomOutAreaIcon} /></IconButton>
     <IconButton size="icon-xs" className={quiet} label="Zoom in" title="Zoom in" onClick={() => zoom.zoomBy(1.4)}><Icon icon={ZoomInAreaIcon} /></IconButton>
     <IconButton size="icon-xs" className={quiet} label="Fit to window" title="Fit to window" aria-pressed={!zoom.shown} onClick={zoom.fit}><Icon icon={FitToScreenIcon} /></IconButton>
   </>

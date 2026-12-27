@@ -17,9 +17,10 @@ import { StreamingReply } from "./MessageCode"
 import { SelectableText } from "../Selection/SelectionToChat"
 import { GenerativeUiChoicesSlot, GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
-import { ChatImage } from "../Attachments/ChatImage"
+import { ChatImage, SourceImageContext } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
 import { ImageGallery } from "../Attachments/ImageGallery"
+import { OpenMedia } from "../Attachments/mediaContext"
 import { ReplyMediaList } from "../Attachments/ReplyMediaList"
 import { TurnFiles } from "./TurnFiles"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -137,6 +138,9 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   delivery?: RunSteer["state"]
 }) {
   const files = useContext(MessageFiles)
+  const openInSidebar = useContext(OpenMedia)
+  const sourceImage = useContext(SourceImageContext)
+  const sidebar = usePreference(state => state.preferences.replyMediaOpenIn === "sidebar")
   const { body, images } = useMemo(() => messageAttachments(turn.prompt, turn.images, sourceChat), [turn.prompt, turn.images, sourceChat])
   const skillNames = useMemo(() => {
     if (turn.skillNames || !body.includes("/") || (turn.providerKind && turn.providerKind !== "codex")) return turn.skillNames
@@ -173,11 +177,16 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
     <MessageContent className="gap-1">
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
         const file = turn.attachments?.[index]
-        if (file) setSelectedImage(attachedImages.indexOf(file))
+        if (!file || file.mimeType === "text/plain") return
+        if (sidebar && openInSidebar) return openInSidebar({ file: { ...file, mimeType: file.mimeType } })
+        setSelectedImage(attachedImages.indexOf(file))
       }} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border border-border/30 bg-card">
-          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => setSelectedImage(attachedImages.length + index)} />
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => {
+            if (sidebar && openInSidebar) return openInSidebar({ image: { source, alt, directory: files?.directory, clipboard: sourceChat, readSourceImage: sourceImage } })
+            setSelectedImage(attachedImages.length + index)
+          }} />
         </li>)}
       </ul>}
       <ImageGallery images={gallery} selected={selectedImage} select={setSelectedImage} />

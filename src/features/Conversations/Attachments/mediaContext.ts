@@ -1,5 +1,5 @@
 import { createContext } from "react"
-import type { ReplyMedia } from "@/shared/replyMedia"
+import type { SidebarMedia } from "@/features/Sessions"
 
-/** Opens an agent's image or video in the right sidebar. Unset where there is no sidebar. */
-export const OpenMedia = createContext<((file: ReplyMedia) => void) | undefined>(undefined)
+/** Opens a chat image or video in the right sidebar. Unset where there is no sidebar. */
+export const OpenMedia = createContext<((item: SidebarMedia) => void) | undefined>(undefined)
