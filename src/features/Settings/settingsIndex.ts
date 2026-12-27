@@ -31,6 +31,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   ...(isMacDesktop ? [{ section: "appearance" as const, title: "High refresh rate", anchor: "appearance-high-refresh-rate", keywords: "ProMotion scrolling 120 Hz 120fps animation battery" }] : []),
   { section: "appearance", title: "Conversation width", anchor: "appearance-chat-width", keywords: "wide normal" },
   { section: "appearance", title: "Work while running", anchor: "appearance-live-work", keywords: "steps status activity" },
+  { section: "appearance", title: "Open images and videos in", anchor: "appearance-reply-media", keywords: "dialog right sidebar attachments screenshots gallery" },
   { section: "browser", title: "Address bar search", anchor: "preference-search", keywords: "google duckduckgo" },
   { section: "browser", title: "Search suggestions", anchor: "preference-search-suggestions", keywords: "autocomplete google duckduckgo address bar" },
   { section: "browser", title: "Remember browser addresses", anchor: "preference-restore", keywords: "restore urls" },

@@ -34,7 +34,7 @@ function HourSelect({ id, label, value, onChange }: { id: string; label: string;
   )
 }
 
-function Choice<K extends "uiFont" | "density" | "chatWidth" | "liveWork">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
+function Choice<K extends "uiFont" | "density" | "chatWidth" | "liveWork" | "replyMediaOpenIn">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
   const { preferences, update } = usePreferences()
   return (
     <Select value={preferences[setting]} onValueChange={(value) => update({ [setting]: value } as Partial<Preferences>)}>
@@ -158,6 +158,9 @@ export function AppearanceSettings() {
         </SettingRow>
         <SettingRow id="appearance-live-work" title="Work while running" description="How much an agent shows while it works. Expand Working to see every step.">
           <Choice id="appearance-live-work" setting="liveWork" options={[["verbose", "Every step"], ["summary", "Latest step"], ["status", "Status only"]]} />
+        </SettingRow>
+        <SettingRow id="appearance-reply-media" title="Open images and videos in" description="Where images and videos attached to a reply open when you select them.">
+          <Choice id="appearance-reply-media" setting="replyMediaOpenIn" options={[["dialog", "Dialog"], ["sidebar", "Right sidebar"]]} />
         </SettingRow>
       </FieldGroup>
     </Section>
