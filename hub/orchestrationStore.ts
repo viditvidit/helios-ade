@@ -91,6 +91,7 @@ export class OrchestrationStore {
     return statement
   }
 
+  flushStreams: (threadId?: string) => void = () => {}
   invalidateProjections() { this.persisted.clear() }
 
   private lastEventId = ""
@@ -236,6 +237,7 @@ export class OrchestrationStore {
   }
 
   loadRuns(): StoredRun[] {
+    this.flushStreams()
     return this.statement(`SELECT r.data AS receipt,t.turn_id,t.data,m.body AS prompt FROM runs r
       LEFT JOIN orchestration_turns t ON t.run_id=r.id
       LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1 ORDER BY r.rowid`).all().map(row => {
@@ -253,6 +255,7 @@ export class OrchestrationStore {
   }
 
   nativeItems(runId: string): NativeItem[] {
+    this.flushStreams()
     return this.statement("SELECT data FROM orchestration_native_items WHERE run_id=? ORDER BY ordinal")
       .all(runId).map(item => json<NativeItem>(item.data))
   }
@@ -310,6 +313,7 @@ export class OrchestrationStore {
   }
 
   history(threadId: string, managed = false) {
+    if (managed) this.flushStreams(threadId)
     return this.statement(`SELECT t.*${managed ? ",json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort" : ""}
       FROM orchestration_turns t ${managed ? "JOIN runs r ON r.id=t.run_id" : ""}
       WHERE t.thread_id=? AND t.run_id IS ${managed ? "NOT " : ""}NULL ORDER BY t.ordinal,t.turn_id`)
@@ -318,6 +322,7 @@ export class OrchestrationStore {
 
   /** Pages turns in start order, so a turn saved without a run (such as a rejected admission) keeps its place among run turns. */
   historyPage(threadId: string, imported: boolean, before: string | null, limit: number, previews: boolean) {
+    this.flushStreams(threadId)
     const anchor = before === null ? undefined : this.statement(`SELECT ${startedAt} AS started,(t.run_id IS NOT NULL) AS managed,t.ordinal
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND t.turn_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)`)
@@ -342,6 +347,7 @@ export class OrchestrationStore {
 
   /** The full output of one saved tool part, for a transcript page that sent only its preview. */
   toolOutput(threadId: string, turnId: string, position: number): string {
+    this.flushStreams(threadId)
     const row = this.statement(`SELECT a.data FROM orchestration_activity a JOIN orchestration_turns t ON t.turn_id=a.turn_id
       JOIN threads h ON h.id=t.thread_id
       WHERE t.thread_id=? AND t.run_id IS NOT NULL AND a.turn_id=? AND a.position=?`).get(threadId, turnId, position)
