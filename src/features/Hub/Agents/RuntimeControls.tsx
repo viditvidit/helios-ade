@@ -16,11 +16,24 @@ import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AgentLogin, Catalog, LoginStatus, RuntimeView } from "@/shared/runtime"
+import type { AgentLogin, Catalog, LoginStatus, RunView, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
 const AcpSignInTerminal = lazy(() => import("./AcpSignInTerminal"))
+
+// RuntimeRequests reads the reconciliation error and provider from the turn.
+// Keep all run metadata (including routing and context usage) live for runner-backed controls.
+function controlRun({ turn, sequence: _, ...metadata }: RunView) {
+  return JSON.stringify([metadata, turn?.providerKind, turn?.error, turn?.reasoningEffort])
+}
+
+function sameControls(previous: RuntimeView, next: RuntimeView) {
+  return previous.runs.length === next.runs.length && next.runs.every((run, index) =>
+    run === previous.runs[index] || controlRun(run) === controlRun(previous.runs[index])) &&
+    (["approvals", "queued", "setups", "worktrees", "removedTrees", "delegations", "delegationsVersion"] as const)
+      .every(key => previous[key] === next[key] || JSON.stringify(previous[key]) === JSON.stringify(next[key]))
+}
 
 export function useRuntimeControls(client?: HubClient) {
   const [checking, setChecking] = useState(false)
@@ -68,12 +81,24 @@ export function useRuntimeControls(client?: HubClient) {
   useEffect(() => {
     if (!client) return
     void action(refresh)
-    setView(client.runtime)
-    // Streaming pushes re-render the desktop several times a second; render them as a transition so scrolling and typing stay at the display's frame rate.
-    return client.subscribe(() => startTransition(() => {
-      setView({ ...client.runtime })
-      if (client.lastCatalog) setCatalog(client.lastCatalog)
-    }))
+    let previous = client.runtime
+    let catalog = client.lastCatalog
+    const requestState = () => JSON.stringify([client.connectionError, client.runtime.approvals.map(a => client.approvalResponse(a.id))])
+    let requests = requestState()
+    setView(previous)
+    return client.subscribe(() => {
+      const next = client.runtime
+      const nextRequests = requestState()
+      const changed = catalog !== client.lastCatalog || requests !== nextRequests || !sameControls(previous, next)
+      previous = next
+      if (!changed) return
+      requests = nextRequests
+      catalog = client.lastCatalog
+      startTransition(() => {
+        setView({ ...next })
+        if (catalog) setCatalog(catalog)
+      })
+    })
   }, [client])
   const pendingDevices = devices.checks?.filter(check => check.state === "checking").map(check => check.hostId).sort().join(",")
   useEffect(() => {

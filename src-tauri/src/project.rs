@@ -777,16 +777,42 @@ fn untracked_line_counts(root: &Path, path: &str) -> Option<LineTotals> {
     })
 }
 
+fn parse_status_branch(header: &str) -> (Option<String>, bool, bool) {
+    if header == "HEAD (no branch)" {
+        return (None, true, false);
+    }
+    if let Some(rest) = header
+        .strip_prefix("No commits yet on ")
+        .or_else(|| header.strip_prefix("Initial commit on "))
+    {
+        let name = rest.split("...").next().unwrap_or(rest);
+        return (Some(name.to_owned()), false, true);
+    }
+    let name = header.split("...").next().unwrap_or(header);
+    (Some(name.to_owned()), false, false)
+}
+
 #[tauri::command]
 pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> Result<GitChanges, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
-        let location = git(&root)
-            .args(["rev-parse", "--show-prefix"])
+        let status = git(&root)
+            .arg("--literal-pathspecs")
+            .args([
+                "status",
+                "--porcelain=v1",
+                "--branch",
+                "--no-ahead-behind",
+                "-z",
+                "--renames",
+                "--untracked-files=all",
+                "--",
+                ".",
+            ])
             .output()
             .map_err(|error| format!("Couldn’t run Git: {error}"))?;
-        if !location.status.success() {
-            let error = String::from_utf8_lossy(&location.stderr);
+        if !status.status.success() {
+            let error = String::from_utf8_lossy(&status.stderr);
             if error.contains("not a git repository") {
                 return Ok(GitChanges {
                     repository: false,
@@ -799,23 +825,37 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
                     totals: None,
                 });
             }
-            return Err(git_error(&location.stderr));
+            return Err(git_error(&status.stderr));
         }
-        let prefix = location
-            .stdout
-            .strip_suffix(b"\n")
-            .unwrap_or(&location.stdout);
-        let args = [
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--renames",
-            "--untracked-files=all",
-            "--",
-            ".",
-        ]
-        .map(OsStr::new);
-        let changes = git_output(&root, &args)?;
+        let mut rows = status.stdout.split(|byte| *byte == 0).peekable();
+        let (status_branch, detached, unborn) = rows
+            .next()
+            .and_then(|row| row.strip_prefix(b"## "))
+            .and_then(|row| std::str::from_utf8(row).ok())
+            .map(parse_status_branch)
+            .unwrap_or((None, true, false));
+        let branch = if detached {
+            git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
+                .ok()
+                .and_then(|output| String::from_utf8(output).ok())
+                .map(|branch| branch.trim_end().to_owned())
+        } else {
+            status_branch
+        };
+        if !rows.peek().is_some_and(|row| !row.is_empty()) {
+            return Ok(GitChanges {
+                repository: true,
+                branch,
+                detached,
+                has_staged: false,
+                entries: Vec::new(),
+                total_files: 0,
+                truncated: false,
+                totals: (!unborn).then(LineTotals::default),
+            });
+        }
+        let location = git_output(&root, &["rev-parse", "--show-prefix"].map(OsStr::new))?;
+        let prefix = location.strip_suffix(b"\n").unwrap_or(&location);
         let counts = change_counts(&root, Some("HEAD")).ok();
         let totals = counts.as_ref().map(|counts| {
             counts
@@ -831,7 +871,6 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
         let mut entries = Vec::new();
         let mut total_files = 0;
         let mut has_staged = false;
-        let mut rows = changes.split(|byte| *byte == 0);
         while let Some(row) = rows.next() {
             let Some(path) = row.get(3..) else { continue };
             let previous_path = if row[..2].iter().any(|code| matches!(code, b'R' | b'C')) {
@@ -882,22 +921,6 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
             });
         }
         let truncated = total_files > LIST_LIMIT;
-        let current_branch = git_output(
-            &root,
-            &["symbolic-ref", "--quiet", "HEAD"].map(OsStr::new),
-        )
-        .ok()
-        .and_then(|output| {
-            let name = std::str::from_utf8(&output).ok()?.trim_end();
-            name.strip_prefix("refs/heads/").map(str::to_owned)
-        });
-        let detached = current_branch.is_none();
-        let branch = current_branch.or_else(|| {
-            git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
-                .ok()
-                .and_then(|output| String::from_utf8(output).ok())
-                .map(|branch| branch.trim_end().to_owned())
-        });
         Ok(GitChanges {
             repository: true,
             branch,

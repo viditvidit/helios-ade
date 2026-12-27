@@ -207,12 +207,11 @@ export class Delegations {
     this.saves++
   }
 
-  /** Changes when a delegation is saved or a chat is added or removed, so a client can skip an unchanged list. */
+  /** Inserts and updates advance saves, even if a deletion leaves the visible count unchanged. */
   version() {
-    const revision = Number(this.store.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!.revision)
     // Deleting a chat hides its delegations without saving them, so the visible count is part of the version.
     const visible = Number(this.store.db.prepare("SELECT COUNT(*) AS n FROM delegations d JOIN threads t ON t.id=d.parent_thread_id").get()!.n)
-    return `${this.boot}.${this.saves}.${revision}.${visible}`
+    return `${this.boot}.${this.saves}.${visible}`
   }
 
   private view(task: Delegation): DelegationView {

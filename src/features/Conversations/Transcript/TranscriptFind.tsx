@@ -1,15 +1,18 @@
 import { useCallback, useLayoutEffect, useState, type RefObject } from "react"
+import { useLiveTurns } from "./liveTurns"
+import type { Turn } from "@/features/Sessions"
 import { FileFind, type SourceMatch } from "@/features/Workbench"
 
 const highlightName = "helios-transcript-match"
 
 export function TranscriptFind({ transcript, revision, pauseAutoFollow, loadFull }: {
   transcript: RefObject<HTMLDivElement | null>
-  revision: unknown
+  revision: Turn[]
   pauseAutoFollow: () => void
   loadFull?: () => Promise<unknown>
 }) {
   const [open, setOpen] = useState(false)
+  const visible = useLiveTurns(open ? revision : undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [index, setIndex] = useState<{ text: string; nodes: { node: Text; start: number }[] }>({ text: "", nodes: [] })
@@ -34,7 +37,7 @@ export function TranscriptFind({ transcript, revision, pauseAutoFollow, loadFull
     }
     setIndex({ text, nodes })
     return () => { delete node.dataset.findOpen }
-  }, [open, transcript, revision])
+  }, [open, transcript, visible])
 
   const showMatch = useCallback((match?: SourceMatch) => {
     CSS.highlights?.delete(highlightName)

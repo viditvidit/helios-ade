@@ -51,7 +51,7 @@ import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
 import { ReplyMediaFiles } from "./replyMedia.ts"
 import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
-import { wireRuntime } from "./runtimeWire.ts"
+import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -59,7 +59,6 @@ if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--d
 const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
 const token = process.env.HELIOS_HUB_TOKEN
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
-if (process.env.HELIOS_DESKTOP_MANAGED === "1") await adoptLoginPath()
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
@@ -73,6 +72,7 @@ const store = (() => {
     throw error
   }
 })()
+if (process.env.HELIOS_DESKTOP_MANAGED === "1") await adoptLoginPath()
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
@@ -270,7 +270,9 @@ const server = createServer(async (request, response) => {
       const version = delegations.version()
       let list: ReturnType<Delegations["list"]> | undefined
       const current = () => list ??= delegations.list()
-      result = { ...wireRuntime(runtime.view(after), current, after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
+      const view = wireRuntime(runtime.view(after), current, after)
+      const snapshot = !after && url.searchParams.get("commandSets") === "1" ? compactCommands(view) : view
+      result = { ...snapshot, ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")

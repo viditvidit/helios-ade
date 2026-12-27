@@ -1,11 +1,23 @@
 import type { Devices } from './devices.ts'
 import type { Runtime } from './runtime.ts'
 import type { DevicePoll } from '../src/shared/devices.ts'
+import { RunStream } from '../src/shared/runDelta.ts'
+import type { HubRunView, RunView } from '../src/shared/runtime.ts'
 
-// One connection per active device; reconnect reads the current snapshot without replaying writes.
+type Cursor = { deviceId: string; stream: string; after: number }
+
+function deviceRun(run: RunView): HubRunView {
+  const { turn } = run
+  if (!turn) throw new Error('Incomplete device run')
+  // A failed local steer can mark its receipt uncertain. Keep the socket's base intact.
+  return { ...run, turn: turn.steers ? { ...turn, steers: turn.steers.map(steer => ({ ...steer })) } : turn }
+}
+
+// Keep the accepted cursor across idle periods, but only for the same device service process.
 export class DeviceRuns {
   private devices: Devices
   private runtime: Runtime
+  private cursors = new Map<string, Cursor>()
   private links = new Map<string, { socket?: WebSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }>()
   private replies = new Map<string, { id: string; result?: unknown; error?: string }>()
   private pending = new Map<string, Promise<void>>()
@@ -33,21 +45,38 @@ export class DeviceRuns {
       link.socket = socket
       let watchdog: ReturnType<typeof setTimeout>
       let authenticated = false
+      let cursor: Cursor | undefined
+      const stream = new RunStream()
       const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
       resetWatchdog()
       socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token }))
       socket.onmessage = event => {
+        if (link.closed || socket.readyState !== WebSocket.OPEN) return
         resetWatchdog()
         try {
           const message = JSON.parse(String(event.data))
           if (message.type === 'hello') {
-            if (message.id !== deviceId) { socket.close(); return }
+            if (authenticated || message.id !== deviceId) { socket.close(); return }
             this.devices.socketConnected(hostId)
             authenticated = true; link.delay = 500
-            socket.send(JSON.stringify({ type: 'subscribe', channel: 'device', after: 0 }))
+            const previous = this.cursors.get(hostId)
+            if (typeof message.deviceStream === 'string') {
+              cursor = previous?.deviceId === deviceId && previous.stream === message.deviceStream
+                ? previous : { deviceId, stream: message.deviceStream, after: 0 }
+              this.cursors.set(hostId, cursor)
+            } else this.cursors.delete(hostId)
+            socket.send(JSON.stringify({ type: 'subscribe', channel: 'device', after: cursor ? this.runtime.deviceCursor(hostId, cursor.after) : 0, deltas: cursor ? true : undefined }))
           } else if (message.type === 'poll' && authenticated) {
             const received = Date.now()
-            const pending = (this.pending.get(hostId) ?? Promise.resolve()).then(() => this.accept(hostId, message.poll, received)).catch(() => socket.close())
+            const pending = (this.pending.get(hostId) ?? Promise.resolve()).then(async () => {
+              if (link.closed || socket.readyState !== WebSocket.OPEN) return
+              const poll: DevicePoll = message.poll
+              if (cursor && message.frame === undefined) throw new Error('Missing device frame')
+              const runs = stream.read(poll.runtime.runs, message.frame).map(deviceRun)
+              poll.runtime.runs = runs
+              await this.accept(hostId, poll, received)
+              if (cursor) cursor.after = Math.max(cursor.after, ...runs.map(run => run.sequence))
+            }).catch(() => socket.close())
             this.pending.set(hostId, pending)
           }
         } catch { socket.close() }

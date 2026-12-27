@@ -6,7 +6,8 @@ import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
+import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
+import { RunStream, type WireRuntime } from "@/shared/runDelta"
 import { activeRun, CATALOG_VERSION, runsByThread, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
@@ -365,7 +366,7 @@ export class HubClient implements WorkspaceRunner {
     await this.save(local)
     const snapshot = await this.api<HubSnapshot>("/imports/remote/link", {sourceId,projectId,keys,expectedRevision:this.revision})
     validateProjects(snapshot.projects);this.revision=snapshot.revision
-    return this.restore(snapshot,local)
+    return this.restore(snapshot, local, true)
   }
   refreshModels = async (accountId?: string) => {
     const catalog = await this.catalog({ refresh: true, accountId })
@@ -422,10 +423,24 @@ export class HubClient implements WorkspaceRunner {
     const usageAccounts = new Set<string>()
     if (runs) for (const run of update.runs) {
       const previous = runs.get(run.id)
-      // Only the poll can insert unseen runs in admission order with their delegation receipts.
+      // Only runtime reads and pushes can insert unseen runs in admission order with their delegation receipts.
       if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
       else if (!previous || (run.state !== "starting" && run.state !== "running")) continue
       if (previous && previous.sequence >= run.sequence) continue
+      // Full catch-up runs and HTTP replies may overlap a socket update.
+      if (previous?.turn && run.turn && previous.turn.id === run.turn.id) {
+        const before = previous.turn.parts
+        const parts = run.turn.parts
+        for (let i = 0; i < parts.length; i++) {
+          const old = before[i], part = parts[i]
+          if (!old || old === part || old.type !== part.type) continue
+          if (old.type === "text" && part.type === "text") {
+            if (old.text === part.text && old.phase === part.phase) parts[i] = old
+          } else if (old.type === "tool" && part.type === "tool" && old.output === part.output &&
+            JSON.stringify(old) === JSON.stringify(part)) parts[i] = old
+        }
+        if (parts.length === before.length && parts.every((part, i) => part === before[i])) run.turn.parts = before
+      }
       runs.set(run.id, run)
       this.runsChanged = true
       const dispatched = !!run.modelId && !previous?.modelId
@@ -445,21 +460,24 @@ export class HubClient implements WorkspaceRunner {
     if (!this.listeners.size || this.socket) return
     const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
     this.socket = socket
+    const stream = new RunStream()
     let watchdog: ReturnType<typeof setTimeout>
     const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
     resetWatchdog()
     socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
     socket.onmessage = event => {
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
       resetWatchdog()
       try {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
           if (this.connectionError) this.usage.refreshStale()
-          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", deltas: true, after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
-          const update = message.view as RuntimeView
+          const view = message.view as WireRuntime
+          const update = { ...view, runs: stream.read(view.runs, message.frame) }
           this.runsChanged = false
           this.applyRuntime(update, true)
           this.connectionError = ""
@@ -736,7 +754,14 @@ export class HubClient implements WorkspaceRunner {
       snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
-    const [runtime] = await Promise.all([this.api<RuntimeView>("/runtime"), this.refreshHosts()])
+    const [{ commandSets, ...runtime }] = await Promise.all([this.api<RuntimeSnapshot>("/runtime?commandSets=1"), this.refreshHosts()])
+    for (const run of runtime.runs) for (const source of [run, run.turn]) {
+      if (source?.commandSet === undefined) continue
+      const commands = commandSets?.[source.commandSet]
+      if (!commands) throw new Error("Missing runtime command list")
+      source.commands = commands
+      delete source.commandSet
+    }
     this.runtime = runtime
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")

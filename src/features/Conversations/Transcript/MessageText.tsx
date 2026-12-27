@@ -1,17 +1,19 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { replyBlocks } from "./replyBlocks"
+import type { PluggableList, Plugin } from "unified"
 import { remarkReply } from "./remarkReply"
 import { QuoteButton } from "../Selection/SelectionToChat"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
 import { CopyButton } from "@/components/CopyButton"
 import { WebLink } from "@/components/WebLink"
-import { Children, createContext, lazy, memo, Suspense, useContext, useMemo } from "react"
+import { Children, createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react"
 import type { ComponentProps, ComponentType, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
-import { MarkdownCodeBlock, RenderBoundary } from "./MessageCode"
+import { MarkdownCodeBlock, RenderBoundary, StreamingReply } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
@@ -238,7 +240,25 @@ const previewComponents: Components = {
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
+const MarkdownBlock = memo(function MarkdownBlock({ tree }: { tree: Root }) {
+  // Use the usual React Markdown conversion and URL policy without parsing twice.
+  const parsed: Plugin = function () { this.parser = () => tree }
+  return <Markdown remarkPlugins={[parsed]} urlTransform={transformUrl} components={markdownComponents} />
+})
+
+function ReplyMarkdown({ source, plugins }: { source: string; plugins: PluggableList }) {
+  const parse = useMemo(() => replyBlocks(plugins), [plugins])
+  // Match mdast-to-hast's root separators, including for text selections.
+  return parse(source).flatMap((tree, index) => {
+    const block = <MarkdownBlock key={index} tree={tree} />
+    return index ? ["\n", block] : [block]
+  })
+}
+
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames, preview }: { text: string; inBubble?: boolean; skillNames?: readonly string[]; preview?: boolean }) {
+  // Keep the same DOM and interactive blocks mounted when a stream settles.
+  const streaming = useContext(StreamingReply)
+  const [incremental] = useState(streaming)
   const source = useMemo(() => quoteLinks(text), [text])
   // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
   const plugins = useMemo(() => [
@@ -246,7 +266,8 @@ export const MessageText = memo(function MessageText({ text, inBubble, skillName
   ], [preview, skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
     <RenderBoundary source={source} fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}>
-      <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+      {incremental && !inBubble && !preview ? <ReplyMarkdown source={source} plugins={plugins} />
+        : <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>}
     </RenderBoundary>
   </MarkdownSurface>
 })

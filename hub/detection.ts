@@ -4,6 +4,7 @@ import { promisify } from "node:util"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, codexAtLeast } from "./codex.ts"
+import { loginShellPath } from "./loginPath.ts"
 
 export async function codexBinary() {
   // An explicit override must never silently fall back to another installation.
@@ -44,22 +45,13 @@ export async function codexBinary() {
   throw new Error(failure)
 }
 
-let loginPath: Promise<string[]> | undefined
 /** Directories that may hold user-installed CLIs, including the login shell's PATH. */
 async function executableDirectories() {
   const home = homedir()
-  // Desktop launches may not inherit paths installed by shell startup files. Read them once per hub.
-  loginPath ??= (async () => {
-    try {
-      const shell = process.env.SHELL || "/bin/sh"
-      const { stdout } = await promisify(execFile)(shell, ["-lc", 'printf "\\nHELIOS_PATH=%s\\n" "$PATH"'], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 65536 })
-      return stdout.split("\n").find(line => line.startsWith("HELIOS_PATH="))?.slice(12).split(delimiter) ?? []
-    } catch { return [] /* Known install locations still work when shell startup fails. */ }
-  })()
   return [
     ...(process.env.PATH ?? "").split(delimiter),
     join(home, ".local/bin"), join(home, ".bun/bin"), join(home, ".volta/bin"),
-    "/opt/homebrew/bin", "/usr/local/bin", ...await loginPath,
+    "/opt/homebrew/bin", "/usr/local/bin", ...await loginShellPath(),
   ].filter(isAbsolute)
 }
 

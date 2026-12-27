@@ -30,9 +30,22 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
   }, [loading])
   const mode = press ? "click" : loading && !hidden ? "loading" : "idle"
   const fill = (name: string) => `url(#${id}-${name})`
+  const monochromeStyle = monochrome ? { filter: "grayscale(1)", opacity: 0.65 } : undefined
 
-  const artwork = <svg key={`${mode}-${press}`} data-helios-mark={mode} width={size} height={size}
-    style={{ contain: "strict", ...(decorative ? { width: size, height: size } : {}), ...(monochrome ? { filter: "grayscale(1)", opacity: 0.65 } : {}) }} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
+  // Render the loading cubesOnly mark as HTML boxes so WebKit animates transform and opacity on the compositor.
+  const artwork = mode === "loading" && cubesOnly
+    ? <span data-helios-mark={mode} aria-hidden="true" className="hm-html" style={{ width: size, height: size, ...monochromeStyle }}>
+        <span className="hm-stage" style={{ transform: `scale(${size / 128})` }}>
+          {blocks.map(({ x, y, height, order }) => (
+            <span key={order} className="hm-block"
+              style={{ left: x, top: y, height, backgroundPosition: `${33 - x}px ${34 - y}px`, "--hm-delay": `${order * 0.26}s` } as CSSProperties}>
+              <span className="hm-sheen" />
+            </span>
+          ))}
+        </span>
+      </span>
+    : <svg key={`${mode}-${press}`} data-helios-mark={mode} width={size} height={size}
+        style={{ contain: "strict", ...(decorative ? { width: size, height: size } : {}), ...monochromeStyle }} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient id={`${id}-mark`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2=".16" y2="1" gradientTransform="translate(33 34) scale(62 60)">
           <stop offset="0" stopColor="var(--helios-mark-start)" /><stop offset=".52" stopColor="var(--helios-mark-middle)" /><stop offset="1" stopColor="var(--helios-mark-end)" />

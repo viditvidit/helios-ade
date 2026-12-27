@@ -315,7 +315,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           {selected && <span className="sr-only">Selected</span>}
           {inSplit && <span className="sr-only">Open in split view</span>}
           {entry ? <span className={actionsBesideStatus ? "contents" : "flex min-w-0 flex-1 items-center gap-1.5"}>
-            <ActivityRowText title={title} project={projectName(item)} message={entry.action}
+            <ActivityRowText title={title} project={projectName(item)} message={entry.action} source={entry.source}
               messageClassName={entry.status === "Needs Attention" ? "text-(--attention)" : undefined}
               device={<span role="img" aria-label={deviceLabel} title={deviceLabel} className="inline-flex shrink-0"><DeviceIcon computerId={activityDeviceId} kind={activityHost ? "server" : "computer"} size={12} className="size-3" /></span>} />
             <span className={cn("flex shrink-0 items-center gap-1.5",

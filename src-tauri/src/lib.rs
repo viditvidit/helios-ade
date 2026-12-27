@@ -89,6 +89,14 @@ pub fn run() {
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())
         .manage(chat_windows::ChatWindows::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if !tauri::is_dev() {
+                app.state::<managed_hub::ManagedHub>()
+                    .prestart(app.handle().clone());
+            }
+            Ok(())
+        })
         .on_window_event(chat_windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]

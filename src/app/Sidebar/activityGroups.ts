@@ -13,7 +13,7 @@ export type ActivityRow = {
   canComplete: boolean
   active: boolean
   stopped: boolean
-  action: string
+  action?: string
   updatedAt: number
 }
 
@@ -105,7 +105,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         : failed ? "Review error"
         : blockedTask ? "Review held delegation"
         : heldFollowUp ? "Review held follow-up"
-        : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
+        : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : undefined
       const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
       const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
         canComplete: status === "Working" || status === "Needs Attention" }

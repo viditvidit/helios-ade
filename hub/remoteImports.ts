@@ -79,10 +79,10 @@ export class RemoteImports {
         this.store.writeThread({ ...thread, mode: "plan" }, input.projectId)
         db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,'',?,?) ON CONFLICT(thread_id) DO UPDATE SET gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id,"codex",source.hostId,source.home,chat.nativeId,JSON.stringify(chat.gaps),chat.parentNativeId??null)
       }
-      const snapshot=this.store.snapshot();validateProjects(snapshot.projects)
-      if(Buffer.byteLength(JSON.stringify(snapshot))>24*1024*1024)throw new Error("Workspace is too large; link fewer chats")
       db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(),"codex.linked",this.store.projectIdsPayload(),Date.now())
-      return this.store.snapshot()
+      const snapshot=this.store.snapshot(false);validateProjects(snapshot.projects)
+      if(Buffer.byteLength(JSON.stringify(snapshot))>24*1024*1024)throw new Error("Workspace is too large; link fewer chats")
+      return snapshot
     })
   }
 }
