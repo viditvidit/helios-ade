@@ -33,20 +33,16 @@
 }
 
 @utility text-shimmer {
-  /* A soft highlight sweeps across live status text. With reduced motion the text keeps its color. */
+  /* Live status text fades gently on the compositor and stays above 4.5:1 contrast. With reduced motion it holds still. */
   @media (prefers-reduced-motion: no-preference) {
-    background-image: linear-gradient(90deg, var(--muted-foreground) 40%, color-mix(in oklab, var(--foreground) 85%, var(--muted-foreground)) 50%, var(--muted-foreground) 60%);
-    background-size: 250% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: var(--foreground);
     animation: text-shimmer 2.4s ease-in-out infinite;
   }
 }
 
 @keyframes text-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: 0 0; }
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
 }
 
 /* HTML rendering for loading cubesOnly HeliosMark so WebKit runs transform and opacity on the compositor. */
