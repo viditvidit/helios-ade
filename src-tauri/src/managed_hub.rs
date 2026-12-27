@@ -91,6 +91,8 @@ impl ManagedHub {
             .map_err(|error| error.to_string())?
             .join(".helios/hub");
         let child = Command::new(executable)
+            .arg("--import")
+            .arg(resources.join("managed-hub/hub/loginPath.js"))
             .arg(resources.join("managed-hub/hub/server.js"))
             .arg("--data-dir")
             .arg(data_dir)
