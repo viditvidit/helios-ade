@@ -128,6 +128,7 @@ export class Store {
       try {
         if (this.db.isTransaction !== false) this.db.exec("ROLLBACK")
       } catch { /* SQLite already rolled back or closed the transaction. */ }
+      this.orchestration.invalidateProjections()
       throw error
     }
   }

@@ -179,9 +179,37 @@ function itemPart(item: NativeItem): TranscriptPart | undefined {
   }
 }
 
+// Deltas can mutate an item (including individual reasoning summaries) in place.
+// Keep the JSON fields, including nested boundaries, without copying large strings.
+export function projectionFields(value: NativeItem | TranscriptPart) {
+  const fields: unknown[] = []
+  function visit(value: unknown) {
+    if (!value || typeof value !== "object") { fields.push(value); return }
+    const keys = Object.keys(value)
+    if (Array.isArray(value)) fields.push(Array, value.length, keys.length)
+    else fields.push(Object, keys.length)
+    for (const key of keys) {
+      fields.push(key)
+      visit((value as Record<string, unknown>)[key])
+    }
+  }
+  visit(value)
+  return fields
+}
+
+export function sameFields(previous: unknown[] | undefined, fields: unknown[]) {
+  return previous && previous.length === fields.length && previous.every((field, i) => field === fields[i])
+}
+
+const projections = new WeakMap<NativeItem, { fields: unknown[]; part?: TranscriptPart }>()
+
 export function itemParts(items: NativeItem[]): TranscriptPart[] {
   return items.flatMap(item => {
+    const fields = projectionFields(item)
+    const cached = projections.get(item)
+    if (cached && sameFields(cached.fields, fields)) return cached.part ? [cached.part] : []
     const part = itemPart(item)
+    projections.set(item, { fields, part })
     return part ? [part] : []
   })
 }
