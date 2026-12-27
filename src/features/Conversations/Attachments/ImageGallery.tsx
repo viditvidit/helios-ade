@@ -14,7 +14,12 @@ export function ImageGallery({ images, selected, select, controls }: { images: G
   const image = selected === undefined ? undefined : images[selected]
   return <Dialog open={image !== undefined} onOpenChange={open => { if (!open) select(undefined) }}>
     {image && <PreviewDialogContent title={image.alt} controls={controls} overlayClassName="animate-none!" className="animate-none!"
-      onOpenAutoFocus={() => { trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
+      onOpenAutoFocus={event => {
+        trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        // The first control is Save, which a repeated Enter would press.
+        event.preventDefault()
+        if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true })
+      }}
       onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus() }}
       onKeyDown={event => {
         // Arrow keys seek inside a focused video.

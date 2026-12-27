@@ -97,7 +97,7 @@ export interface WorkspaceRunner {
   saveScratchpad?: (input: SaveScratchpadInput) => Promise<Scratchpad>
   deleteScratchpad?: (projectId: string, id: string) => Promise<void>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
-  readAttachment?: (hash: string) => Promise<Blob>
+  readAttachment?: (hash: string, signal?: AbortSignal) => Promise<Blob>
   readTurnPatch?: (runId: string, hash: string) => Promise<string>
   modelCatalogReady?: boolean
   models?: readonly Model[]

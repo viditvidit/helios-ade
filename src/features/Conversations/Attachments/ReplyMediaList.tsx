@@ -26,8 +26,9 @@ const fileName = (file: ReplyMedia) => extensions[file.mimeType].test(file.name)
 function ReplyVideoPlayer({ file, read, start }: { file: ReplyVideo; read?: Read; start: boolean }) {
   const [state, setState] = useState<"idle" | "loading" | "unavailable" | "unplayable">("idle")
   const [url, setUrl] = useState<string>()
-  const disposed = useRef(false)
-  useEffect(() => { disposed.current = false; return () => { disposed.current = true } }, [])
+  const load = useRef<AbortController>(undefined)
+  // Leaving the video stops a download that can be 100 MiB.
+  useEffect(() => () => load.current?.abort(), [])
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
   const startOnOpen = useEffectEvent(() => { if (start) void play() })
   useEffect(() => startOnOpen(), [])
@@ -36,11 +37,13 @@ function ReplyVideoPlayer({ file, read, start }: { file: ReplyVideo; read?: Read
   async function play() {
     if (!read) return
     setState("loading")
+    load.current?.abort()
+    const { signal } = load.current = new AbortController()
     try {
       // ponytail: the whole file is held in memory, which the 100 MiB limit bounds. Longer recordings would need ranged reads.
-      const blob = await read(file.hash)
-      if (!disposed.current) setUrl(URL.createObjectURL(new Blob([blob], { type: file.mimeType })))
-    } catch { if (!disposed.current) setState("unavailable") }
+      const blob = await read(file.hash, signal)
+      if (!signal.aborted) setUrl(URL.createObjectURL(new Blob([blob], { type: file.mimeType })))
+    } catch { if (!signal.aborted) setState("unavailable") }
   }
 
   if (url && state !== "unplayable") return <video src={url} controls autoPlay playsInline aria-label={label} className="size-full bg-black object-contain" onError={() => setState("unplayable")} />

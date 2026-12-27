@@ -327,9 +327,10 @@ export class HubClient implements WorkspaceRunner {
     const { hash } = await response.json()
     return { hash, name, mimeType, size: file.size }
   }
-  readAttachment = async (hash: string) => {
+  readAttachment = async (hash: string, signal?: AbortSignal) => {
+    const timeout = AbortSignal.timeout(30_000)
     const response = await fetch(`http://127.0.0.1:${this.port}/artifacts/${encodeURIComponent(hash)}`, {
-      headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000),
+      headers: { Authorization: `Bearer ${this.token}` }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!response.ok) throw new Error("Attachment is unavailable.")
     return response.blob()
