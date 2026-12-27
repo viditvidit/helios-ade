@@ -13,6 +13,7 @@ import { useChatScroll } from "./Transcript/useChatScroll"
 import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
+import { replyIndex } from "./Transcript/liveTurns"
 import { MessageFiles } from "./Transcript/MessageText"
 import { StableChatContexts } from "./Transcript/StableChatContexts"
 import { ComposerSlot } from "./composerSlot"
@@ -147,9 +148,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const sourceOnly = session.importInfo?.continuation === "history-only"
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const lastTurn = session.turns.at(-1)
-  const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
-    part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
-  const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
+  const index = lastTurn ? replyIndex(lastTurn) : -1
+  const reply = lastTurn && index >= 0 ? `${lastTurn.id}:${index}` : undefined
   const slot = useContext(ComposerSlot)
   const [expandedChat, setExpandedChat] = useState<string>()
   const expanded = Boolean(slot && !isSideChat && !session.parentThreadId && expandedChat === session.id)

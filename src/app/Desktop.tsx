@@ -61,7 +61,7 @@ import type { ComposerOperation, Mode, Model, RunnerUpdate, WorkspaceRunner } fr
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { isWorkbenchOpen, Workspace } from "./Workspace"
-import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ModelMentionCatalog, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
+import { createLiveTurns, LiveTurns, chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ModelMentionCatalog, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, summaryOf, uid, workbenchTabs,
@@ -209,7 +209,7 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
   </ResizableGroup>
 }
 
-export function Desktop({ runner, initialState, persistence, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
@@ -224,8 +224,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   connecting?: boolean
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
+  const [live] = useState(createLiveTurns)
+  const persistence = useMemo(() => storage && ({
+    save: (state: DesktopState) => storage.save(live.snapshot(state)),
+    expireChat: (state: DesktopState, id: string) => storage.expireChat(live.snapshot(state), id),
+  }), [storage, live])
   const desktopRef = useRef(desktop)
-  desktopRef.current = desktop
+  useLayoutEffect(() => { desktopRef.current = desktop }, [desktop])
   const { preferences, update: updatePreferences } = useWorkspacePreferences()
   const readPreferences = useReadPreferences()
   const { defaultMode, defaultModel, browserRemember } = preferences
@@ -319,13 +324,26 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [ensureHistory])
 
   useEffect(() => {
+    let previousTasks: readonly DelegationView[] | undefined
     const receive = (runs: import("@/shared/runtime").RunView[]) => {
+      const previous = runtimeSnapshot.current
       runtimeSnapshot.current = runs
+      const tasks = runner?.delegations?.views() ?? emptyDelegations
+      // A history load replays the same snapshot to merge newly loaded turns.
+      // Admission, settlement, delegation changes and mixed batches also use the full merge.
+      const sameTasks = tasks === previousTasks || (!tasks.length && previousTasks?.length === 0)
+      const streaming = runs !== previous && sameTasks && runs.length === previous.length &&
+        runs.every((run, index) => {
+          const prior = previous[index]
+          return run === prior || (run.id === prior.id && run.threadId === prior.threadId && run.assignmentId === prior.assignmentId && run.state === prior.state &&
+            (run.state === "starting" || run.state === "running") && run.turn && live.publish(prior.turn, run.turn))
+        })
+      previousTasks = tasks
+      if (streaming) return
       const byThread = runsByThread(runs)
       const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
       setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
       setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
-      const tasks = runner?.delegations?.views() ?? []
       // A follow-up can move a delegated chat to another model. Settings chosen in the chat after that stay.
       const followUps = new Map<string, DelegationView>()
       for (const task of tasks) {
@@ -387,7 +405,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     runtimeReceiver.current = receive
     const unsubscribe = runner?.subscribe?.(receive)
     return () => { runtimeReceiver.current = undefined; unsubscribe?.() }
-  }, [runner, requestRunHistory, getChat])
+  }, [runner, requestRunHistory, getChat, live])
 
   const [followingComputer, setFollowingComputer] = useState<{ key: string; target?: WorkspaceComputer; error?: string }>()
   const registeredProjects = useMemo(() => desktop.projects.filter(projectVisible), [desktop.projects])
@@ -1039,7 +1057,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         try {
           if (!receipt || !hubError) {
             if (ownChatWindow) saveChatWindowLayout(desktop, browserRemember)
-            else saveDesktop(desktop, hubConnected, browserRemember)
+            else saveDesktop(hubConnected ? desktop : live.snapshot(desktop), hubConnected, browserRemember)
           }
           setStorageError(hubError)
           if (!persistence) receipt?.resolve()
@@ -1072,13 +1090,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       else saveDevice(false)
     }
     if (receipt) return save()
-    const timer = window.setTimeout(save, 250)
+    // A busy stream must not keep deferring an edit already due to be saved.
+    let pendingEdit = true
+    let timer = window.setTimeout(() => { pendingEdit = false; save() }, 250)
+    const unsubscribe = live.subscribe(() => {
+      if (pendingEdit) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(save, 250)
+    })
     window.addEventListener("pagehide", save, { once: true })
     return () => {
+      unsubscribe()
       window.clearTimeout(timer)
       window.removeEventListener("pagehide", save)
     }
-  }, [desktop, persistence, browserRemember])
+  }, [desktop, persistence, browserRemember, live])
 
   function saveProject(next: Project, previous?: Project) {
     return new Promise<void>((resolve, reject) => {
@@ -1757,7 +1783,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           setExpiryRetry(count => count + 1)
           return
         }
-      } else saveDesktop(next, false, browserRemember)
+      } else saveDesktop(live.snapshot(next), false, browserRemember)
       deferredExpiry.current.delete(id)
       removeChat(ownerId, id)
       updatePreferences(current => {
@@ -1847,17 +1873,22 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     function updateTurn(change: (turn: Turn) => Turn) {
       updateSession(ownerId, id, (session) => ({
         ...session,
-        turns: session.turns.map((entry) => entry.id === turn.id ? change(entry) : entry),
+        turns: session.turns.map((entry) => entry.id === turn.id ? change(live.current(entry)) : entry),
       }))
     }
 
     let admitted = false
     let observedParticipant = session.participantId
+    let previousTurn: Turn | undefined
     function onUpdate(update: RunnerUpdate) {
       if (inflight.current.get(id) !== controller || controller.signal.aborted) return
       if (update.type === "turn") {
         admitted = true
-        updateTurn(() => update.turn)
+        // The hub also delivers this object through subscribe. Runners without
+        // a matching watched update still publish through the same stream.
+        const watched = runtimeSnapshot.current.some(run => run.threadId === id && run.turn === update.turn)
+        if (!watched && !live.publish(previousTurn, update.turn)) updateTurn(() => update.turn)
+        previousTurn = update.turn
         if (update.turn.participantId && update.turn.participantId !== observedParticipant) {
           observedParticipant = update.turn.participantId
           updateSession(ownerId, id, current => current.modelId === session.modelId
@@ -1867,6 +1898,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         updateSession(ownerId, id, (session) => ({ ...session, files: update.files }))
         executionTrees.forEach(tree => tree.refresh())
       } else {
+        previousTurn = undefined
         updateTurn((turn) => {
           const last = turn.parts.at(-1)
           const parts = update.type === "text" && last?.type === "text" && last.phase === update.phase
@@ -2349,7 +2381,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   </div>
 
   return (
-    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
+    <LiveTurns.Provider value={live}><ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -2628,6 +2660,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           </form>
         </DialogContent>
       </Dialog>
-    </div></WorkspaceAccessContext.Provider></ChatHistoryContext.Provider>
+    </div></WorkspaceAccessContext.Provider></ChatHistoryContext.Provider></LiveTurns.Provider>
   )
 }

@@ -1,4 +1,5 @@
 import type { TurnReview } from "@/features/Sessions"
+import { useLiveTurns } from "./liveTurns"
 import { pendingTool, ToolActivity } from "./ToolActivity"
 import { PreviewLinkRun } from "@/shared/previewLinks"
 import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
@@ -311,7 +312,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
   const stableEdit = useStableFn(editFrom)
   const stableReview = useStableFn(reviewChanges)
   const sectionRef = useRef<HTMLElement>(null)
-  turns = visibleTimelineTurns(turns, partial)
+  turns = visibleTimelineTurns(useLiveTurns(turns), partial)
   const roots = responseTurnRoots(turns, delegations)
   const groups = conversationTurns(turns, roots)
   const lastGroup = new Map(groups.map(group => [roots.get(group[0].id), group]))
