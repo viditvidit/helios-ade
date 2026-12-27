@@ -40,7 +40,7 @@ export class Hosts {
   private askpassDirectory?: string
   private store: Store
   private connecting = new Map<string, Promise<number>>()
-  private tunnels = new Map<string, { port: number; process: ChildProcess }>()
+  private tunnels = new Map<string, { port: number; process: ChildProcess; close: () => void }>()
   connected: (hostId: string) => void = () => {}
   constructor(store: Store) {
     this.store = store
@@ -269,15 +269,45 @@ export class Hosts {
     const key=`${hostId}:${remotePort}`,old=this.tunnels.get(key);if(old)return old.port
     const listener=createServer();await new Promise<void>((resolve,reject)=>{listener.once("error",reject);listener.listen(0,"127.0.0.1",resolve)})
     const port=(listener.address() as {port:number}).port;await new Promise<void>(resolve=>listener.close(()=>resolve()))
-    const host=this.host(hostId),ssh=this.ssh(host),child=spawn("ssh",["-N","-o","ExitOnForwardFailure=yes","-L",`127.0.0.1:${port}:127.0.0.1:${remotePort}`,...ssh.args],{stdio:"ignore",env:ssh.env})
-    let ended=false;const failed=()=>{ended=true;if(this.tunnels.get(key)?.process===child)this.tunnels.delete(key)};child.on("exit",failed);child.on("error",failed)
+    const host=this.host(hostId),ssh=this.ssh(host),child=spawn("ssh",["-N","-o","ExitOnForwardFailure=yes","-L",`127.0.0.1:${port}:127.0.0.1:${remotePort}`,...ssh.args],{stdio:["ignore","ignore","pipe"],env:ssh.env})
+    let stderr="",ended=false,opened=false,closing=false,logged=false
+    const secret=ssh.env.HELIOS_SSH_PASSWORD
+    const tail=()=>((secret?stderr.replaceAll(secret,"[redacted]"):stderr).replace(/\s+/g," ").trim())
+    child.stderr.on("data",chunk=>{stderr=(stderr+String(chunk)).slice(-512)})
+    const closed=new Promise<void>(resolve=>{
+      child.once("close",(code,signal)=>{
+        if(opened&&!closing&&!logged){
+          logged=true
+          const exit=signal?`signal ${signal}`:code!==null?`code ${code}`:"unknown exit"
+          const detail=tail()
+          process.stderr.write(`SSH tunnel to ${host.name}:${remotePort} closed unexpectedly (${exit})${detail?`: ${detail}`:""}\n`)
+        }
+        resolve()
+      })
+    })
+    const failed=(error?:Error)=>{
+      ended=true
+      if(this.tunnels.get(key)?.process===child)this.tunnels.delete(key)
+      if(error&&opened&&!closing&&!logged){
+        logged=true
+        const detail=tail()
+        process.stderr.write(`SSH tunnel to ${host.name}:${remotePort} closed unexpectedly (${error.message})${detail?`: ${detail}`:""}\n`)
+      }
+    }
+    child.on("exit",()=>failed());child.on("error",error=>failed(error))
     for(let attempt=0;attempt<80;attempt++) {
-      if(ended)throw new Error("SSH tunnel failed; check the host key and authentication")
+      if(ended){
+        await Promise.race([closed,new Promise(resolve=>setTimeout(resolve,100))])
+        const detail=tail()
+        throw new Error(detail?`SSH tunnel failed: ${detail}`:"SSH tunnel failed; check the host key and authentication")
+      }
       const ready=await new Promise<boolean>(resolve=>{const socket=connect(port,"127.0.0.1");socket.on("connect",()=>{socket.destroy();resolve(true)});socket.on("error",()=>resolve(false))})
-      if(ready){this.tunnels.set(key,{port,process:child});return port}
+      if(ready){opened=true;this.tunnels.set(key,{port,process:child,close:()=>{closing=true;child.kill()}});return port}
       await new Promise(resolve=>setTimeout(resolve,100))
     }
-    child.kill();throw new Error("SSH tunnel timed out")
+    closing=true;child.kill()
+    const detail=tail()
+    throw new Error(detail?`SSH tunnel timed out: ${detail}`:"SSH tunnel timed out")
   }
   async preview(hostId: string, address: string) {
     const url=new URL(address);if(!["http:","https:"].includes(url.protocol)||!["localhost","127.0.0.1","[::1]"].includes(url.hostname))throw new Error("Remote previews require a loopback HTTP URL")
@@ -286,5 +316,5 @@ export class Hosts {
     url.hostname="127.0.0.1";url.port=String(port);return url.href
   }
   remove(id: string) {if(this.store.db.prepare("SELECT 1 FROM devices WHERE host_id=?").get(id))throw new Error("This device owns agent connections; keep its SSH address to preserve session access");if(this.updating.has(id))throw new Error("Wait for this device to finish updating");if(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id))throw new Error("This host owns linked source chats. Remove those links before removing the host.");if(this.ownsWorkspaces(id))throw new Error("This host owns project workspaces");if(this.host(id).passwordSaved)this.savedPasswords.remove(id);this.store.db.prepare("DELETE FROM hosts WHERE id=?").run(id);this.passwords.delete(id);return this.catalog()}
-  close() {this.passwords.clear();if(this.askpassDirectory)rmSync(this.askpassDirectory,{recursive:true,force:true});for(const tunnel of this.tunnels.values())tunnel.process.kill();this.tunnels.clear()}
+  close() {this.passwords.clear();if(this.askpassDirectory)rmSync(this.askpassDirectory,{recursive:true,force:true});for(const tunnel of this.tunnels.values())tunnel.close();this.tunnels.clear()}
 }
