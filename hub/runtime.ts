@@ -2445,6 +2445,13 @@ export class Runtime {
     return true
   }
   deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
+  /** The newest device cursor that still replays every run this hub believes is unfinished there, even if the device settled it earlier. */
+  deviceCursor(hostId: string, after: number) {
+    for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
+      after = Math.min(after, Math.max(0, (run.deviceSequence ?? 0) - 1))
+    }
+    return after
+  }
   deviceUnavailable(hostId: string, error: unknown) {
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
