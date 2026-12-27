@@ -365,7 +365,7 @@ export class HubClient implements WorkspaceRunner {
     await this.save(local)
     const snapshot = await this.api<HubSnapshot>("/imports/remote/link", {sourceId,projectId,keys,expectedRevision:this.revision})
     validateProjects(snapshot.projects);this.revision=snapshot.revision
-    return this.restore(snapshot,local)
+    return this.restore(snapshot, local, true)
   }
   refreshModels = async (accountId?: string) => {
     const catalog = await this.catalog({ refresh: true, accountId })
