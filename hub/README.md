@@ -33,7 +33,7 @@ export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
 npm run hub
 ```
 
-The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
+The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The packaged macOS app starts it at launch, while the window loads, and [the login shell’s PATH](loginPath.ts) is read alongside. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
 Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. The desktop reconnects from the last applied runtime sequence without replaying commands. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
 
