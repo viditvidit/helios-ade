@@ -1,5 +1,5 @@
 import { delegationWait, type DelegationView } from "../src/shared/delegation.ts"
-import { activeRun, type HubRunView, type HubRuntimeView, type RunView, type RuntimeView } from "../src/shared/runtime.ts"
+import { activeRun, type HubRunView, type HubRuntimeView, type RunView, type RuntimeSnapshot, type RuntimeView } from "../src/shared/runtime.ts"
 import type { Fields, RunDelta } from "../src/shared/runDelta.ts"
 import { turnFileChanges } from "../src/shared/turnFileChanges.ts"
 import { turnForFileSummary } from "./orchestrationStore.ts"
@@ -44,6 +44,25 @@ export function wireRuntime<T>(value: T, delegations: () => DelegationView[], af
     return snapshot && settled(run) && !waiting.has(run.id) ? { ...rest, ...meta } : { ...run, ...meta }
   })
   return { ...view, runs } as RuntimeView as T
+}
+
+/** Intern advertisements on both the run and any included turn without modifying shared turns. */
+export function compactCommands(view: RuntimeView): RuntimeSnapshot {
+  const commandSets: NonNullable<RuntimeSnapshot["commandSets"]> = []
+  const indexes = new Map<string, number>()
+  function compact<T extends Pick<RunView, "commands">>(value: T) {
+    if (!value.commands) return value
+    const { commands, ...rest } = value
+    const key = JSON.stringify(commands)
+    let commandSet = indexes.get(key)
+    if (commandSet === undefined) {
+      commandSet = commandSets.push(commands) - 1
+      indexes.set(key, commandSet)
+    }
+    return { ...rest, commandSet }
+  }
+  const runs = view.runs.map(run => compact(run.turn?.commands ? { ...run, turn: compact(run.turn) } : run))
+  return { ...view, runs, commandSets }
 }
 
 // Turn metadata (including steers) and tool details can mutate in place. Remember their

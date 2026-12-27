@@ -51,7 +51,7 @@ import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
 import { ReplyMediaFiles } from "./replyMedia.ts"
 import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
-import { wireRuntime } from "./runtimeWire.ts"
+import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -270,7 +270,9 @@ const server = createServer(async (request, response) => {
       const version = delegations.version()
       let list: ReturnType<Delegations["list"]> | undefined
       const current = () => list ??= delegations.list()
-      result = { ...wireRuntime(runtime.view(after), current, after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
+      const view = wireRuntime(runtime.view(after), current, after)
+      const snapshot = !after && url.searchParams.get("commandSets") === "1" ? compactCommands(view) : view
+      result = { ...snapshot, ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")

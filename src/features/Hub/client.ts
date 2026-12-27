@@ -6,7 +6,7 @@ import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
+import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { RunStream, type WireRuntime } from "@/shared/runDelta"
 import { activeRun, CATALOG_VERSION, runsByThread, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
@@ -753,7 +753,14 @@ export class HubClient implements WorkspaceRunner {
       snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
-    const [runtime] = await Promise.all([this.api<RuntimeView>("/runtime"), this.refreshHosts()])
+    const [{ commandSets, ...runtime }] = await Promise.all([this.api<RuntimeSnapshot>("/runtime?commandSets=1"), this.refreshHosts()])
+    for (const run of runtime.runs) for (const source of [run, run.turn]) {
+      if (source?.commandSet === undefined) continue
+      const commands = commandSets?.[source.commandSet]
+      if (!commands) throw new Error("Missing runtime command list")
+      source.commands = commands
+      delete source.commandSet
+    }
     this.runtime = runtime
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")

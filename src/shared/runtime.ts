@@ -73,6 +73,11 @@ export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { i
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
 export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
 export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
+type CommandRef = { commandSet?: number }
+export type RuntimeSnapshot = Omit<RuntimeView, "runs"> & {
+  runs: (RunView & CommandRef & { turn?: SavedTurn & CommandRef })[]
+  commandSets?: AgentCommand[][]
+}
 export type AgentLogin = { terminal?: boolean; verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
