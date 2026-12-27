@@ -2364,8 +2364,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         nativeOverlay={nativeOverlay}
         inHome={inHome}
       />
-      {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
-      <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
+      {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation.
+          `h-full` gives the row a definite height. A stretched one makes WebKit lay out the whole workspace twice, at two heights, on every change. */}
+      <div className="relative grid h-full min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
         <HomeResizableLayout inHome={inHome} onCommitWidth={commitSidebarWidth}
           sidebarContent={
             <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}

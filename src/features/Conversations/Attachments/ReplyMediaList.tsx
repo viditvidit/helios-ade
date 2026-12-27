@@ -78,9 +78,12 @@ export const ReplyMediaList = memo(function ReplyMediaList({ files, read }: { fi
       {files.map((file, index) => {
         const label = file.caption ?? file.name
         return <li key={`${file.hash}:${index}`} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/30 bg-card">
-          <div className="grid aspect-video min-h-0 place-items-center overflow-hidden bg-muted/40">
-            {isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} />
-              : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} thumbnail onOpen={() => setSelected(images.indexOf(file))} />}
+          {/* Keep the media out of flow. An in-flow percentage height makes WebKit repeat layout at every flex ancestor, doubling the cost each level. */}
+          <div className="relative aspect-video min-h-0 overflow-hidden bg-muted/40">
+            <div className="absolute inset-0 grid place-items-center">
+              {isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} />
+                : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} thumbnail onOpen={() => setSelected(images.indexOf(file))} />}
+            </div>
           </div>
           <div className="flex min-w-0 items-start gap-2 py-1 ps-3 pe-1">
             <p className="min-w-0 flex-1 py-1 text-xs wrap-anywhere text-muted-foreground" title={file.name}>{label}</p>

@@ -878,7 +878,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       </div>
     </div>
     </div>
-  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-bottom-fade:60px]">
+  // Size containment keeps layout from typing in the composer inside this pane.
+  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [contain:size_layout] [--conversation-bottom-fade:60px]">
     {floating(conversation)}
     {!expanded && conversation}
     <div ref={footer} data-quick-inset className={[

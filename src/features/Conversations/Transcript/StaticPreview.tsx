@@ -47,7 +47,7 @@ function parseViews(source: string, kind: StaticPreviewKind): PreviewView[] | un
   return [{ label: singleLabel || (kind === "svg" ? "SVG" : "HTML"), html }]
 }
 
-function PreviewViewport({ views, activeView, kind, label, code, showSource, fillHeight }: {
+function PreviewViewport({ views, activeView, kind, label, code, showSource, fillHeight, sized = fillHeight }: {
   views: readonly PreviewView[]
   activeView: number | "split"
   kind: StaticPreviewKind
@@ -55,11 +55,13 @@ function PreviewViewport({ views, activeView, kind, label, code, showSource, fil
   code: ReactNode
   showSource: boolean
   fillHeight?: boolean
+  /** The parent has a set height to fill. Without one, a percentage height only makes WebKit repeat layout at every flex ancestor. */
+  sized?: boolean
 }) {
   const split = activeView === "split"
-  return <div className="relative isolate h-full bg-background">
+  return <div className={`relative isolate bg-background ${sized ? "h-full" : ""}`}>
     {/* Keep the iframe painted under the opaque source panel so switching back needs no redraw. */}
-    <div inert={showSource} aria-hidden={showSource} className={`grid h-full grid-cols-1 ${split ? "divide-y divide-border/30 @lg:grid-cols-2 @lg:divide-x @lg:divide-y-0" : ""}`}>
+    <div inert={showSource} aria-hidden={showSource} className={`grid grid-cols-1 ${sized ? "h-full" : ""} ${split ? "divide-y divide-border/30 @lg:grid-cols-2 @lg:divide-x @lg:divide-y-0" : ""}`}>
       {views.map((view, index) => {
         const visible = split || activeView === index
         // Keep both halves of a comparison loaded when switching out of Split.
@@ -135,7 +137,7 @@ function StaticPreviewCard({ source, kind, title, views }: {
         </DialogTrigger></>)}
       </div>
       <div ref={viewport} style={{ height }}>
-        <PreviewViewport {...preview} />
+        <PreviewViewport {...preview} sized={height !== undefined} />
       </div>
     </section>
     <PreviewDialogContent title={heading} controls={controls()} className={focus}>

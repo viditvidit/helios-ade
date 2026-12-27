@@ -35,6 +35,8 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const local = downsampleEmbedded || (!embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri())))
   const cacheKey = attachment && readAttachment ? `att:${source}:${maxSide ?? "full"}` : undefined
   const cachedUrl = cacheKey ? imageUrlCache.peek(cacheKey) : undefined
+  // An opened image shows its thumbnail at once, until the original has loaded.
+  const placeholderUrl = full && cacheKey ? imageUrlCache.peek(`att:${source}:${thumbnailMaxSide}`) : undefined
   const eager = full || workspace || (embedded && !downsampleEmbedded) || Boolean(cachedUrl)
   const [near, setNear] = useState(eager)
   const holder = useRef<HTMLSpanElement>(null)
@@ -105,7 +107,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, invoke, readSourceImage, attachment, readAttachment])
 
   const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey ? preview : undefined
-  const url = embedded && !downsampleEmbedded ? source : current?.url ?? cachedUrl
+  const url = embedded && !downsampleEmbedded ? source : current?.url ?? cachedUrl ?? placeholderUrl
   if (url && broken !== url) {
     const image = <img src={url} alt={alt} decoding="async" loading="lazy"
       className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
