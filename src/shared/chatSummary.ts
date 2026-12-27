@@ -25,7 +25,7 @@ export type ChatSummary = {
 type TurnFacts = { branch?: string; pullRequests: string[]; githubRefs: GitHubRef[] }
 // Turn objects are immutable in renderer state. Cached facts avoid rescanning old tool output while a new turn streams.
 const factsByTurn = new WeakMap<SummaryTurn, TurnFacts>()
-function turnFacts(turn: SummaryTurn): TurnFacts {
+export function turnFacts(turn: SummaryTurn): TurnFacts {
   const cached = factsByTurn.get(turn)
   if (cached) return cached
   let branch: string | undefined

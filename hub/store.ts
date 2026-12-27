@@ -128,6 +128,7 @@ export class Store {
       try {
         if (this.db.isTransaction !== false) this.db.exec("ROLLBACK")
       } catch { /* SQLite already rolled back or closed the transaction. */ }
+      this.orchestration.invalidateProjections()
       throw error
     }
   }
@@ -163,6 +164,7 @@ export class Store {
 
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
   snapshot(history = true, summaries = true): HubSnapshot {
+    if (history || summaries) this.orchestration.flushStreams()
     this.classifyProjects()
     const revision = this.revision()
     const imports = new Map(this.db.prepare(`SELECT thread_id,native_id,parent_native_id,host,home,archive,provider,source_directory,shown

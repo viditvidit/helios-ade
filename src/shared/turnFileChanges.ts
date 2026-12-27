@@ -1,7 +1,7 @@
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import type { SavedTurn } from "./hub.ts"
 import { isAcpKind } from "./runtime.ts"
-import type { TurnFileChange } from "./runner.ts"
+import type { TranscriptPart, TurnFileChange } from "./runner.ts"
 
 type Edit = { path: string; before?: string; after?: string; patch?: string }
 export type FileChanges = TurnFileChange & { patches?: string[] }
@@ -61,6 +61,13 @@ function lineCounts(patch: string) {
   return { additions, deletions }
 }
 
+/** Parts that can change the provider-reported file list or line totals. */
+export function editReceipt(turn: FileChangeTurn, part: TranscriptPart) {
+  return part.type === "tool" && part.status === "completed" &&
+    (part.name === "fileChange" || (turn.id.startsWith("import-") && part.name === "Edited files") ||
+      (isAcpKind(turn.providerKind) && (Boolean(part.editedPaths?.length) || part.output.startsWith("["))))
+}
+
 function historicalChanges(turn: FileChangeTurn) {
   const files = new Map<string, Edit[]>()
   function record(edit: Edit) {
@@ -71,13 +78,12 @@ function historicalChanges(turn: FileChangeTurn) {
     files.set(edit.path, edits)
   }
   for (const part of turn.parts) {
-    if (part.type !== "tool" || part.status !== "completed") continue
+    if (part.type !== "tool" || !editReceipt(turn, part)) continue
     if (turn.id.startsWith("import-") && part.name === "Edited files") {
       for (const path of part.output.split("\n").filter(Boolean)) record({ path })
       continue
     }
     const codex = part.name === "fileChange"
-    if (!codex && !isAcpKind(turn.providerKind)) continue
     const edits = list(part.output).map(value => editFrom(value, codex)).filter(edit => edit !== undefined)
     for (const edit of edits) record(edit)
     for (const path of part.editedPaths ?? []) if (!edits.some(edit => edit.path === path)) record({ path })

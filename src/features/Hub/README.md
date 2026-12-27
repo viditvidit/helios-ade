@@ -4,6 +4,8 @@
 
 The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is optional: a snapshot leaves it out for settled runs, whose transcripts load with the chat, and unfinished runs and deltas keep it. The client subscribes from its last observed sequence, so a reconnect gets one final update per run that settled meanwhile. Code that needs a settled run reads its metadata (`providerKind`, `continuationOf`, `finishedAt`, `reasoningEffort`, `fileChanges`, `commands`) or the loaded chat, never `run.turn`. The Desktop run merge skips runs without a turn.
 
+On connection the client expands shared command lists on runs and turns, including empty advertisements. Each window subscribes with its own delegation version and keeps its own WebSocket turn bases separate from HTTP updates. The client reconstructs complete run views before moving its cursor or notifying listeners. A missed frame or mismatched base closes that socket and reconnects from the last applied cursor for full catch-up runs. Unchanged runs and transcript parts keep their object identities.
+
 ## Chat summaries
 
 The hub derives a compact summary from each chat's stored turns for snapshots and stores it in SQLite for reuse across launches until the thread or summary format changes. It includes the latest reply preview and status, turn ancestry, and GitHub and branch references. The renderer loads the newest page for opened and active chats, derives current information from loaded turns, and loads complete history before actions that need earlier turns. Older pages load when scrolling upward. Histories outside the active family and recent set can be released after changes are saved. Read markers remain local to the desktop.

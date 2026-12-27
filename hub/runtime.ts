@@ -22,6 +22,7 @@ import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { providerRuns } from "./providerRuns.ts"
 import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
@@ -68,6 +69,13 @@ import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AgentTerminalInput } from "./hostTerminals.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+
+// JSON omits undefined optional fields, including those restored from SQLite.
+function sameRecord<T extends object>(a: T, b: T) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof T)[])
+  for (const key of keys) if (!isDeepStrictEqual(a[key], b[key])) return false
+  return true
+}
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -145,7 +153,13 @@ class ObservedMap<K, V> extends Map<K, V> {
 /** How long a successful non-Claude agent probe is reused by catalog reads. */
 const ACP_DISCOVERY_TTL = 30_000
 
+// Leave room between committed event cursors for live pushes. Even after a crash,
+// the next SQLite event sorts above every cursor sent before the last flush.
+const CURSOR_STRIDE = 1024
+
 export class Runtime {
+  private cursor = 0
+  private streamFlush = new Map<StoredRun, { timer: ReturnType<typeof setTimeout>; deadline: number }>()
   private turnSnapshots = new WeakMap<StoredRun, TurnSnapshot>()
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
@@ -262,10 +276,21 @@ export class Runtime {
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
+    store.orchestration.flushStreams = threadId => {
+      for (const run of this.streamFlush.keys()) if (!threadId || run.threadId === threadId) this.flushStream(run)
+    }
     const previousByThread = new Map<string, StoredRun>()
+    const membersByThread = new Map<string, Participant[]>()
     for (const run of store.orchestration.loadRuns()) {
+      run.sequence *= CURSOR_STRIDE
+      this.cursor = Math.max(this.cursor, run.sequence)
       for (const steer of run.turn.steers ?? []) if (steer.state === "sending") steer.state = "uncertain"
-      const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
+      let members = membersByThread.get(run.threadId)
+      if (!members) {
+        members = this.participants.list(run.threadId)
+        membersByThread.set(run.threadId, members)
+      }
+      const member = members.find(p => p.id === run.participantId) ?? members[0]
       if (member && !run.participantId) {
         run.participantId = member.id; run.participantName = member.name
         run.turn.participantId = member.id; run.turn.participantName = member.name
@@ -292,7 +317,7 @@ export class Runtime {
     }
     const recorded = (id: string) => this.runs.has(id)
     for (const [threadId, runs] of this.runsByThread) {
-      const member = this.participants.list(threadId)[0]
+      const member = membersByThread.get(threadId)?.[0]
       if (!member || !store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) continue
       const settled = runs.filter(run => !activeRun(run.state))
       // A thread whose settled runs all have context items needs no repair, which spares reading and rewriting its whole history at startup.
@@ -363,6 +388,46 @@ export class Runtime {
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
+  private clearStream(run: StoredRun) {
+    clearTimeout(this.streamFlush.get(run)?.timer)
+    this.streamFlush.delete(run)
+  }
+
+  private flushStream(run: StoredRun) {
+    if (!this.streamFlush.has(run)) return
+    // The delta was already announced. Save a copy so SQLite's event ID
+    // doesn't replace the live cursor or trigger another push.
+    const save = () => this.store.orchestration.saveRun({ ...run }, { method: "stream.delta" })
+    if (this.store.db.isTransaction) {
+      // A snapshot inside an import may roll back. Keep the timer until an independent commit.
+      save()
+      return
+    }
+    this.store.transaction(save)
+    this.clearStream(run)
+  }
+
+  private stream(run: StoredRun) {
+    if (this.shuttingDown || run.stopRequested || run.state !== "running" || (this.cursor + 1) % CURSOR_STRIDE === 0) {
+      this.persist(run)
+      return
+    }
+    const pending = this.streamFlush.get(run)
+    if (!pending) {
+      const timer = setTimeout(() => {
+        // Nothing catches an error thrown here, so it would stop the hub. The text stays pending, and the
+        // next update or the end of the turn saves it again and reports a failure on this run.
+        try { this.flushStream(run) } catch (error) { console.error("Couldn’t save streamed text yet", error) }
+      }, 150)
+      this.streamFlush.set(run, { timer, deadline: performance.now() + 150 })
+    } else if (performance.now() >= pending.deadline) {
+      // A provider can deliver a burst without yielding to the timer.
+      this.flushStream(run)
+    }
+    run.sequence = ++this.cursor
+    this.touch()
+  }
+
   private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
       this.cancelTurnDiff(run)
@@ -376,21 +441,25 @@ export class Runtime {
       this.turnDiffs.delete(run)
       if (run.dispatched && !this.recovering) run.turn.finishedAt ??= Date.now()
     }
+    // This projection includes any outstanding text before requests, receipts and context are recorded.
+    const projection = { ...run }
     this.store.transaction(() => {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId, run.replacedNativeThreadId)
-      this.store.orchestration.saveRun(run, event)
+      this.store.orchestration.saveRun(projection, event)
       duringSave?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
       this.store.orchestration.syncRequests(run, pending)
       if (!this.runs.has(run.id)) {
-        this.store.orchestration.writeReceipt(run, this.runDigest(run.request))
+        this.store.orchestration.writeReceipt(projection, this.runDigest(run.request))
         this.followUps.dispatched(run)
       }
       if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
     })
+    this.clearStream(run)
+    run.sequence = this.cursor = projection.sequence * CURSOR_STRIDE
     if (!activeRun(run.state)) this.store.orchestration.releaseRunBody(run)
     this.touch()
   }
@@ -1722,6 +1791,7 @@ export class Runtime {
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)
+      this.flushStream(run)
       this.cancelTurnDiff(run)
       const files = stopReason !== "cancelled" && stopReason !== "refusal" ? await this.turnFiles(run, true) : undefined
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
@@ -1812,6 +1882,7 @@ export class Runtime {
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
+      this.flushStream(run)
       if (this.stoppingAcp.has(run.id)) { agent.rpc.reject(message.id); return }
       const pending = acpApproval(message, kind)
       if (!pending) { agent.rpc.reject(message.id); return }
@@ -1840,15 +1911,26 @@ export class Runtime {
     const item = cursor && message.method === "cursor/update_todos"
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
       : acpItem(message, run.items, kind)
+    const chunk = message.method === "session/update" && (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk")
+    const commandsChanged = !isDeepStrictEqual(run.turn.commands, agent.commands)
     if (item) {
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
-      if (index < 0) run.items.push(item)
-      else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      const next = index < 0 ? item : { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      if (!commandsChanged && isDeepStrictEqual(run.items[index], next)) return
+      if (!chunk) this.flushStream(run)
+      if (index < 0) run.items.push(next)
+      else run.items[index] = next
       if (item.status === "completed") this.scheduleTurnDiff(run, item)
       run.turn.parts = itemParts(run.items)
     }
-    if (!item && run.turn.commands === agent.commands) return
+    if (!commandsChanged) {
+      if (!item) return
+      if (chunk) {
+        this.stream(run)
+        return
+      }
+    }
     run.turn.commands = agent.commands
     this.persist(run)
   }
@@ -1971,6 +2053,7 @@ export class Runtime {
     }
     if (frame.id !== undefined && frame.method) {
       if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
+      this.flushStream(run)
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
       if (frame.method === "item/commandExecution/requestApproval") {
         approval.options = commandApprovalChoices(p).map(({ id, label }) => ({ id, label }))
@@ -1991,43 +2074,64 @@ export class Runtime {
       recordApprovalActivity(run, approval, "requested")
       this.persist(run, { approval }); return
     }
+    const previousTurnId = run.nativeTurnId
+    let delta = false
+    let changed = false
     if (!run.goalStatus && typeof p.turnId === "string") run.nativeTurnId = p.turnId
     if (frame.method === "turn/started" && typeof (p.turn as { id?: string } | undefined)?.id === "string") {
       run.nativeTurnId = (p.turn as { id: string }).id
-      if (run.goalStatus) run.goalTurnActive = true
+      if (run.goalStatus && !run.goalTurnActive) { run.goalTurnActive = true; changed = true }
     } else if (run.goalStatus && (frame.method === "thread/goal/updated" || frame.method === "thread/goal/cleared")) {
       const status = frame.method === "thread/goal/cleared" ? "paused" : (p.goal as { status?: string } | undefined)?.status
-      if (status) run.goalStatus = status
-      if (!run.goalTurnActive) this.finishGoal(run)
+      if (status && status !== run.goalStatus) { run.goalStatus = status; changed = true }
+      if (!run.goalTurnActive) {
+        this.finishGoal(run)
+        changed ||= !activeRun(run.state)
+      }
     } else if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       let item = run.items.find(i => i.id === p.itemId)
-      if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
+      if (!item) { item = { id: p.itemId, type: "agentMessage" }; run.items.push(item) }
+      delta = item.text === undefined || p.delta.length > 0
       item.text = (item.text ?? "") + p.delta
     } else if (frame.method === "item/reasoning/summaryTextDelta" && typeof p.itemId === "string" && typeof p.delta === "string" && Number.isSafeInteger(p.summaryIndex) && Number(p.summaryIndex) >= 0 && Number(p.summaryIndex) < 1000) {
       let item = run.items.find(i => i.id === p.itemId)
       if (!item) { item = { id: p.itemId, type: "reasoning", summary: [] }; run.items.push(item) }
       item.summary ??= []
       const index = Number(p.summaryIndex)
+      delta = item.summary[index] === undefined || p.delta.length > 0
       item.summary[index] = (item.summary[index] ?? "") + p.delta
     } else if (frame.method === "item/commandExecution/outputDelta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       const item = run.items.find(i => i.id === p.itemId)
-      if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
+      if (item) {
+        delta = item.aggregatedOutput == null || p.delta.length > 0
+        item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
+      }
     } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
       const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
       // The turn already records the user prompt and artifact references.
-      if (item.type === "userMessage") return
+      if (item.type === "userMessage") {
+        if (run.nativeTurnId !== previousTurnId) this.persist(run, frame)
+        return
+      }
       const index = run.items.findIndex(i => i.id === item.id)
-      if (index < 0) run.items.push(item)
-      else {
-        const previous = run.items[index]
-        item.aggregatedOutput ??= previous.aggregatedOutput
+      const previous = run.items[index]
+      if (previous) {
+        if (item.aggregatedOutput !== undefined || previous.aggregatedOutput !== undefined) item.aggregatedOutput ??= previous.aggregatedOutput
         if (!item.commandActions?.length && previous.commandActions?.length) item.commandActions = previous.commandActions
         if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
-        run.items[index] = { ...previous, ...item }
       }
-      this.recordAsyncQuestions(run, item)
+      const next = previous ? { ...previous, ...item } : item
+      if (!isDeepStrictEqual(previous, next)) {
+        this.flushStream(run)
+        if (index < 0) run.items.push(next)
+        else run.items[index] = next
+        changed = true
+        this.recordAsyncQuestions(run, item)
+      }
       if (frame.method === "item/completed") this.scheduleTurnDiff(run, item)
     } else if (frame.method === "turn/completed") {
+      changed = true
+      this.flushStream(run)
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
@@ -2051,8 +2155,12 @@ export class Runtime {
       else if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id, turn.status === "completed")
     }
+    // Unhandled notifications (including plan deltas and moderation metadata)
+    // can still be the first frame to identify the native turn.
+    if (!changed && !delta && run.nativeTurnId === previousTurnId) return
     run.turn.parts = itemParts(run.items)
-    this.persist(run, frame)
+    if (delta && run.nativeTurnId === previousTurnId) this.stream(run)
+    else this.persist(run, frame)
   }
   private finishGoal(run: StoredRun) {
     if (run.goalStatus === "complete") run.state = "completed"
@@ -2067,6 +2175,7 @@ export class Runtime {
     const run = approval && this.runs.get(approval.runId)
     const asyncCodex = approval?.method === codexAsyncUserInputRequest
     if (!approval || !run || (!asyncCodex && (run.state !== "running" || run.stopRequested))) throw new Error("This approval is no longer pending")
+    this.flushStream(run)
     if (approval.method === "helios/projectCommand") {
       const decision = input.decision
       if (decision !== "accept" && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
@@ -2174,6 +2283,7 @@ export class Runtime {
     if (run.runtimeHostId && input.attachments?.length) this.devices!.requireCurrentCatalog(run.runtimeHostId)
     // Resolve attachments before recording the steer, so an unsupported image is rejected rather than left uncertain.
     const media = run.runtimeHostId ? [] : attachmentInputs(this.store, input.attachments, providerSteer ? "codex" : "acp", providerSteer ? true : agent?.capabilities.images === true)
+    this.flushStream(run)
     const steer: RunSteer = { id: input.id, prompt: input.prompt, attachments: input.attachments?.length ? input.attachments : undefined, state: "sending", position: steerPosition(run.turn.parts) }
     const references = mentionedChatIds(input.prompt)
     const padRefs = mentionedScratchpadIds(input.prompt)
@@ -2273,6 +2383,7 @@ export class Runtime {
   async stop(threadId: string, runId?: string) {
     const run = this.runsByThread.get(threadId)?.find(r => (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
+    this.flushStream(run)
     if (!run.assignmentId) this.holdFollowUps(run.threadId)
     if (run.acpOutcome && run.state === "running") return this.view()
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
@@ -2334,6 +2445,13 @@ export class Runtime {
     return true
   }
   deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
+  /** The newest device cursor that still replays every run this hub believes is unfinished there, even if the device settled it earlier. */
+  deviceCursor(hostId: string, after: number) {
+    for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
+      after = Math.min(after, Math.max(0, (run.deviceSequence ?? 0) - 1))
+    }
+    return after
+  }
   deviceUnavailable(hostId: string, error: unknown) {
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
@@ -2346,7 +2464,6 @@ export class Runtime {
     const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
       staleApprovals.add(id)
-      affected.add(approval.runId)
     }
     for (const approval of update.approvals) {
       const run = this.runs.get(approval.runId)
@@ -2354,13 +2471,20 @@ export class Runtime {
       const id = `${hostId}:${approval.id}`
       if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
       staleApprovals.delete(id)
-      this.approvals.set(id, { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName })
+      const next = { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName }
+      if (isDeepStrictEqual(this.approvals.get(id), next)) continue
+      this.approvals.set(id, next)
       affected.add(run.id)
     }
-    for (const id of staleApprovals) this.approvals.delete(id)
+    for (const id of staleApprovals) {
+      affected.add(this.approvals.get(id)!.runId)
+      this.approvals.delete(id)
+    }
     for (const incoming of update.runs) {
       const run = this.runs.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
+      // A reconnect can repeat a device cursor after the coordinator marked the run uncertain.
+      const previous = incoming.sequence === run.deviceSequence ? { ...run, context: run.context && { ...run.context } } : undefined
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) {
         if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
         run.replacedNativeThreadId = run.nativeThreadId
@@ -2383,6 +2507,15 @@ export class Runtime {
       // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
       this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
+      if (previous) {
+        run.turn.runState = run.state
+        run.turn.contextStatus = run.contextStatus
+        if (!activeRun(run.state)) run.turn.finishedAt ??= previous.turn.finishedAt
+        if (sameRecord(previous.turn, run.turn) && sameRecord(previous, { ...run, turn: previous.turn })) {
+          run.turn = previous.turn
+          continue
+        }
+      }
       this.persist(run)
       affected.delete(run.id)
     }
@@ -2397,6 +2530,7 @@ export class Runtime {
   }
   async close() {
     this.shuttingDown = true
+    this.store.orchestration.flushStreams()
     clearInterval(this.queueTimer)
     for (const id of this.logins.keys()) this.clearLogin(id)
     this.agentSetup.close()
