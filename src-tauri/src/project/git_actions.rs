@@ -107,31 +107,75 @@ pub async fn project_branch_prs(directory: String, path: Option<String>, merge_s
     }).await.map_err(|error| error.to_string())?
 }
 
+fn valid_branch_name(branch: &str) -> bool {
+    if branch.is_empty()
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with('.')
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.bytes().any(|b| b < 0x20 || b == 0x7f || matches!(b, b' ' | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\'))
+    {
+        return false;
+    }
+    branch
+        .split('/')
+        .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
 /// The sidebar consumes this optional metadata row alongside the existing PR rows.
 fn branch_merge_status(root: &Path, branch: &str) -> String {
     let read = |args: &[&str]| git_text(root, args).unwrap_or_default().trim().to_owned();
-    let ancestor = |older: &str, newer: &str| !older.is_empty() && !newer.is_empty() &&
-        git_text(root, &["merge-base", "--is-ancestor", older, newer]).is_ok();
-    let commit = |reference: &str| read(&["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]);
+    let ancestor = |older: &str, newer: &str| {
+        !older.is_empty()
+            && !newer.is_empty()
+            && (older == newer || git_text(root, &["merge-base", "--is-ancestor", older, newer]).is_ok())
+    };
     let metadata = |head: &str, state: &str| format!("@branch\t{head}\t{state}\n");
+    if !valid_branch_name(branch) {
+        return metadata("", "unknown");
+    }
     let reference = format!("refs/heads/{branch}");
-    if git_text(root, &["check-ref-format", &reference]).is_err() ||
-        read(&["rev-parse", "--is-inside-work-tree"]) != "true" { return metadata("", "unknown"); }
+    let head_info = match git_text(root, &["rev-parse", "--is-inside-work-tree", "--symbolic-full-name", "HEAD"]) {
+        Ok(output) => output,
+        Err(_) => return metadata("", "unknown"),
+    };
+    let mut head_lines = head_info.lines();
+    if head_lines.next().map(str::trim) != Some("true") {
+        return metadata("", "unknown");
+    }
+    let current_head = head_lines.next().map(str::trim).unwrap_or("");
     let remotes = read(&["remote"]);
     let remote = if remotes.lines().any(|name| name == "origin") { "origin" }
         else if remotes.lines().count() == 1 { remotes.as_str() } else { "" };
+    let refs_raw = read(&[
+        "for-each-ref",
+        "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)",
+        "refs/heads",
+        "refs/remotes",
+    ]);
+    let mut commits = std::collections::HashMap::new();
+    let mut symrefs = std::collections::HashMap::new();
+    for line in refs_raw.lines() {
+        let mut parts = line.split('\0');
+        let (Some(name), Some(symref), Some(oid), Some(kind)) =
+            (parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+        if !symref.is_empty() { symrefs.insert(name, symref); }
+        if kind == "commit" { commits.insert(name, oid); }
+    }
+    let commit = |name: &str| commits.get(name).copied().unwrap_or("");
     let remote_prefix = format!("refs/remotes/{remote}/");
-    let remote_head = if remote.is_empty() { String::new() }
-        else { read(&["symbolic-ref", "--quiet", &format!("{remote_prefix}HEAD")]) };
+    let remote_head = if remote.is_empty() { "" }
+        else { symrefs.get(format!("{remote_prefix}HEAD").as_str()).copied().unwrap_or("") };
     let mut head = commit(&reference);
-    let remote_tip = if remote.is_empty() { String::new() } else { commit(&format!("{remote_prefix}{branch}")) };
-    if head.is_empty() || ancestor(&head, &remote_tip) { head = remote_tip; }
-    else if !remote_tip.is_empty() && !ancestor(&remote_tip, &head) { return metadata("", "unknown"); }
+    let remote_tip = if remote.is_empty() { "" } else { commit(&format!("{remote_prefix}{branch}")) };
+    if head.is_empty() || ancestor(head, remote_tip) { head = remote_tip; }
+    else if !remote_tip.is_empty() && !ancestor(remote_tip, head) { return metadata("", "unknown"); }
     if head.is_empty() { return metadata("", "missing"); }
-    if read(&["symbolic-ref", "--quiet", "HEAD"]) == reference {
+    if current_head == reference {
         match git_text(root, &["status", "--porcelain"]) {
             Ok(status) if status.is_empty() => {}
-            Ok(_) => return metadata(&head, "dirty"),
+            Ok(_) => return metadata(head, "dirty"),
             Err(_) => return metadata("", "unknown"),
         }
     }
@@ -140,22 +184,25 @@ fn branch_merge_status(root: &Path, branch: &str) -> String {
             let prefix = if remote.is_empty() { "refs/heads/" } else { &remote_prefix };
             match ["main", "master"].into_iter().filter(|name| !commit(&format!("{prefix}{name}")).is_empty()).collect::<Vec<_>>().as_slice() {
                 [name] if remotes.is_empty() || !remote.is_empty() => *name,
-                _ => return metadata(&head, "unknown"),
+                _ => return metadata(head, "unknown"),
             }
         };
-    if branch == base { return metadata(&head, "default"); }
+    if branch == base { return metadata(head, "default"); }
     let local_base = commit(&format!("refs/heads/{base}"));
-    let remote_base = if remote.is_empty() { String::new() } else { commit(&format!("{remote_prefix}{base}")) };
-    let base = if remote_base.is_empty() || ancestor(&remote_base, &local_base) { local_base } else { remote_base };
-    if base.is_empty() { return metadata(&head, "unknown"); }
-    if !ancestor(&head, &base) { return metadata(&head, "open"); }
-    let range = format!("{head}..{base}");
-    let merged = read(&["log", "--first-parent", "--ancestry-path", "--merges", "--format=%P", &range])
-        .lines().any(|parents| parents.split_ascii_whitespace().skip(1).any(|parent| parent == head));
+    let remote_base = if remote.is_empty() { "" } else { commit(&format!("{remote_prefix}{base}")) };
+    let base = if remote_base.is_empty() || ancestor(remote_base, local_base) { local_base } else { remote_base };
+    if base.is_empty() { return metadata(head, "unknown"); }
+    if !ancestor(head, base) { return metadata(head, "open"); }
+    if head != base {
+        let range = format!("{head}..{base}");
+        let merged = read(&["log", "--first-parent", "--ancestry-path", "--merges", "--format=%P", &range])
+            .lines().any(|parents| parents.split_ascii_whitespace().skip(1).any(|parent| parent == head));
+        if merged { return metadata(head, "merged"); }
+    }
     // A fast-forward has no merge commit. Use the branch's earlier tip to distinguish it from a branch just created at the base.
     let reflog = read(&["reflog", "show", "--format=%H", &reference]);
-    let advanced = reflog.lines().last().is_some_and(|start| start != head && ancestor(start, &head));
-    metadata(&head, if merged || advanced { "merged" } else { "unknown" })
+    let advanced = reflog.lines().last().is_some_and(|start| start != head && ancestor(start, head));
+    metadata(head, if advanced { "merged" } else { "unknown" })
 }
 
 #[tauri::command]
