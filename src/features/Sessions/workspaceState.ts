@@ -51,6 +51,8 @@ export type WorkbenchTab =
       profile?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
+  /** An image or video an agent attached to a reply. */
+  | { id: string; kind: "media"; file: import("@/shared/replyMedia").ReplyMedia }
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
@@ -143,6 +145,7 @@ export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
     (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory &&
       entry.root?.computerId === tab.root?.computerId && entry.root?.directory === tab.root?.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown) ||
+    (entry.kind === "media" && tab.kind === "media" && entry.file.hash === tab.file.hash && entry.file.name === tab.file.name) ||
     (entry.kind === "scratchpad" && tab.kind === "scratchpad" &&
       ((tab.scratchpadId && entry.scratchpadId === tab.scratchpadId) ||
        (tab.draftId && entry.draftId === tab.draftId))) ||
