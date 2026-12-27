@@ -22,6 +22,7 @@ import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { providerRuns } from "./providerRuns.ts"
 import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
@@ -1898,16 +1899,19 @@ export class Runtime {
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
       : acpItem(message, run.items, kind)
     const chunk = message.method === "session/update" && (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk")
+    const commandsChanged = !isDeepStrictEqual(run.turn.commands, agent.commands)
     if (item) {
-      if (!chunk) this.flushStream(run)
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
-      if (index < 0) run.items.push(item)
-      else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      const next = index < 0 ? item : { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      if (!commandsChanged && isDeepStrictEqual(run.items[index], next)) return
+      if (!chunk) this.flushStream(run)
+      if (index < 0) run.items.push(next)
+      else run.items[index] = next
       if (item.status === "completed") this.scheduleTurnDiff(run, item)
       run.turn.parts = itemParts(run.items)
     }
-    if (run.turn.commands === agent.commands) {
+    if (!commandsChanged) {
       if (!item) return
       if (chunk) {
         this.stream(run)
@@ -2059,49 +2063,61 @@ export class Runtime {
     }
     const previousTurnId = run.nativeTurnId
     let delta = false
+    let changed = false
     if (!run.goalStatus && typeof p.turnId === "string") run.nativeTurnId = p.turnId
     if (frame.method === "turn/started" && typeof (p.turn as { id?: string } | undefined)?.id === "string") {
       run.nativeTurnId = (p.turn as { id: string }).id
-      if (run.goalStatus) run.goalTurnActive = true
+      if (run.goalStatus && !run.goalTurnActive) { run.goalTurnActive = true; changed = true }
     } else if (run.goalStatus && (frame.method === "thread/goal/updated" || frame.method === "thread/goal/cleared")) {
       const status = frame.method === "thread/goal/cleared" ? "paused" : (p.goal as { status?: string } | undefined)?.status
-      if (status) run.goalStatus = status
-      if (!run.goalTurnActive) this.finishGoal(run)
+      if (status && status !== run.goalStatus) { run.goalStatus = status; changed = true }
+      if (!run.goalTurnActive) {
+        this.finishGoal(run)
+        changed ||= !activeRun(run.state)
+      }
     } else if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       let item = run.items.find(i => i.id === p.itemId)
-      if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
+      if (!item) { item = { id: p.itemId, type: "agentMessage" }; run.items.push(item) }
+      delta = item.text === undefined || p.delta.length > 0
       item.text = (item.text ?? "") + p.delta
-      delta = true
     } else if (frame.method === "item/reasoning/summaryTextDelta" && typeof p.itemId === "string" && typeof p.delta === "string" && Number.isSafeInteger(p.summaryIndex) && Number(p.summaryIndex) >= 0 && Number(p.summaryIndex) < 1000) {
       let item = run.items.find(i => i.id === p.itemId)
       if (!item) { item = { id: p.itemId, type: "reasoning", summary: [] }; run.items.push(item) }
       item.summary ??= []
       const index = Number(p.summaryIndex)
+      delta = item.summary[index] === undefined || p.delta.length > 0
       item.summary[index] = (item.summary[index] ?? "") + p.delta
-      delta = true
     } else if (frame.method === "item/commandExecution/outputDelta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       const item = run.items.find(i => i.id === p.itemId)
       if (item) {
+        delta = item.aggregatedOutput == null || p.delta.length > 0
         item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
-        delta = true
       }
     } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
       const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
       // The turn already records the user prompt and artifact references.
-      if (item.type === "userMessage") return
-      this.flushStream(run)
+      if (item.type === "userMessage") {
+        if (run.nativeTurnId !== previousTurnId) this.persist(run, frame)
+        return
+      }
       const index = run.items.findIndex(i => i.id === item.id)
-      if (index < 0) run.items.push(item)
-      else {
-        const previous = run.items[index]
-        item.aggregatedOutput ??= previous.aggregatedOutput
+      const previous = run.items[index]
+      if (previous) {
+        if (item.aggregatedOutput !== undefined || previous.aggregatedOutput !== undefined) item.aggregatedOutput ??= previous.aggregatedOutput
         if (!item.commandActions?.length && previous.commandActions?.length) item.commandActions = previous.commandActions
         if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
-        run.items[index] = { ...previous, ...item }
       }
-      this.recordAsyncQuestions(run, item)
+      const next = previous ? { ...previous, ...item } : item
+      if (!isDeepStrictEqual(previous, next)) {
+        this.flushStream(run)
+        if (index < 0) run.items.push(next)
+        else run.items[index] = next
+        changed = true
+        this.recordAsyncQuestions(run, item)
+      }
       if (frame.method === "item/completed") this.scheduleTurnDiff(run, item)
     } else if (frame.method === "turn/completed") {
+      changed = true
       this.flushStream(run)
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
@@ -2126,6 +2142,9 @@ export class Runtime {
       else if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id, turn.status === "completed")
     }
+    // Unhandled notifications (including plan deltas and moderation metadata)
+    // can still be the first frame to identify the native turn.
+    if (!changed && !delta && run.nativeTurnId === previousTurnId) return
     run.turn.parts = itemParts(run.items)
     if (delta && run.nativeTurnId === previousTurnId) this.stream(run)
     else this.persist(run, frame)
