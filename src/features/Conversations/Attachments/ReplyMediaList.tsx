@@ -1,10 +1,9 @@
 import { Download04Icon, PlayIcon } from "@hugeicons/core-free-icons"
-import { invoke } from "@tauri-apps/api/core"
-import { memo, useEffect, useRef, useState } from "react"
-import { IconButton } from "@/components/IconButton"
+import { memo, useEffect, useEffectEvent, useRef, useState } from "react"
+import { ActionIconButton } from "@/components/ActionIconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import { isReplyVideo, type ReplyImage, type ReplyMedia, type ReplyVideo } from "@/shared/replyMedia"
+import { isReplyVideo, type ReplyMedia, type ReplyVideo } from "@/shared/replyMedia"
 import { saveToDownloads } from "@/shared/saveToDownloads"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ChatImage } from "./ChatImage"
@@ -23,13 +22,15 @@ const sizeLabel = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.r
 
 const fileName = (file: ReplyMedia) => extensions[file.mimeType].test(file.name) ? file.name : file.name + defaultExtension[file.mimeType]
 
-/** Loads the recording only once the user plays it. Native controls provide seeking, volume, and full screen. */
-function ReplyVideoPlayer({ file, read }: { file: ReplyVideo; read?: Read }) {
+/** Loads the recording only once the user plays it, or at once with `start`. Native controls provide seeking, volume, and full screen. */
+function ReplyVideoPlayer({ file, read, start }: { file: ReplyVideo; read?: Read; start: boolean }) {
   const [state, setState] = useState<"idle" | "loading" | "unavailable" | "unplayable">("idle")
   const [url, setUrl] = useState<string>()
   const disposed = useRef(false)
   useEffect(() => { disposed.current = false; return () => { disposed.current = true } }, [])
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  const startOnOpen = useEffectEvent(() => { if (start) void play() })
+  useEffect(() => startOnOpen(), [])
   const label = file.caption ?? file.name
 
   async function play() {
@@ -53,50 +54,44 @@ function ReplyVideoPlayer({ file, read }: { file: ReplyVideo; read?: Read }) {
   </div>
 }
 
+// Thumbnails share one height and take the closest of these shapes, so a tall page or wide strip never leaves empty bars.
+const ratios = [16 / 9, 4 / 3, 1, 3 / 4]
+const closestRatio = (ratio: number) => ratios.reduce((best, item) => Math.abs(Math.log(item / ratio)) < Math.abs(Math.log(best / ratio)) ? item : best)
+
+function MediaCard({ file, read, open }: { file: ReplyMedia; read?: Read; open: () => void }) {
+  const [ratio, setRatio] = useState(isReplyVideo(file) ? 16 / 9 : 4 / 3)
+  const label = file.caption ?? file.name
+  return <li className="flex max-w-full min-w-0 flex-col gap-1" style={{ width: `${8 * ratio}rem` }}>
+    {/* Keep the media out of flow. An in-flow percentage height makes WebKit repeat layout at every flex ancestor, doubling the cost each level. */}
+    <div className="relative h-32 overflow-hidden rounded-lg border border-border/30 bg-muted/40">
+      <div className="absolute inset-0 grid place-items-center [&_img]:object-cover [&_img]:object-top">
+        {isReplyVideo(file) ? <Button type="button" size="icon" variant="outline" className="rounded-full" disabled={!read} aria-label={`Play ${label}`} onClick={open}><Icon icon={PlayIcon} /></Button>
+          : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} thumbnail onOpen={open}
+            onLoad={({ currentTarget: image }) => { if (image.naturalWidth && image.naturalHeight) setRatio(closestRatio(image.naturalWidth / image.naturalHeight)) }} />}
+      </div>
+    </div>
+    <p className="truncate px-0.5 text-xs text-muted-foreground" title={label}>{label}</p>
+  </li>
+}
+
 /** Images and videos an agent attached to its reply with `helios_attach`. */
 export const ReplyMediaList = memo(function ReplyMediaList({ files, read }: { files: ReplyMedia[]; read?: Read }) {
   const [selected, setSelected] = useState<number>()
-  const [saving, setSaving] = useState<string>()
-  const [notice, setNotice] = useState<{ text: string; path?: string; error?: true }>()
+  // A video starts by itself only when its own card opened the gallery.
+  const [opened, setOpened] = useState<number>()
   if (!files.length) return null
-  const images = files.filter((file): file is ReplyImage => !isReplyVideo(file))
+  const current = selected === undefined ? undefined : files[selected]
 
-  async function save(file: ReplyMedia) {
-    if (!read || saving) return
-    setSaving(file.hash)
-    setNotice(undefined)
-    try {
-      const path = await saveToDownloads(fileName(file), new Blob([await read(file.hash)], { type: file.mimeType }))
-      if (path) setNotice({ text: `Saved ${path.split(/[/\\]/).at(-1)} to Downloads`, path })
-    } catch (error) {
-      setNotice({ text: `Couldn’t save ${file.name}. ${error instanceof Error ? error.message : String(error)}`, error: true })
-    } finally { setSaving(undefined) }
-  }
-
-  return <section aria-label="Images and videos in this reply" className="flex min-w-0 flex-col gap-2">
-    <ul className={`grid gap-2 ${files.length > 1 ? "grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]" : "max-w-xl"}`}>
-      {files.map((file, index) => {
-        const label = file.caption ?? file.name
-        return <li key={`${file.hash}:${index}`} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/30 bg-card">
-          {/* Keep the media out of flow. An in-flow percentage height makes WebKit repeat layout at every flex ancestor, doubling the cost each level. */}
-          <div className="relative aspect-video min-h-0 overflow-hidden bg-muted/40">
-            <div className="absolute inset-0 grid place-items-center">
-              {isReplyVideo(file) ? <ReplyVideoPlayer file={file} read={read} />
-                : <ChatImage source={file.hash} alt={label} attachment={file.mimeType} readAttachment={read} thumbnail onOpen={() => setSelected(images.indexOf(file))} />}
-            </div>
-          </div>
-          <div className="flex min-w-0 items-start gap-2 py-1 ps-3 pe-1">
-            <p className="min-w-0 flex-1 py-1 text-xs wrap-anywhere text-muted-foreground" title={file.name}>{label}</p>
-            <IconButton size="icon-xs" className="mt-0.5 text-muted-foreground" label={`Save ${file.name}`} title="Save to Downloads" disabled={!read || saving !== undefined} onClick={() => void save(file)}><Icon icon={Download04Icon} /></IconButton>
-          </div>
-        </li>
-      })}
+  return <section aria-label="Images and videos in this reply" className="min-w-0">
+    <ul className="flex flex-wrap gap-2">
+      {files.map((file, index) => <MediaCard key={`${file.hash}:${index}`} file={file} read={read} open={() => { setOpened(index); setSelected(index) }} />)}
     </ul>
-    {notice && <div role={notice.error ? "alert" : "status"} className={`flex min-w-0 items-center gap-2 text-xs ${notice.error ? "text-destructive" : "text-muted-foreground"}`}>
-      <span className="min-w-0 truncate" title={notice.text}>{notice.text}</span>
-      {notice.path && <Button type="button" size="xs" variant="ghost" onClick={() => void invoke("browser_reveal_download", { path: notice.path })
-        .catch(error => setNotice({ text: String(error), error: true }))}>Show in Finder</Button>}
-    </div>}
-    <ImageGallery images={selected === undefined ? [] : images.map(file => ({ source: file.hash, alt: file.caption ?? file.name, attachment: file.mimeType, readAttachment: read }))} selected={selected} select={setSelected} />
+    <ImageGallery selected={selected} select={setSelected}
+      images={selected === undefined ? [] : files.map((file, index) => ({
+        source: file.hash, alt: file.caption ?? file.name,
+        ...isReplyVideo(file) ? { video: <ReplyVideoPlayer file={file} read={read} start={index === opened} /> } : { attachment: file.mimeType, readAttachment: read },
+      }))}
+      controls={current && read && <ActionIconButton key={selected} icon={Download04Icon} label={`Save ${current.name} to Downloads`} done="Saved to Downloads" failed={`Couldn’t save ${current.name}`}
+        action={async () => saveToDownloads(fileName(current), new Blob([await read(current.hash)], { type: current.mimeType }))} />} />
   </section>
 })

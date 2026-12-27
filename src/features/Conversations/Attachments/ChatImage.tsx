@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core"
 import { useWorkspaceAccess } from "@/features/Hub"
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps } from "react"
 import { isRasterImageData } from "@/shared/chatImages"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ChatAttachment } from "@/shared/chatAttachments"
@@ -21,9 +21,9 @@ async function downsampleDataUrl(dataUrl: string, maxSide: number) {
   return { url: URL.createObjectURL(resized), objectUrl: true }
 }
 
-export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, original = false, onOpen, attachment, readAttachment }: {
+export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, original = false, onOpen, onLoad, attachment, readAttachment }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean; expandable?: boolean
-  full?: boolean; workspace?: boolean; original?: boolean; onOpen?: () => void
+  full?: boolean; workspace?: boolean; original?: boolean; onOpen?: () => void; onLoad?: ComponentProps<"img">["onLoad"]
   attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const sourceImage = useContext(SourceImageContext)
@@ -109,14 +109,14 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey ? preview : undefined
   const url = embedded && !downsampleEmbedded ? source : current?.url ?? cachedUrl ?? placeholderUrl
   if (url && broken !== url) {
-    const image = <img src={url} alt={alt} decoding="async" loading="lazy"
-      className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
+    const image = <img src={url} alt={alt} decoding="async" loading="lazy" onLoad={onLoad}
+      className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[min(65dvh,calc(78dvh-6rem))] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
     if (onOpen) return <button type="button" aria-label={`Open ${alt}`} onClick={onOpen}
       className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button>
     return expandable ? <Dialog open={expanded} onOpenChange={setExpanded}>
       <DialogTrigger asChild><button type="button" aria-label={`Open ${alt}`}
         className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button></DialogTrigger>
-      <DialogContent aria-describedby={undefined} className="sm:max-w-[min(92vw,72rem)] bg-background">
+      <DialogContent aria-describedby={undefined} overlayClassName="animate-none!" className="animate-none! sm:max-w-[min(92vw,72rem)] bg-background">
         <DialogTitle className="truncate pr-8">{alt}</DialogTitle>
         {expanded && <ChatImage directory={directory} source={source} alt={alt} clipboard={clipboard} attachment={attachment} readAttachment={readAttachment} full />}
       </DialogContent>
