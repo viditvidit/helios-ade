@@ -70,6 +70,13 @@ import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AgentTerminalInput } from "./hostTerminals.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
+// JSON omits undefined optional fields, including those restored from SQLite.
+function sameRecord<T extends object>(a: T, b: T) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof T)[])
+  for (const key of keys) if (!isDeepStrictEqual(a[key], b[key])) return false
+  return true
+}
+
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
 }
@@ -273,11 +280,17 @@ export class Runtime {
       for (const run of this.streamFlush.keys()) if (!threadId || run.threadId === threadId) this.flushStream(run)
     }
     const previousByThread = new Map<string, StoredRun>()
+    const membersByThread = new Map<string, Participant[]>()
     for (const run of store.orchestration.loadRuns()) {
       run.sequence *= CURSOR_STRIDE
       this.cursor = Math.max(this.cursor, run.sequence)
       for (const steer of run.turn.steers ?? []) if (steer.state === "sending") steer.state = "uncertain"
-      const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
+      let members = membersByThread.get(run.threadId)
+      if (!members) {
+        members = this.participants.list(run.threadId)
+        membersByThread.set(run.threadId, members)
+      }
+      const member = members.find(p => p.id === run.participantId) ?? members[0]
       if (member && !run.participantId) {
         run.participantId = member.id; run.participantName = member.name
         run.turn.participantId = member.id; run.turn.participantName = member.name
@@ -304,7 +317,7 @@ export class Runtime {
     }
     const recorded = (id: string) => this.runs.has(id)
     for (const [threadId, runs] of this.runsByThread) {
-      const member = this.participants.list(threadId)[0]
+      const member = membersByThread.get(threadId)?.[0]
       if (!member || !store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) continue
       const settled = runs.filter(run => !activeRun(run.state))
       // A thread whose settled runs all have context items needs no repair, which spares reading and rewriting its whole history at startup.
@@ -2444,7 +2457,6 @@ export class Runtime {
     const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
       staleApprovals.add(id)
-      affected.add(approval.runId)
     }
     for (const approval of update.approvals) {
       const run = this.runs.get(approval.runId)
@@ -2452,13 +2464,20 @@ export class Runtime {
       const id = `${hostId}:${approval.id}`
       if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
       staleApprovals.delete(id)
-      this.approvals.set(id, { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName })
+      const next = { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName }
+      if (isDeepStrictEqual(this.approvals.get(id), next)) continue
+      this.approvals.set(id, next)
       affected.add(run.id)
     }
-    for (const id of staleApprovals) this.approvals.delete(id)
+    for (const id of staleApprovals) {
+      affected.add(this.approvals.get(id)!.runId)
+      this.approvals.delete(id)
+    }
     for (const incoming of update.runs) {
       const run = this.runs.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
+      // A reconnect can repeat a device cursor after the coordinator marked the run uncertain.
+      const previous = incoming.sequence === run.deviceSequence ? { ...run, context: run.context && { ...run.context } } : undefined
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) {
         if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
         run.replacedNativeThreadId = run.nativeThreadId
@@ -2481,6 +2500,15 @@ export class Runtime {
       // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
       this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
+      if (previous) {
+        run.turn.runState = run.state
+        run.turn.contextStatus = run.contextStatus
+        if (!activeRun(run.state)) run.turn.finishedAt ??= previous.turn.finishedAt
+        if (sameRecord(previous.turn, run.turn) && sameRecord(previous, { ...run, turn: previous.turn })) {
+          run.turn = previous.turn
+          continue
+        }
+      }
       this.persist(run)
       affected.delete(run.id)
     }
