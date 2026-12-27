@@ -34,9 +34,53 @@ export function fitDimensions(width: number, height: number, maxSide: number) {
   }
 }
 
+/** Decodes a base64 raster data URL locally without `fetch`, which Tauri's `connect-src` CSP blocks for `data:`. */
+export function dataUrlToBlob(dataUrl: string): Blob | undefined {
+  const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([a-z0-9+/]+={0,2})$/i.exec(dataUrl)
+  if (!match) return undefined
+  try {
+    const binary = atob(match[2])
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new Blob([bytes], { type: match[1].toLowerCase() })
+  } catch {
+    return undefined
+  }
+}
+
+/** Detects animated GIF, APNG (`acTL` before `IDAT`), and animated WebP (`VP8X` animation flag). */
+export async function isAnimatedRaster(blob: Blob): Promise<boolean> {
+  if (blob.type === "image/gif") return true
+  const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer())
+  if (head.length < 12) return false
+  const tag = (bytes: Uint8Array, offset: number) =>
+    String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
+  if (head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46) return true
+  if (tag(head, 0) === "RIFF" && tag(head, 8) === "WEBP" && head.length >= 21) {
+    const first = tag(head, 12)
+    return first === "ANIM" || (first === "VP8X" && (head[20] & 0x02) !== 0)
+  }
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+    // APNG requires an `acTL` chunk before the first `IDAT`.
+    let offset = 8
+    for (let chunks = 0; chunks < 64 && offset + 8 <= blob.size; chunks++) {
+      const header = offset + 8 <= head.length
+        ? head.subarray(offset, offset + 8)
+        : new Uint8Array(await blob.slice(offset, offset + 8).arrayBuffer())
+      if (header.length < 8) return false
+      const length = new DataView(header.buffer, header.byteOffset, 4).getUint32(0)
+      const type = tag(header, 4)
+      if (type === "acTL") return true
+      if (type === "IDAT" || type === "IEND") return false
+      offset += 12 + length
+    }
+  }
+  return false
+}
+
 /** Downscales oversized static raster blobs once so WebKit never decodes or rescales multi-megapixel bitmaps on scroll. */
 export async function downsampleImage(blob: Blob, maxSide: number): Promise<Blob> {
-  if (!maxSide || blob.type === "image/gif" || typeof createImageBitmap !== "function") return blob
+  if (!maxSide || typeof createImageBitmap !== "function" || await isAnimatedRaster(blob)) return blob
   return runDecodeSlot(async () => {
     let bitmap: ImageBitmap
     try { bitmap = await createImageBitmap(blob) } catch { return blob }

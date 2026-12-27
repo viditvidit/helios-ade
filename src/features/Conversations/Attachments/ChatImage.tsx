@@ -5,7 +5,7 @@ import { isRasterImageData } from "@/shared/chatImages"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { downsampleImage, imageUrlCache, inlineMaxSide, thumbnailMaxSide } from "./imagePreview"
+import { dataUrlToBlob, downsampleImage, imageUrlCache, inlineMaxSide, thumbnailMaxSide } from "./imagePreview"
 
 export const SourceImageContext = createContext<((path: string) => Promise<string>) | undefined>(undefined)
 export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
@@ -14,14 +14,11 @@ const embeddedDownsampleBytes = 350_000
 
 async function downsampleDataUrl(dataUrl: string, maxSide: number) {
   if (dataUrl.length <= embeddedDownsampleBytes || /^data:image\/gif/i.test(dataUrl)) return { url: dataUrl, objectUrl: false }
-  try {
-    const blob = await fetch(dataUrl).then(response => response.blob())
-    const resized = await downsampleImage(blob, maxSide)
-    if (resized === blob) return { url: dataUrl, objectUrl: false }
-    return { url: URL.createObjectURL(resized), objectUrl: true }
-  } catch {
-    return { url: dataUrl, objectUrl: false }
-  }
+  const blob = dataUrlToBlob(dataUrl)
+  if (!blob) return { url: dataUrl, objectUrl: false }
+  const resized = await downsampleImage(blob, maxSide)
+  if (resized === blob) return { url: dataUrl, objectUrl: false }
+  return { url: URL.createObjectURL(resized), objectUrl: true }
 }
 
 export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, original = false, onOpen, attachment, readAttachment }: {
