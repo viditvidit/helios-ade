@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react"
+import { startTransition, useCallback, useLayoutEffect, useRef } from "react"
 import type { Dispatch, SetStateAction } from "react"
 import type { DesktopState, Session } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -66,17 +66,23 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (!mounted.current) { reject(new Error("The workspace closed while history was loading.")); return }
     const token = ++sequence.current
     waiting.current.set(token, { id, resolve, reject })
-    setState(previous => updateChat(previous, id, chat => {
+    const insert = () => setState(previous => updateChat(previous, id, chat => {
       if (chat.history !== expected.history || chat.historyBefore !== expected.before) return { ...chat, historyPageToken: token, historyError: undefined }
       const ids = new Set(page.turns.map(turn => turn.id))
       const overlap = chat.turns.findIndex(turn => ids.has(turn.id))
       if (overlap > 0 && chat.turns.slice(0, overlap).some(turn => !ids.has(turn.id))) {
         return { ...chat, historyPageToken: token, historyError: "The loaded turns overlap out of order. Reload the conversation before continuing." }
       }
-      return { ...chat, turns: [...page.turns, ...chat.turns.filter(turn => !ids.has(turn.id))],
+      // Keep a newer live or settled turn if it arrived while an older page was in flight.
+      const existing = new Map(expected.before ? chat.turns.map(turn => [turn.id, turn]) : [])
+      return { ...chat, turns: [...page.turns.map(turn => existing.get(turn.id) ?? turn), ...chat.turns.filter(turn => !ids.has(turn.id))],
         history: page.before === null ? "complete" as const : "partial" as const,
         historyBefore: page.before ?? undefined, historyPageToken: token, historyError: undefined }
     }))
+    // An older page can yield to input. The waiter resolves only after React
+    // commits its token, even if concurrent updates interrupt this render.
+    if (expected.before) startTransition(insert)
+    else insert()
   }), [setState])
 
   const page = useCallback((id: string, older: boolean): Promise<Session> => {
@@ -89,7 +95,22 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (older && !chat.historyBefore) return Promise.reject(new Error("The transcript page cursor is missing."))
     const read = older ? runner.readThreadPage(id, chat.historyBefore) : runner.readThreadPage(id, undefined, undefined, openingPageSize(chat))
     const request = read
-      .then(result => applyPage(id, result, { history: chat.history, before: chat.historyBefore }))
+      .then(async result => {
+        // React can yield during rendering, but the DOM insertion and layout
+        // of a whole page still block input. Prepend from the newest end so
+        // every committed batch is a valid suffix with its own cursor.
+        let current = chat
+        let end = result.turns.length
+        const batch = 4
+        while (older && end > batch) {
+          const turns = result.turns.slice(end - batch, end)
+          const before = turns[0].id
+          current = await applyPage(id, { turns, before }, { history: current.history, before: current.historyBefore })
+          if (current.historyBefore !== before) return current
+          end -= batch
+        }
+        return applyPage(id, { turns: result.turns.slice(0, end), before: result.before }, { history: current.history, before: current.historyBefore })
+      })
       .catch(error => {
         if (mounted.current) setState(state => updateChat(state, id, chat => ({ ...chat, historyError: String(error) })))
         throw error

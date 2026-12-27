@@ -184,19 +184,35 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const olderPending = useRef(false)
+  const olderAnchor = useRef<{ node: HTMLElement; top: number; token?: number }>(undefined)
+  // Follow the existing prompt, independent of a growing reply below it and
+  // any scrolling during the fetch. Account for the loading row disappearing.
+  useLayoutEffect(() => {
+    const anchor = olderAnchor.current
+    if (!anchor || (loadingOlder && anchor.token === session.historyPageToken)) return
+    const scroll = scroller.current
+    if (scroll && transcript.current?.contains(anchor.node)) {
+      const top = anchor.node.getBoundingClientRect().top - transcript.current.getBoundingClientRect().top
+      const delta = Math.round(top - anchor.top)
+      scroll.scrollTop += delta
+      anchor.top += delta
+    }
+    if (!loadingOlder) olderAnchor.current = undefined
+  }, [loadingOlder, session.historyPageToken, scroller, transcript])
   // A loaded edit or retry of an unloaded turn hides everything earlier, so there is nothing more to page in.
   const hasEarlier = session.history === "partial" && !replacesUnloadedTurn(session.turns)
   async function pageOlder() {
     if (!history || !hasEarlier || olderPending.current || !scroller.current) return
     olderPending.current = true
     setLoadingOlder(true)
-    const element = scroller.current
-    const beforeHeight = element.scrollHeight
-    const beforeTop = element.scrollTop
+    const node = transcript.current?.querySelector<HTMLElement>("[data-chat-prompt-id]")?.closest<HTMLElement>("[data-turn-group]")
+      ?? transcript.current?.querySelector<HTMLElement>("[data-turn-group]")
+    if (node && transcript.current) olderAnchor.current = {
+      node, top: node.getBoundingClientRect().top - transcript.current.getBoundingClientRect().top, token: session.historyPageToken,
+    }
     pauseAutoFollow()
     try {
       await history.loadOlder(session.id)
-      requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = beforeTop + element.scrollHeight - beforeHeight })
     } catch (error) { setComposerNotice({ text: String(error), error: true }) }
     finally { olderPending.current = false; setLoadingOlder(false) }
   }
