@@ -1,5 +1,6 @@
 import { delegationWait, type DelegationView } from "../src/shared/delegation.ts"
 import { activeRun, type HubRunView, type HubRuntimeView, type RunView, type RuntimeView } from "../src/shared/runtime.ts"
+import type { Fields, RunDelta } from "../src/shared/runDelta.ts"
 import { turnFileChanges } from "../src/shared/turnFileChanges.ts"
 import { turnForFileSummary } from "./orchestrationStore.ts"
 
@@ -22,7 +23,7 @@ function lightFileChanges(run: HubRunView): LightFiles {
  * Deltas keep it, so a run that settles while the desktop is connected still reaches its open chat once.
  * The turn stays for unfinished runs, runs with an unanswered approval or question, and runs a delegation is still waiting on.
  */
-export function wireRuntime<T>(value: T, delegations: () => DelegationView[], after = 0): T {
+export function wireRuntime<T>(value: T, delegations: () => DelegationView[], after: number | "live" = 0): T {
   const view = value as unknown as Partial<HubRuntimeView> | null
   if (!view || !Array.isArray(view.runs) || !Array.isArray(view.approvals)) return value
   const snapshot = after === 0
@@ -43,4 +44,59 @@ export function wireRuntime<T>(value: T, delegations: () => DelegationView[], af
     return snapshot && settled(run) && !waiting.has(run.id) ? { ...rest, ...meta } : { ...run, ...meta }
   })
   return { ...view, runs } as RuntimeView as T
+}
+
+// Turn metadata (including steers) and tool details can mutate in place. Remember their
+// wire values, keeping long text and output strings directly so unchanged output isn't re-encoded.
+type Values = Record<string, unknown>
+function remember(value: Values): Values {
+  const result: Values = {}
+  for (const [key, field] of Object.entries(value)) {
+    if (field !== undefined) result[key] = typeof field === "object" ? JSON.stringify(field) : field
+  }
+  return result
+}
+
+function changes(old: Values, next: Values, source: Values): Fields {
+  const fields: Fields = {}
+  for (const key in next) if (next[key] !== old[key]) (fields.set ??= {})[key] = source[key]
+  for (const key in old) if (!(key in next)) (fields.unset ??= []).push(key)
+  return fields
+}
+
+type Sent = { sequence: number; fields: Values; parts: Values[] }
+
+export class RunDeltas {
+  private sent = new Map<string, Sent>()
+  frame = 0
+
+  encode(run: RunView): RunView | RunDelta {
+    const prior = this.sent.get(run.id)
+    if (!run.turn || (!prior && !activeRun(run.state))) return run
+    const { turn, commands, ...header } = run
+    const { parts, ...metadata } = turn
+    const next = { sequence: run.sequence, fields: remember(metadata), parts: parts.map(remember) }
+    if (activeRun(run.state)) this.sent.set(run.id, next)
+    else this.sent.delete(run.id)
+    if (!prior || prior.fields.id !== turn.id) return run
+
+    const turnDelta: RunDelta["turnDelta"] = { ...changes(prior.fields, next.fields, metadata), length: parts.length, parts: [] }
+    parts.forEach((part, index) => {
+      const old = prior.parts[index]
+      if (!old || old.type !== part.type) {
+        turnDelta.parts.push({ index, part })
+        return
+      }
+      const fields = changes(old, next.parts[index], part)
+      if (!fields.set && !fields.unset) return
+      const key = part.type === "text" ? "text" : "output"
+      const before = old[key], after = fields.set?.[key]
+      if (typeof before === "string" && typeof after === "string" && after.startsWith(before)) {
+        delete fields.set![key]
+        turnDelta.parts.push({ index, ...fields, append: after.slice(before.length) })
+      } else turnDelta.parts.push({ index, ...fields })
+    })
+    // The desktop's latest-session commands always come from this turn.
+    return { ...header, base: prior.sequence, turnId: turn.id, turnDelta, ...(commands && { advertised: true }) }
+  }
 }

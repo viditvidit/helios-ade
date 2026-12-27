@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import type { Delegations } from "./delegations.ts"
 import type { DeviceService } from "./deviceService.ts"
 import type { Runtime } from "./runtime.ts"
-import { wireRuntime } from "./runtimeWire.ts"
+import { RunDeltas, wireRuntime } from "./runtimeWire.ts"
 import type { WebSocketPeer } from "./webSocket.ts"
 
 // Pushes runtime changes over WebSocket, so clients never poll. The desktop subscribes to `runtime`; a coordinating hub subscribes to `device`
@@ -12,7 +12,7 @@ const HEARTBEAT_MS = 20_000
 // A burst of changes (a streaming reply) sends at most one update per window, and the first change after quiet goes out at once.
 const COOLDOWN_MS = 150
 
-type Subscription = { channel: "runtime"; after: number; delegations?: string; rest?: string } | { channel: "device"; after: number; rest?: string }
+type Subscription = { channel: "runtime"; after: number; delegations?: string; deltas?: RunDeltas; rest?: string } | { channel: "device"; after: number; rest?: string }
 type Peer = { socket: WebSocketPeer; authed: boolean; subscription?: Subscription }
 
 const digest = (value: string) => createHash("sha256").update(value).digest()
@@ -33,7 +33,7 @@ export class Push {
     const peer: Peer = { socket, authed: false }
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
-      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown }
+      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
       if (!peer.authed) {
         if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
         peer.authed = true
@@ -44,7 +44,7 @@ export class Push {
       if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
           (message.channel !== "runtime" && !(message.channel === "device" && this.options.device))) { socket.close(); return }
       peer.subscription = message.channel === "runtime"
-        ? { channel: "runtime", after: message.after as number, delegations: typeof message.delegations === "string" ? message.delegations : undefined }
+        ? { channel: "runtime", after: message.after as number, deltas: message.deltas === true ? new RunDeltas() : undefined, delegations: typeof message.delegations === "string" ? message.delegations : undefined }
         : { channel: "device", after: message.after as number }
       this.send(peer)
     }
@@ -94,7 +94,8 @@ export class Push {
     if (!subscription) return
     const { runtime, delegations, device } = this.options
     if (subscription.channel === "runtime") {
-      const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.after)
+      // An initially empty workspace still needs a whole turn if its first run settles between pushes.
+      const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.rest === undefined ? subscription.after : "live")
       const version = delegations.version()
       const rest = JSON.stringify([view.approvals, view.queued, view.worktrees])
       const listChanged = version !== subscription.delegations
@@ -103,7 +104,10 @@ export class Push {
       subscription.rest = rest
       subscription.delegations = version
       // The delegation list is large and rarely changes, so it travels only when its version moves.
-      socket.send(JSON.stringify({ type: "runtime", view: { ...view, ...(listChanged ? { delegations: delegations.list() } : {}), delegationsVersion: version } }))
+      const { deltas } = subscription
+      const runs = deltas ? view.runs.map(run => deltas.encode(run)) : view.runs
+      socket.send(JSON.stringify({ type: "runtime", frame: deltas && ++deltas.frame,
+        view: { ...view, runs, ...(listChanged ? { delegations: delegations.list() } : {}), delegationsVersion: version } }))
       return
     }
     const poll = device!.poll(subscription.after)

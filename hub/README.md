@@ -35,7 +35,7 @@ npm run hub
 
 The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
-Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. Each reconnect reads a fresh runtime snapshot; commands are not replayed. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
+Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. The desktop reconnects from the last applied runtime sequence without replaying commands. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
 
 ## Storage
 
@@ -66,6 +66,8 @@ The runtime keeps run and turn metadata in memory. Settled runs release their tr
 `GET /snapshot?history=0` and `POST /desktop/session` with `history: false` return thread metadata and summaries without turns. The desktop uses these options, then reads managed turns on demand. Read-only `GET /workspace/receipt?id=<commandId>` returns the committed event sequence for a prior `/workspace` command (or `null`) so the client can reconcile an uncertain save without replaying it.
 
 `GET /runtime`, its WebSocket pushes, and the runtime returned by actions go through [runtime wire shaping](runtimeWire.ts). A full snapshot (`after=0`) omits `turn` from every run that is completed, failed, or interrupted, since its transcript is in the chat history. It keeps `turn` for starting, running, and uncertain runs, runs with an unanswered approval or question, and the parent and child runs of a delegation that is waiting or held. A delta (`after` above 0) keeps `turn`, so a run that settles while the desktop is connected sends one final update with its turn. Every run carries `providerKind`, `continuationOf`, `finishedAt`, and `reasoningEffort`. Completed runs add light `fileChanges` without patch bodies, and the latest run of a native session adds `commands`. Device routes (`/device/*`) keep whole turns for the coordinating hub.
+
+A WebSocket subscriber can request `deltas: true` and supply its saved `delegations` version. Each subscription starts with full runs for changes since its cursor. For subsequent updates the hub keeps a base per active run, sends changed turn fields and indexed part changes (including text and tool output suffixes), and drops the base after settlement. Frame numbers are consecutive within the subscription. A delta references the exact previous sequence and turn ID, so coalesced saves need no consecutive run numbers. Subscribers that omit the flag keep receiving full updates.
 
 ### Reclaiming space
 
