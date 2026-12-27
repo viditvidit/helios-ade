@@ -1,6 +1,6 @@
 import { Download04Icon, PlayIcon } from "@hugeicons/core-free-icons"
 import { invoke } from "@tauri-apps/api/core"
-import { useEffect, useRef, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
@@ -54,7 +54,7 @@ function ReplyVideoPlayer({ file, read }: { file: ReplyVideo; read?: Read }) {
 }
 
 /** Images and videos an agent attached to its reply with `helios_attach`. */
-export function ReplyMediaList({ files, read }: { files: ReplyMedia[]; read?: Read }) {
+export const ReplyMediaList = memo(function ReplyMediaList({ files, read }: { files: ReplyMedia[]; read?: Read }) {
   const [selected, setSelected] = useState<number>()
   const [saving, setSaving] = useState<string>()
   const [notice, setNotice] = useState<{ text: string; path?: string; error?: true }>()
@@ -94,6 +94,6 @@ export function ReplyMediaList({ files, read }: { files: ReplyMedia[]; read?: Re
       {notice.path && <Button type="button" size="xs" variant="ghost" onClick={() => void invoke("browser_reveal_download", { path: notice.path })
         .catch(error => setNotice({ text: String(error), error: true }))}>Show in Finder</Button>}
     </div>}
-    <ImageGallery images={images.map(file => ({ source: file.hash, alt: file.caption ?? file.name, attachment: file.mimeType, readAttachment: read }))} selected={selected} select={setSelected} />
+    <ImageGallery images={selected === undefined ? [] : images.map(file => ({ source: file.hash, alt: file.caption ?? file.name, attachment: file.mimeType, readAttachment: read }))} selected={selected} select={setSelected} />
   </section>
-}
+})

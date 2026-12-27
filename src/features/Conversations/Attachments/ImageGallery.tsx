@@ -23,8 +23,8 @@ export function ImageGallery({ images, selected, select }: { images: GalleryImag
       <div className="flex min-w-0 items-center gap-2">
         {images.length > 1 && <IconButton label="Previous image" disabled={selected === 0} onClick={() => select(selected! - 1)}><Icon icon={ArrowLeft01Icon} /></IconButton>}
         <div className="grid h-[65dvh] min-w-0 flex-1 place-items-center">
-          {/* Every image stays mounted so switching never refetches or collapses the stage. */}
-          {images.map((item, index) => <div key={index} hidden={index !== selected} className="col-start-1 row-start-1 grid size-full place-items-center"><ChatImage {...item} full /></div>)}
+          {/* Load only the selected full-resolution image; cached thumbnails keep the strip instant. */}
+          <ChatImage key={selected} {...image} full />
         </div>
         {images.length > 1 && <IconButton label="Next image" disabled={selected === images.length - 1} onClick={() => select(selected! + 1)}><Icon icon={ArrowRight01Icon} /></IconButton>}
       </div>

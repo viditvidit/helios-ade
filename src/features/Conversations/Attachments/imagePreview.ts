@@ -1,0 +1,160 @@
+// Bounded raster downscaling and ref-counted Object URL caching for chat and workbench images.
+export const thumbnailMaxSide = 1152
+export const inlineMaxSide = 1600
+const maxPreviewEntries = 64
+const maxPreviewBytes = 32 * 1024 * 1024
+const maxConcurrentDecodes = 2
+
+let activeDecodes = 0
+const decodeQueue: (() => void)[] = []
+
+function runDecodeSlot<T>(work: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeDecodes++
+      work().then(resolve, reject).finally(() => {
+        activeDecodes--
+        decodeQueue.shift()?.()
+      })
+    }
+    if (activeDecodes < maxConcurrentDecodes) start()
+    else decodeQueue.push(start)
+  })
+}
+
+/** Returns aspect-preserving dimensions bounded by `maxSide`, or `undefined` if already small enough. */
+export function fitDimensions(width: number, height: number, maxSide: number) {
+  if (!width || !height || maxSide <= 0) return undefined
+  const longest = Math.max(width, height)
+  if (longest <= maxSide) return undefined
+  const scale = maxSide / longest
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
+}
+
+/** Downscales oversized static raster blobs once so WebKit never decodes or rescales multi-megapixel bitmaps on scroll. */
+export async function downsampleImage(blob: Blob, maxSide: number): Promise<Blob> {
+  if (!maxSide || blob.type === "image/gif" || typeof createImageBitmap !== "function") return blob
+  return runDecodeSlot(async () => {
+    let bitmap: ImageBitmap
+    try { bitmap = await createImageBitmap(blob) } catch { return blob }
+    try {
+      const target = fitDimensions(bitmap.width, bitmap.height, maxSide)
+      if (!target) return blob
+      const outputType = blob.type === "image/jpeg" ? "image/jpeg" : "image/png"
+      if (typeof OffscreenCanvas === "function" && typeof OffscreenCanvas.prototype.convertToBlob === "function") {
+        const canvas = new OffscreenCanvas(target.width, target.height)
+        const context = canvas.getContext("2d")
+        if (!context) return blob
+        context.imageSmoothingEnabled = true
+        context.imageSmoothingQuality = "high"
+        context.drawImage(bitmap, 0, 0, target.width, target.height)
+        return await canvas.convertToBlob({ type: outputType, quality: 0.86 })
+      }
+      if (typeof document === "undefined") return blob
+      const canvas = document.createElement("canvas")
+      canvas.width = target.width
+      canvas.height = target.height
+      const context = canvas.getContext("2d")
+      if (!context) return blob
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = "high"
+      context.drawImage(bitmap, 0, 0, target.width, target.height)
+      const encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, outputType, 0.86))
+      return encoded ?? blob
+    } catch {
+      return blob
+    } finally {
+      bitmap.close()
+    }
+  })
+}
+
+type CacheEntry = {
+  promise: Promise<string>
+  url?: string
+  bytes: number
+  refs: number
+  ephemeral: boolean
+}
+
+export function createImageUrlCache({
+  maxEntries = maxPreviewEntries,
+  maxBytes = maxPreviewBytes,
+  createUrl = (blob: Blob) => URL.createObjectURL(blob),
+  revokeUrl = (url: string) => URL.revokeObjectURL(url),
+}: {
+  maxEntries?: number
+  maxBytes?: number
+  createUrl?: (blob: Blob) => string
+  revokeUrl?: (url: string) => void
+} = {}) {
+  const entries = new Map<string, CacheEntry>()
+  let totalBytes = 0
+
+  function touch(key: string, entry: CacheEntry) {
+    entries.delete(key)
+    entries.set(key, entry)
+  }
+
+  function evict() {
+    for (const [key, entry] of entries) {
+      if (entry.refs > 0 || entry.url === undefined) continue
+      if (!entry.ephemeral && entries.size <= maxEntries && totalBytes <= maxBytes) continue
+      entries.delete(key)
+      totalBytes -= entry.bytes
+      revokeUrl(entry.url)
+    }
+  }
+
+  function peek(key: string) {
+    const entry = entries.get(key)
+    if (!entry?.url || entry.ephemeral) return undefined
+    touch(key, entry)
+    return entry.url
+  }
+
+  function acquire(key: string, load: () => Promise<Blob>, { ephemeral = false } = {}) {
+    let entry = entries.get(key)
+    if (entry) {
+      entry.refs++
+      if (!ephemeral) entry.ephemeral = false
+      touch(key, entry)
+    } else {
+      const created: CacheEntry = { promise: undefined!, bytes: 0, refs: 1, ephemeral }
+      created.promise = load().then(blob => {
+        if (entries.get(key) === created && created.refs === 0 && created.ephemeral) {
+          entries.delete(key)
+          return ""
+        }
+        const url = createUrl(blob)
+        created.url = url
+        created.bytes = blob.size
+        totalBytes += blob.size
+        evict()
+        return url
+      }, error => {
+        if (entries.get(key) === created) entries.delete(key)
+        throw error
+      })
+      entry = created
+      entries.set(key, entry)
+    }
+    let released = false
+    return {
+      promise: entry.promise,
+      release() {
+        if (released) return
+        released = true
+        entry.refs = Math.max(0, entry.refs - 1)
+        evict()
+      },
+    }
+  }
+
+  return { peek, acquire, size: () => entries.size, bytes: () => totalBytes }
+}
+
+export const imageUrlCache = createImageUrlCache()

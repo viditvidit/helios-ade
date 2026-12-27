@@ -70,19 +70,50 @@ export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { re
   return current
 }
 
-// Images keep their own small cache, so a few large screenshots can't push items out of the cache above or hold much memory.
-const images = new Map<string, Promise<string>>()
+// Images keep their own small cache with a byte budget, so large screenshots can't push items out above or bloat memory.
+const images = new Map<string, { promise: Promise<string>; chars: number }>()
+const maxGitHubImageChars = 32_000_000
+let gitHubImageChars = 0
+
+function evictGitHubImages(keep?: string) {
+  for (const [key, entry] of images) {
+    if (key === keep) continue
+    if (images.size <= 48 && gitHubImageChars <= maxGitHubImageChars) break
+    images.delete(key)
+    gitHubImageChars -= entry.chars
+  }
+}
 
 /** Reads an image GitHub hosts through the checkout's GitHub login and resolves to a data URL. A failed read is forgotten. */
 export function readGitHubImage(read: ReadGitHub, route: GitHubRoute, url: string) {
   const id = JSON.stringify([route.hostId, route.directory, url])
   const saved = images.get(id)
-  if (saved) return saved
-  const image = read({ ...route, read: { kind: "image", url } }).then(result => (result as GitHubImage).data)
-  image.catch(() => { if (images.get(id) === image) images.delete(id) })
-  images.set(id, image)
-  if (images.size > 48) images.delete(images.keys().next().value!)
-  return image
+  if (saved) {
+    images.delete(id)
+    images.set(id, saved)
+    return saved.promise
+  }
+  const entry = {
+    chars: 0,
+    promise: read({ ...route, read: { kind: "image", url } }).then(result => {
+      const data = (result as GitHubImage).data
+      if (images.get(id) === entry) {
+        entry.chars = data.length
+        gitHubImageChars += entry.chars
+        evictGitHubImages(id)
+      }
+      return data
+    }),
+  }
+  entry.promise.catch(() => {
+    if (images.get(id) === entry) {
+      images.delete(id)
+      gitHubImageChars -= entry.chars
+    }
+  })
+  images.set(id, entry)
+  evictGitHubImages(id)
+  return entry.promise
 }
 
 /** Prefetches items, and the first page of files for pull requests, a few at a time. */

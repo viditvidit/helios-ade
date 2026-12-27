@@ -1,72 +1,132 @@
 import { isTauri } from "@tauri-apps/api/core"
 import { useWorkspaceAccess } from "@/features/Hub"
-import { createContext, useContext, useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useRef, useState } from "react"
 import { isRasterImageData } from "@/shared/chatImages"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { downsampleImage, imageUrlCache, inlineMaxSide, thumbnailMaxSide } from "./imagePreview"
 
 export const SourceImageContext = createContext<((path: string) => Promise<string>) | undefined>(undefined)
 export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
 
-export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, onOpen, attachment, readAttachment }: {
+const embeddedDownsampleBytes = 350_000
+
+async function downsampleDataUrl(dataUrl: string, maxSide: number) {
+  if (dataUrl.length <= embeddedDownsampleBytes || /^data:image\/gif/i.test(dataUrl)) return { url: dataUrl, objectUrl: false }
+  try {
+    const blob = await fetch(dataUrl).then(response => response.blob())
+    const resized = await downsampleImage(blob, maxSide)
+    if (resized === blob) return { url: dataUrl, objectUrl: false }
+    return { url: URL.createObjectURL(resized), objectUrl: true }
+  } catch {
+    return { url: dataUrl, objectUrl: false }
+  }
+}
+
+export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, original = false, onOpen, attachment, readAttachment }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean; expandable?: boolean
-  full?: boolean; workspace?: boolean; onOpen?: () => void
+  full?: boolean; workspace?: boolean; original?: boolean; onOpen?: () => void
   attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const sourceImage = useContext(SourceImageContext)
   const readSourceImage = workspace ? undefined : sourceImage
   const { invoke } = useWorkspaceAccess()
   const embedded = isRasterImageData(source)
-  const local = !embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri()))
-  const [preview, setPreview] = useState<{ source: string; directory?: string; url?: string }>()
+  const maxSide = full || workspace || original ? undefined : thumbnail ? thumbnailMaxSide : inlineMaxSide
+  const downsampleEmbedded = embedded && Boolean(maxSide) && source.length > embeddedDownsampleBytes && !/^data:image\/gif/i.test(source)
+  const local = downsampleEmbedded || (!embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri())))
+  const cacheKey = attachment && readAttachment ? `att:${source}:${maxSide ?? "full"}` : undefined
+  const cachedUrl = cacheKey ? imageUrlCache.peek(cacheKey) : undefined
+  const eager = full || workspace || (embedded && !downsampleEmbedded) || Boolean(cachedUrl)
+  const [near, setNear] = useState(eager)
+  const holder = useRef<HTMLSpanElement>(null)
+  const [preview, setPreview] = useState<{ source: string; directory?: string; cacheKey?: string; url?: string }>()
   const [broken, setBroken] = useState<string>()
+  const [expanded, setExpanded] = useState(false)
+
   useEffect(() => {
-    if (!local) return
+    if (eager || near || !local) return
+    const node = holder.current
+    if (!node || typeof IntersectionObserver === "undefined") { setNear(true); return }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      setNear(true)
+      observer.disconnect()
+    }, { rootMargin: "320px 0px" })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [eager, near, local])
+
+  useEffect(() => {
+    if (!local || (!eager && !near)) return
     let disposed = false
     let url: string | undefined
-    if (attachment && readAttachment) {
-      void readAttachment(source).then(blob => {
-        if (disposed) return
-        url = URL.createObjectURL(new Blob([blob], { type: attachment }))
-        setPreview({ source, directory, url })
-      }).catch(() => { if (!disposed) setPreview({ source, directory }) })
+    if (downsampleEmbedded && maxSide) {
+      void downsampleDataUrl(source, maxSide).then(result => {
+        if (disposed) { if (result.objectUrl) URL.revokeObjectURL(result.url); return }
+        if (result.objectUrl) url = result.url
+        setPreview({ source, directory, cacheKey, url: result.url })
+      })
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
-    if (readSourceImage) {
-      void readSourceImage(source).then(image => {if (!disposed) setPreview({source,directory,url:isRasterImageData(image) ? image : undefined})}).catch(() => {if (!disposed) setPreview({source,directory})})
-      return () => {disposed=true}
+    if (attachment && readAttachment && cacheKey) {
+      const handle = imageUrlCache.acquire(cacheKey, async () => {
+        const raw = new Blob([await readAttachment(source)], { type: attachment })
+        return maxSide ? downsampleImage(raw, maxSide) : raw
+      }, { ephemeral: !maxSide })
+      void handle.promise.then(resolved => {
+        if (!disposed && resolved) setPreview({ source, directory, cacheKey, url: resolved })
+      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey }) })
+      return () => { disposed = true; handle.release() }
     }
-    void invoke<ArrayBuffer | number[]>("chat_image", { directory, path: source, clipboard }).then(bytes => {
+    if (readSourceImage) {
+      void readSourceImage(source).then(async image => {
+        if (disposed) return
+        if (!isRasterImageData(image)) { setPreview({ source, directory, cacheKey }); return }
+        const result = maxSide ? await downsampleDataUrl(image, maxSide) : { url: image, objectUrl: false }
+        if (disposed) { if (result.objectUrl) URL.revokeObjectURL(result.url); return }
+        if (result.objectUrl) url = result.url
+        setPreview({ source, directory, cacheKey, url: result.url })
+      }).catch(() => { if (!disposed) setPreview({ source, directory, cacheKey }) })
+      return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
+    }
+    void invoke<ArrayBuffer | number[]>("chat_image", { directory, path: source, clipboard }).then(async bytes => {
       if (disposed) return
       // Tauri's IPC fallback can serialize raw bytes as an array on WebKit.
       const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes)
       const type = data[0] === 0x89 ? "image/png" : data[0] === 0xff ? "image/jpeg" : data[0] === 0x47 ? "image/gif" : "image/webp"
-      url = URL.createObjectURL(new Blob([data], { type }))
-      setPreview({ source, directory, url })
+      const raw = new Blob([data], { type })
+      const blob = maxSide ? await downsampleImage(raw, maxSide) : raw
+      if (disposed) return
+      url = URL.createObjectURL(blob)
+      setPreview({ source, directory, cacheKey, url })
     }).catch(() => {
-      if (!disposed) setPreview({ source, directory })
+      if (!disposed) setPreview({ source, directory, cacheKey })
     })
     return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
-  }, [directory, source, clipboard, local, invoke, readSourceImage, attachment, readAttachment])
-  const current = preview?.source === source && preview.directory === directory ? preview : undefined
-  const url = embedded ? source : current?.url
+  }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, invoke, readSourceImage, attachment, readAttachment])
+
+  const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey ? preview : undefined
+  const url = embedded && !downsampleEmbedded ? source : current?.url ?? cachedUrl
   if (url && broken !== url) {
     const image = <img src={url} alt={alt} decoding="async" loading="lazy"
       className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
     if (onOpen) return <button type="button" aria-label={`Open ${alt}`} onClick={onOpen}
       className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button>
-    return expandable ? <Dialog>
+    return expandable ? <Dialog open={expanded} onOpenChange={setExpanded}>
       <DialogTrigger asChild><button type="button" aria-label={`Open ${alt}`}
         className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button></DialogTrigger>
       <DialogContent aria-describedby={undefined} className="sm:max-w-[min(92vw,72rem)] bg-background">
         <DialogTitle className="truncate pr-8">{alt}</DialogTitle>
-        <img src={url} alt={alt} className="mx-auto max-h-[78dvh] max-w-full object-contain" />
+        {expanded && <ChatImage directory={directory} source={source} alt={alt} clipboard={clipboard} attachment={attachment} readAttachment={readAttachment} full />}
       </DialogContent>
     </Dialog> : image
   }
-  const label = local && !current ? `Loading ${alt}…` : `Image unavailable: ${alt}`
-  return <span className={thumbnail ? "px-1 text-center text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>
-    {thumbnail ? <><span aria-hidden="true">{local && !current ? "Loading…" : "Unavailable"}</span><span className="sr-only">{label}</span></> : label}
+  const loading = local && !current
+  const label = loading ? `Loading ${alt}…` : `Image unavailable: ${alt}`
+  return <span ref={holder} data-pending-gui={!thumbnail && near && loading ? "" : undefined}
+    className={thumbnail ? "px-1 text-center text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>
+    {thumbnail ? <><span aria-hidden="true">{loading ? "Loading…" : "Unavailable"}</span><span className="sr-only">{label}</span></> : label}
   </span>
 }

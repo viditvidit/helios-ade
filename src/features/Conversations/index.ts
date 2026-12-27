@@ -1,6 +1,7 @@
 export { AssistantWorkspace } from "./AssistantWorkspace"
 export type { RuntimeComposerPanels } from "./AssistantWorkspace"
 export { ChatImage, isImagePath } from "./Attachments/ChatImage"
+export { downsampleImage } from "./Attachments/imagePreview"
 export { ConversationTimeline } from "./Transcript/ConversationTimeline"
 export { FindReferencedThread, MessageFiles } from "./Transcript/MessageText"
 export { MarkdownCodeBlock } from "./Transcript/MessageCode"

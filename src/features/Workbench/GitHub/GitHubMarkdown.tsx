@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useState } from "react"
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react"
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import type { Root } from "mdast"
@@ -31,16 +31,30 @@ function Image({ src, alt }: { src?: unknown; alt?: string }) {
   const url = typeof src === "string" ? src : undefined
   const source = url && load ? gitHubImageSource(url) : undefined
   const [image, setImage] = useState<{ source: string; data?: string }>()
+  const [near, setNear] = useState(false)
+  const holder = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (!source || !load) return
+    if (!source || !load || near) return
+    const node = holder.current
+    if (!node || typeof IntersectionObserver === "undefined") { setNear(true); return }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      setNear(true)
+      observer.disconnect()
+    }, { rootMargin: "320px 0px" })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [source, load, near])
+  useEffect(() => {
+    if (!source || !load || !near) return
     let live = true
     load(source).then(data => { if (live) setImage({ source, data }) }, () => { if (live) setImage({ source }) })
     return () => { live = false }
-  }, [source, load])
+  }, [source, load, near])
   const label = alt || "Image"
   const loaded = image?.source === source ? image : undefined
   if (loaded?.data) return <ChatImage source={loaded.data} alt={label} expandable />
-  if (source && !loaded) return <span role="status" className="text-xs text-muted-foreground">Loading {label}…</span>
+  if (source && !loaded) return <span ref={holder} role="status" className="text-xs text-muted-foreground">Loading {label}…</span>
   return url && /^https:\/\//i.test(url) ? <WebLink href={url}>{label}</WebLink> : <span>{label}</span>
 }
 
