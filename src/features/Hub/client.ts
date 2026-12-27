@@ -455,7 +455,7 @@ export class HubClient implements WorkspaceRunner {
         if (message.type === "hello") {
           this.socketDelay = 500
           if (this.connectionError) this.usage.refreshStale()
-          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const update = message.view as RuntimeView
