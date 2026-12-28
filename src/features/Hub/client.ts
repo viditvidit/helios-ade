@@ -324,15 +324,14 @@ export class HubClient implements WorkspaceRunner {
   }
   chatMoves: import("@/shared/chatMove").ChatMoveAccess = {
     views: () => this.runtime.moves ?? noMoves,
-    // Hashing a large checkout over SSH can outlast the usual request limit.
-    review: (threadId, destinationId) => this.api("/chats/move", { action: "review", threadId, destinationId }, AbortSignal.timeout(600_000)),
-    start: (id, modelId, untracked) => this.moveAction({ action: "start", id, modelId, untracked }),
+    start: (threadId, destinationId, modelId) => this.moveAction<{ missingEnvironment: string[] }>({ action: "start", threadId, destinationId, modelId }),
     check: id => this.moveAction({ action: "check", id }),
     dismiss: id => this.moveAction({ action: "dismiss", id }),
   }
-  private async moveAction(input: object) {
-    await this.api("/chats/move", input, AbortSignal.timeout(600_000))
+  private async moveAction<T = void>(input: object) {
+    const result = await this.api<T>("/chats/move", input, AbortSignal.timeout(600_000))
     await this.refreshRuntime()
+    return result
   }
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket

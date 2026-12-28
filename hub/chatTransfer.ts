@@ -6,10 +6,11 @@ import { createReadStream } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { moveLimit, moveSize, type MoveFile, type SourceReview } from "../src/shared/chatMove.ts"
+import { moveLimit } from "../src/shared/chatMove.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 
 export type Bundle = { base: string; snapshot: string; size: number; sha256: string }
+export type BundleReceipt = Pick<Bundle, "size" | "sha256"> & { stamp: string }
 export type Unpacked = { workspace: string; base: string; snapshot: string }
 type Changes = { present: string[]; deleted: string[] }
 
@@ -64,13 +65,14 @@ export async function knownCommits(directory: string) {
   return [...new Set([...lines(tips), ...lines(recent)])]
 }
 
-async function file(root: string, path: string): Promise<MoveFile> {
+async function file(root: string, path: string) {
   const info = await lstat(join(root, path), { bigint: true })
   return { path, size: Number(info.size), stamp: [info.size, info.mtimeNs, info.ctimeNs, info.mode, info.ino].join(":") }
 }
 
 /** Commits reachable from `base` that the destination lacks, and the shared commits they build on. */
 async function missingCommits(root: string, base: string, known: string[]) {
+  if (!Array.isArray(known) || known.length > knownLimit * 2 || known.some(hash => !commitId.test(hash))) throw new Error("Invalid destination history")
   if (known.includes(base)) return { commits: [], shared: [base] }
   // Never ask a partial clone's remote for commits that only the destination has.
   const checked = await git(root, ["cat-file", "--batch-check=%(objecttype) %(objectname)"], { input: known.join("\n") + "\n", env: { GIT_NO_LAZY_FETCH: "1" } })
@@ -90,79 +92,66 @@ async function changesAgainst(root: string, base: string) {
   return { changes, untracked: list(others) }
 }
 
-/** Reads what a move would carry. Nothing in the repository changes. */
-export async function reviewSource(directory: string, known: string[]): Promise<SourceReview> {
-  return (await inspectSource(directory, known)).review
+export async function sharesHistory(directory: string, known: string[]) {
+  const root = await checkoutRoot(directory)
+  return (await missingCommits(root, await currentCommit(root), known)).shared.length > 0
 }
 
-async function inspectSource(directory: string, known: string[], filesOnly = false) {
-  if (!Array.isArray(known) || known.length > knownLimit * 2 || known.some(hash => !commitId.test(hash))) throw new Error("Invalid destination history")
+function branchName(root: string) {
+  return git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).then(name => name.trim(), () => "")
+}
+
+async function workingFiles(root: string, base: string) {
+  const { changes, untracked } = await changesAgainst(root, base)
+  if (changes.length + untracked.length > fileLimit) throw new Error(`This checkout has more than ${fileLimit.toLocaleString("en-US")} changed or untracked files. Commit or ignore some first.`)
+  const ignored = new Set(changes.some(change => change.status === "A")
+    ? list(await git(root, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])) : [])
+  const deleted = changes.filter(change => change.status === "D").map(change => change.path)
+  const present = changes.filter(({ path, status }) => status !== "D" && !staysBehind(path) && !(status === "A" && ignored.has(path))).map(change => change.path)
+  present.push(...untracked.filter(path => !path.endsWith("/") && !path.split("/").some(part => dependencies.test(part)) && !staysBehind(path)))
+  if ([...deleted, ...present].some(path => path.includes("\uFFFD"))) throw new Error("A changed file’s name is not valid UTF-8. Rename or commit it first.")
+  const files = []
+  for (let i = 0; i < present.length; i += 64) files.push(...await Promise.all(present.slice(i, i + 64).map(path => file(root, path))))
+  return { files, deleted }
+}
+
+export async function inspectSource(directory: string, known: string[]) {
   const root = await checkoutRoot(directory)
-  const [base, branch] = await Promise.all([
-    currentCommit(root),
-    git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).then(name => name.trim() || undefined, () => undefined),
-  ])
-  const [history, { changes, untracked }, index, head, markers, trackedIgnored] = await Promise.all([
-    filesOnly ? undefined : missingCommits(root, base, known), changesAgainst(root, base),
-    git(root, ["ls-files", "-s", "-z"]), git(root, ["ls-tree", "-r", "-z", "--full-tree", base]),
+  const [base, branch] = await Promise.all([currentCommit(root), branchName(root)])
+  const { commits, shared } = await missingCommits(root, base, known)
+  if (!shared.length) throw new Error("The destination does not share Git history with this checkout. Add a matching folder in Project settings → Computers.")
+  const [working, index, head, markers] = await Promise.all([
+    workingFiles(root, base), git(root, ["ls-files", "-s", "-z"]), git(root, ["ls-tree", "-r", "-z", "--full-tree", base]),
     git(root, ["rev-parse", ...["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"].flatMap(name => ["--git-path", name])]),
-    git(root, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"]),
   ])
-  const { commits = [], shared = [] } = history ?? {}
-  const refusals: string[] = []
   const entries = list(index)
-  if (entries.some(entry => /^\d+ [a-f0-9]+ [1-3]\t/.test(entry))) refusals.push("Resolve the merge conflicts in this checkout first.")
+  if (entries.some(entry => /^\d+ [a-f0-9]+ [1-3]\t/.test(entry))) throw new Error("Resolve the merge conflicts in this checkout first.")
   else if ((await Promise.all(lines(markers).map(path => lstat(resolve(root, path)).then(() => true, () => false)))).some(Boolean)) {
-    refusals.push("Finish the merge, rebase, cherry-pick or revert in this checkout first.")
+    throw new Error("Finish the merge, rebase, cherry-pick or revert in this checkout first.")
   }
-  if ([...entries, ...list(head)].some(entry => entry.startsWith("160000 "))) refusals.push("This repository has submodules, which a move cannot carry.")
+  if ([...entries, ...list(head)].some(entry => entry.startsWith("160000 "))) throw new Error("This repository has submodules, which a move cannot carry.")
 
-  const result: SourceReview = { directory: root, branch, base, shared: shared.length > 0, commits: [], commitCount: commits.length, commitBytes: 0, changed: [], untracked: [], stays: [] }
-  const ignored = new Set(trackedIgnored.split("\0"))
-  const eligible: string[] = []
-  if (changes.length + untracked.length > fileLimit) refusals.push(`This checkout has more than ${fileLimit.toLocaleString("en-US")} changed or untracked files. Commit or ignore some first.`)
-  else {
-    for (const { path, status } of changes) {
-      // A deletion carries no content, so it always travels.
-      if (status === "D") { result.changed.push({ path, status: "deleted", size: 0, stamp: "" }); continue }
-      const reason = staysBehind(path) ?? (status === "A" && ignored.has(path) ? "Ignored file" : undefined)
-      if (reason) result.stays.push({ path, reason })
-      else result.changed.push({ ...await file(root, path), status: status === "A" ? "added" : "modified" })
-    }
-    for (const path of untracked) {
-      const reason = path.endsWith("/") ? "Separate Git repository" : path.split("/").some(part => dependencies.test(part)) ? "Dependency" : staysBehind(path)
-      if (reason) result.stays.push({ path, reason })
-      else { eligible.push(path); result.untracked.push(await file(root, path)) }
-    }
-  }
+  let bytes = working.files.reduce((total, file) => total + file.size, 0)
   const tracked = entries.map(entry => entry.slice(entry.indexOf("\t") + 1))
-  const attributes = (await git(root, ["check-attr", "-z", "--stdin", "filter"], { input: paths([...tracked, ...eligible]) })).split("\0")
-  if (attributes.some((value, i) => i % 3 === 2 && value === "lfs")) refusals.push("This repository uses Git LFS, which a move cannot carry.")
-  if ([...result.changed, ...result.untracked].some(({ path }) => path.includes("\uFFFD"))) refusals.push("A changed file’s name is not valid UTF-8. Rename or commit it first.")
+  const attributes = (await git(root, ["check-attr", "-z", "--stdin", "filter"], { input: paths([...new Set([...tracked, ...working.files.map(file => file.path)])]) })).split("\0")
+  if (attributes.some((value, i) => i % 3 === 2 && value === "lfs")) throw new Error("This repository uses Git LFS, which a move cannot carry.")
 
-  if (commits.length && result.shared) {
+  if (commits.length) {
     const range = [base, ...shared.map(hash => "^" + hash)].join("\n") + "\n"
     const objects = lines(await git(root, ["rev-list", "--objects", "--stdin"], { input: range, timeout: 5 * minutes }))
-    const sizes = await git(root, ["cat-file", "--batch-check=%(objectsize:disk)"], { input: objects.map(line => line.split(" ", 1)[0]).join("\n") + "\n", timeout: 5 * minutes })
-    result.commitBytes = lines(sizes).reduce((total, size) => total + Number(size), 0)
-    result.commits = list(await git(root, ["log", "-z", "--no-show-signature", "--max-count=50", "--format=%H%x09%s", "--stdin"], { input: range }))
-      .map(line => ({ hash: line.slice(0, line.indexOf("\t")), subject: line.slice(line.indexOf("\t") + 1) }))
+    const sizes = lines(await git(root, ["cat-file", "--batch-check=%(objectsize)"], { input: objects.map(line => line.split(" ", 1)[0]).join("\n") + "\n", timeout: 5 * minutes }))
+    if (sizes.length !== objects.length || sizes.some(size => !/^\d+$/.test(size))) throw new Error("Git could not determine the size of all unpushed objects.")
+    bytes += sizes.reduce((total, size) => total + Number(size), 0)
     // A commit cannot travel without its files, so a protected one stops the move instead of being dropped quietly.
     const secret = objects.map(line => line.slice(line.indexOf(" ") + 1)).find(path => path && staysBehind(path))
-    if (secret) refusals.push(`An unpushed commit contains ${secret}, which must stay on this computer. Remove it from the commit, or push the branch and fetch it on the destination.`)
+    if (secret) throw new Error(`An unpushed commit contains ${secret}, which must stay on this computer. Remove it from the commit, or push the branch and fetch it on the destination.`)
     const shallow = await readFile(resolve(root, (await git(root, ["rev-parse", "--git-path", "shallow"])).trim()), "utf8").catch(() => "")
-    if (lines(shallow).some(hash => commits.includes(hash))) refusals.push("This is a shallow clone. Run git fetch --unshallow first.")
+    if (lines(shallow).some(hash => commits.includes(hash))) throw new Error("This is a shallow clone. Run git fetch --unshallow first.")
   }
-  if (!refusals.length && moveSize(result, []) > moveLimit) refusals.push(overLimit)
-  if (refusals.length) result.refusal = refusals[0]
-  return { review: result, shared }
+  if (bytes > moveLimit) throw new Error(overLimit)
+  return { root, branch, base, working, shared }
 }
 const overLimit = `The commits and changed files are over the ${moveLimit / 1024 / 1024} MB limit for a move.`
-
-function requireUnchanged(before: SourceReview, now: SourceReview, selected: Set<string>) {
-  const listed = (review: SourceReview) => JSON.stringify([review.base, review.branch, review.changed, review.untracked.map(({ path, stamp }) => selected.has(path) ? [path, stamp] : path), review.stays])
-  if (listed(before) !== listed(now)) throw new Error("The source checkout changed during the move. Choose the computer again.")
-}
 
 /** Writes `base` plus these working files as a tree through a temporary index. The checkout's own index is not touched. */
 async function treeWith(root: string, base: string, { present, deleted }: Changes) {
@@ -177,6 +166,11 @@ async function treeWith(root: string, base: string, { present, deleted }: Change
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }
 
+export async function bundleStamp(path: string) {
+  const info = await lstat(path, { bigint: true })
+  return [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(":")
+}
+
 async function fingerprint(path: string) {
   const digest = createHash("sha256")
   let size = 0
@@ -184,24 +178,15 @@ async function fingerprint(path: string) {
   return { size, sha256: digest.digest("hex") }
 }
 
-/** Snapshots the reviewed checkout as one commit and writes it, with the commits the destination lacks, to a bundle. */
-export async function captureSource(id: string, before: SourceReview, known: string[], untracked: string[], bundle: string): Promise<Bundle> {
-  const selected = new Set(untracked)
-  if (untracked.some(path => !before.untracked.some(file => file.path === path))) throw new Error("Choose untracked files from the review.")
-  const { directory: root, base } = before
-  const { review, shared } = await inspectSource(root, known)
-  requireUnchanged(before, review, selected)
-  if (review.refusal) throw new Error(review.refusal)
-  if (!review.shared) throw new Error("The destination folder does not share Git history with this checkout.")
-  if (moveSize(review, untracked) > moveLimit) throw new Error(overLimit)
-  const tree = await treeWith(root, base, {
-    present: [...review.changed.filter(file => file.status !== "deleted").map(file => file.path), ...untracked],
-    deleted: review.changed.filter(file => file.status === "deleted").map(file => file.path),
-  })
-  // An edit that landed while files were being read would otherwise travel half-finished.
-  const after = (await inspectSource(root, known, true)).review
-  requireUnchanged(before, after, selected)
-  if (after.refusal) throw new Error(after.refusal)
+/** The inspection and capture run under one checkout lock on the owning computer. */
+export async function captureSource(id: string, source: Awaited<ReturnType<typeof inspectSource>>, bundle: string): Promise<Bundle> {
+  const { root, base, branch, working, shared } = source
+  const tree = await treeWith(root, base, { present: working.files.map(file => file.path), deleted: working.deleted })
+  // Recheck the paths and file stamps without scanning the full index and history again.
+  const [head, name, after] = await Promise.all([currentCommit(root), branchName(root), workingFiles(root, base)])
+  if (base !== head || branch !== name || JSON.stringify(working) !== JSON.stringify(after)) {
+    throw new Error("The source checkout changed during the move. Choose the computer again.")
+  }
   const identity = { GIT_AUTHOR_NAME: "Helios", GIT_AUTHOR_EMAIL: "helios@localhost", GIT_COMMITTER_NAME: "Helios", GIT_COMMITTER_EMAIL: "helios@localhost" }
   const snapshot = (await git(root, ["commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", "Helios move snapshot"], { env: identity })).trim()
   // A bundle needs a named ref. This one exists only while Git writes the file.
@@ -230,15 +215,15 @@ async function verifyUnpacked(workspace: string, branch: string, { base, snapsho
  * Creates a new worktree at the captured commit and restores the edits as uncommitted changes.
  * `beforeCreate` records intent. A rejection means no worktree remains, so the caller can settle its receipt.
  */
-export async function unpackBundle(directory: string, root: string, workerId: string, path: string, bundle: Bundle, beforeCreate: () => void): Promise<Unpacked> {
+export async function unpackBundle(directory: string, root: string, workerId: string, path: string, bundle: Bundle, beforeCreate: () => void, receipt?: BundleReceipt): Promise<Unpacked> {
   const branch = `helios/${workerId}`, workspace = join(root, workerId)
   const { base, snapshot } = bundle
   try {
     if (![base, snapshot].every(hash => commitId.test(hash)) || !/^chat-[\w-]{1,80}$/.test(workerId)) throw new Error("Invalid move")
-    const received = await fingerprint(path)
+    const received = receipt && receipt.stamp === await bundleStamp(path) ? receipt : await fingerprint(path)
     if (received.size !== bundle.size || received.sha256 !== bundle.sha256) throw new Error("The transfer arrived incomplete. The chat stayed on its original computer.")
     await git(directory, ["bundle", "unbundle", path], { timeout: 10 * minutes })
-    if ((await git(directory, ["rev-parse", snapshot + "^"])).trim() !== base) throw new Error("The transfer does not match the reviewed commit.")
+    if ((await git(directory, ["rev-parse", snapshot + "^"])).trim() !== base) throw new Error("The transfer does not match the captured commit.")
     if (await lstat(workspace).then(() => true, () => false)) throw new Error(`${workspace} already exists.`)
     await mkdir(root, { recursive: true })
   } catch (error) { throw new WorktreePreparationRejected(message(error)) }

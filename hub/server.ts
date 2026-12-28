@@ -531,8 +531,7 @@ const server = createServer(async (request, response) => {
           case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId), cleanup, input.terminals ?? []); result = runtime.view(); break
           case "/chats/move":
             if (process.env.HELIOS_DEVICE === "1") throw new Error("Move chats from the coordinating desktop.")
-            if (input.action === "review") result = await chatMoves.review(input.threadId, input.destinationId)
-            else if (input.action === "start") { chatMoves.start(input.id, input.modelId, input.untracked); result = {} }
+            if (input.action === "start") result = await chatMoves.start(input.threadId, input.destinationId, input.modelId)
             else if (input.action === "check") { await chatMoves.check(input.id); result = {} }
             else if (input.action === "dismiss") { chatMoves.dismiss(input.id); result = {} }
             else throw new Error("Invalid move action")

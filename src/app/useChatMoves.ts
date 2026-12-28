@@ -39,9 +39,9 @@ export function useChatMoves({ runner, connecting, owns, title, computerName, ap
   const finished = moves.filter(move => move.state === "done").map(move => move.id).join()
   useEffect(() => { if (finished && !connecting) applyMoves() }, [finished, connecting])
 
-  usePublishNotices("chat-review", Object.entries(preparing)
+  usePublishNotices("chat-prepare", Object.entries(preparing)
     .filter(([id]) => !moves.some(move => move.threadId === id && moveRunning(move.state)))
-    .map(([id, name]) => ({ id: `review-${id}`, tone: "info", busy: true, text: `“${title(id)}” — Checking the checkout on ${name}…` })))
+    .map(([id, name]) => ({ id: `prepare-${id}`, tone: "info", busy: true, text: `“${title(id)}” — Checking the checkout on ${name}…` })))
   usePublishNotices("chat-moves", moves.filter(move => move.state !== "done").map(move => {
     const settle = (action: (id: string) => Promise<void>) => () => void action(move.id).catch(error => report(error instanceof Error ? error.message : String(error)))
     return { id: `move-${move.id}`, busy: moveRunning(move.state), tone: moveRunning(move.state) ? "info" as const : move.state === "uncertain" ? "warning" as const : "error" as const,
@@ -69,10 +69,7 @@ export function useChatMoves({ runner, connecting, owns, title, computerName, ap
     setNotice(undefined)
     setPreparing(previous => ({ ...previous, [chat.id]: target.name }))
     try {
-      const result = await access.review(chat.id, target.id)
-      if ("needsCheckout" in result) throw new Error(`${result.reason} Add a matching folder in Project settings → Computers.`)
-      if (result.review.refusal) throw new Error(result.review.refusal)
-      await access.start(result.id, model.id, result.review.untracked.map(file => file.path))
+      const result = await access.start(chat.id, target.id, model.id)
       if (result.missingEnvironment.length) setNotice({ id: "chat-switch", tone: "info",
         text: `Missing environment values on ${target.name} — ${result.missingEnvironment.join(", ")}. Add them in Project settings → Agents.` })
     } catch (error) {
