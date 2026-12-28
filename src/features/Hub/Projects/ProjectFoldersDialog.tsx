@@ -194,11 +194,11 @@ function FolderDialog({ project, projects = [], editing, initialHostId, client, 
         </div>}
         <div className="space-y-2">
           <Label htmlFor="project-folder-computer">Add a folder from</Label>
-          <Select value={hostId} disabled={busy} onValueChange={id => {
+          <Select value={computer ? hostId : ""} disabled={busy} onValueChange={id => {
             if (currentRemote) setFolders(current => editing ? [currentRemote] : [...current, currentRemote])
             setRemoteFolder(undefined); setRemovedRemote(undefined); setHostId(id); setSetup(undefined); setAllowCopy(false); setDestination(""); setError("")
           }}>
-            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue placeholder={!catalog && !catalogError ? "Loading computers…" : undefined} /></SelectTrigger>
+            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue placeholder={!catalog && !catalogError ? "Loading computers…" : "Computer unavailable"} /></SelectTrigger>
             <SelectContent>
               {computers.map(row => <SelectItem key={row.id} value={row.id} disabled={!row.available}>
                 {row.name}{!row.available && " · Unavailable"}

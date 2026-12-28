@@ -2643,7 +2643,13 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
       {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={`${projectDialog.projectId}:${projectDialog.hostId ?? ""}`}
         project={dialogProject} client={projectFolderClient} initialHostId={projectDialog.hostId}
-        update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}
+        update={folders => {
+          // Adding a folder can make the draft's preferred model eligible on a different computer.
+          if (projectDialog.hostId && projectDialog.projectId === projectId && !chosen && checkoutComputer) {
+            setSelection({ projectId, computer: checkoutComputer })
+          }
+          return saveProjectFolders(projectKey(dialogProject), folders)
+        }} close={() => setProjectDialog(undefined)}
         returnFocus={projectDialog.trigger} />}
       {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}
         update={name => setDesktop(state => editProject(state, projectKey(dialogProject), project => ({ ...project, name })))}
