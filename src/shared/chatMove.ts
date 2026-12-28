@@ -21,7 +21,9 @@ export type SourceReview = {
   refusal?: string
 }
 type MovePlace = { computerId: string; directory: string; branch?: string }
-export type ChatMoveReview = { id: string; threadId: string; source: MovePlace; destination: MovePlace; review: SourceReview }
+export type ChatMoveReview = { id: string; threadId: string; source: MovePlace; destination: MovePlace; review: SourceReview
+  /** Project folders on the source computer that the chat could also edit. Their changes stay there. */
+  otherFolders: string[] }
 /** The destination has no checkout of this repository yet. */
 export type MoveNeedsCheckout = { needsCheckout: true; reason: string }
 export type ChatMoveState = "capturing" | "sending" | "unpacking" | "done" | "failed" | "uncertain"

@@ -49,9 +49,14 @@ async function checkoutRoot(directory: string) {
   return realpath(top.replace(/\n$/, ""))
 }
 
+async function currentCommit(root: string) {
+  return (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => { throw new Error("This repository has no commits yet. Make a first commit before moving a chat.") })).trim()
+}
+
 /** Recent commits this clone holds. The other computer uses them to work out what is missing here. */
 export async function knownCommits(directory: string) {
   const root = await checkoutRoot(directory)
+  await currentCommit(root)
   const [tips, recent] = await Promise.all([
     git(root, ["for-each-ref", "--format=%(objectname)", "--sort=-creatordate", `--count=${knownLimit}`]),
     git(root, ["rev-list", "--all", "HEAD", `--max-count=${knownLimit}`]),
@@ -85,7 +90,7 @@ async function changesAgainst(root: string, base: string) {
 export async function reviewSource(directory: string, known: string[]): Promise<SourceReview> {
   if (!Array.isArray(known) || known.length > knownLimit * 2 || known.some(hash => !commitId.test(hash))) throw new Error("Invalid destination history")
   const root = await checkoutRoot(directory)
-  const base = (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => { throw new Error("Make a first commit before moving this chat.") })).trim()
+  const base = await currentCommit(root)
   const branch = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim() || undefined
   const [{ commits, shared }, { changes, untracked }, index, head, markers, trackedIgnored] = await Promise.all([
     missingCommits(root, base, known), changesAgainst(root, base),

@@ -9,6 +9,7 @@ import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { git, prepareWorkspace, retainedIgnored, WorktreePreparationRejected } from './gitWorktree.ts'
 import { importChatAttachments, importVerifiedArtifacts } from './chatAttachments.ts'
 import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
+import { MoveWorker, type MoveCommand } from './moveWorker.ts'
 
 export class DeviceService {
   private store: Store
@@ -16,12 +17,14 @@ export class DeviceService {
   private directory: string
   private locks = new Set<string>()
   private answers = new Map<string, (response: { result?: unknown; error?: string }) => void>()
+  readonly moves: MoveWorker
   constructor(store: Store, runtime: Runtime, directory: string) {
     this.store = store; this.runtime = runtime; this.directory = directory
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_rejected(id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_context(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,path TEXT NOT NULL,input TEXT NOT NULL,expires INTEGER NOT NULL,response TEXT);
       CREATE TABLE IF NOT EXISTS device_operations(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,result TEXT);`)
+    this.moves = new MoveWorker(store, runtime, directory)
     const lockState = runtime.workspaceLockState
     runtime.workspaceLockState = directory => {
       const inherited = lockState(directory)
@@ -201,6 +204,7 @@ export class DeviceService {
       await git(directory, ['worktree', 'remove', worktree])
       return { removed: true }
     }
+    if (/^move[A-Z]/.test(input.command)) return this.moves.run(input as unknown as MoveCommand, directory)
     if (input.command !== 'prepare' || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
     if (input.parentRunId !== undefined && (typeof input.parentRunId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentRunId))) throw new WorktreePreparationRejected('Invalid parent run')
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')

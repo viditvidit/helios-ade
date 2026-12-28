@@ -32,6 +32,7 @@ const execute = promisify(execFile)
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
 const script = readFileSync(new URL("./remoteWorkspace.mjs", import.meta.url), "utf8")
 const updateScript = readFileSync(new URL("./remoteUpdate.mjs", import.meta.url), "utf8")
+const moveScript = readFileSync(new URL("./remoteMove.mjs", import.meta.url), "utf8")
 export class Hosts {
   private updating = new Set<string>()
   private runningGit = new Set<string>()
@@ -96,9 +97,9 @@ export class Hosts {
   }
   private async remoteReply<T>(host: Host, input: Record<string, unknown>, body?: Readable): Promise<{ result: T } | { error: string }> {
     try {
-      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remoteProjectSetup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
+      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remoteProjectSetup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:input.command==="receiveMove"?moveScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
-      const request=execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
+      const request=execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:input.command==="receiveMove"?600_000:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
       const upload = body && pipeline(body, request.child.stdin!).catch(error => {
         // A reused destination can close stdin before the archive finishes.
         if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_PREMATURE_CLOSE") { request.child.kill(); throw error }
