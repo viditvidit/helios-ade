@@ -8,6 +8,8 @@ type SummaryTurn = SavedTurn & { pendingAdmission?: true }
 export type ChatSummary = {
   hasHistory: boolean
   hasFileChanges?: boolean
+  /** Files the chat's turns changed, relative to its checkout or absolute in another folder. */
+  changedPaths?: string[]
   lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "media" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
   preview: string
   lastAcceptedPromptAt?: number
@@ -83,6 +85,8 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
       break
     }
   }
+  // shortcut: keeps the 500 files changed last, raise it if larger chats need exact counts.
+  const changedPaths = [...new Set([...turns].reverse().flatMap(turn => (turn.fileChanges ?? []).map(file => file.path)))].slice(0, 500)
   const hasFileChanges = turns.some(turn => !!turn.fileChanges?.length) || undefined
-  return { hasHistory: turns.length > 0, hasFileChanges, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
+  return { hasHistory: turns.length > 0, hasFileChanges, changedPaths: changedPaths.length ? changedPaths : undefined, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
 }

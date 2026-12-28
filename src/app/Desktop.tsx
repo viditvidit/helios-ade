@@ -1,4 +1,5 @@
 import { mentionedChatIds } from "@/shared/chatMentions"
+import { modelNameWithoutReasoning, recordedModelName } from "@/shared/recordedModel"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { GitMenu } from "@/features/Workbench"
@@ -2361,6 +2362,15 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />,
     },
   ] : []
+  const sampleTurn = session && summaryOf(session).lastTurn
+  const sampleModelId = session?.modelId ?? sampleTurn?.modelId ?? defaultModel
+  const sampleModel = runner?.models?.find(model => model.id === sampleModelId)
+  const sidebarSample = {
+    project: project && projectName(project),
+    agent: sampleModel ? sampleModel.providerKind ?? "codex" : sampleTurn?.providerKind,
+    agentId: sampleModel ? sampleModel.agentId ?? sampleModel.provider : sampleTurn?.participantName,
+    model: modelNameWithoutReasoning(recordedModelName(sampleModelId, sampleModel?.name)),
+  }
   const quickTitle = project ? projectName(project) : ""
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
   const canQuickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible
@@ -2437,7 +2447,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       <div className="relative grid h-full min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
         <HomeResizableLayout inHome={inHome} onCommitWidth={commitSidebarWidth}
           sidebarContent={
-            <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+            <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} chatWorktree={runner?.chatWorktree} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
               remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
               connected={Boolean(runner)} running={workingChats}
               onProjectAction={(project, action, trigger) => {
@@ -2602,7 +2612,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         </main>}
         {settingsVisited && <main ref={settingsOpen ? mainRef : undefined} tabIndex={-1} inert={!settingsOpen}
           className={`relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col bg-background ${settingsOpen ? "" : "invisible"}`}>
-          <SettingsPage active={settingsOpen} activeSection={settingsSection} selectSection={setSettingsSection} runner={runner}
+          <SettingsPage active={settingsOpen} activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} sidebarSample={sidebarSample}
             sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
             header={<><DestinationHeader nativeOverlay={nativeOverlay} />{settingsOpen && <SwipeIndicator />}</>}
             panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" || settingsSection === "worktrees" ? settingsTerminalTabs() : []) : undefined} />

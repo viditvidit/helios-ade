@@ -1,16 +1,18 @@
 import { HoverCard } from "radix-ui"
 import { ComputerTerminal01Icon } from "@hugeicons/core-free-icons"
-import { startTransition, useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
+import { startTransition, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
+import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, summaryOf, type Project, type Session } from "@/features/Sessions"
-import type { GitQuery } from "./useChatGitStatus"
-import { ChatGitRows, type OpenPullRequest } from "./ChatGitRows"
-import { chatFamily, chatGitQueries, chatHoverGitQueries } from "./chatGitQueries"
+import { chatGitStatus, pullRequestState, useChatGitReads, type GitQuery } from "./useChatGitStatus"
+import { ChatGitRows, PullRequestIcon, type OpenPullRequest } from "./ChatGitRows"
+import { setChatPreview, useChatPreview } from "./chatPreview"
+import { chatFamily, chatGitQueries, chatHoverGitQueries, chatWorktreeCount, liveChatDiff } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
 import { recordedModelName } from "@/shared/recordedModel"
 import type { ReadSourceChat } from "@/shared/imports"
@@ -19,16 +21,19 @@ import { chatTitleText } from "@/shared/previewText"
 import { usePreference } from "@/shared/PreferencesProvider"
 import type { DelegationView } from "@/shared/delegation"
 
-export function ChatHoverDetails({ project, session, terminalChat, delegations = [], lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
+export function ChatHoverDetails({ project, session, terminalChat, delegations = [], lastChatRun, readSource, workspaceFor, chatWorktree, chatTerminals, activity, showDiff, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
-  open: boolean; onOpenChange: (open: boolean) => void
   openPullRequest?: OpenPullRequest
   activity?: ActivityStatus
-  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; terminalChat: Session
+  showDiff: boolean
+  children: (git: { pullRequest?: ReactElement; diff?: ReturnType<typeof liveChatDiff>; previewing: boolean }) => ReactElement; project: Project; session: Session; terminalChat: Session
   delegations?: readonly DelegationView[]; lastChatRun?: WorkspaceRunner["lastChatRun"]
   workspaceFor?: WorkspaceRunner["workspaceFor"]
+  chatWorktree?: WorkspaceRunner["chatWorktree"]
   readSource?: ReadSourceChat
 }) {
+  const open = useChatPreview(session.id)
+  const onOpenChange = useCallback((next: boolean) => setChatPreview(session.id, next), [session.id])
   const row = useRef<HTMLAnchorElement>(null)
   const chatGitWork = usePreference(state => state.preferences.chatGitWork)
   const card = useRef<HTMLDivElement>(null)
@@ -92,7 +97,19 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
       return [{ key, agent, identity, label: participantLabel(turn?.participantName, agent) }]
     })
   }, [open, project, session, delegations, lastChatRun])
-  const indicatorQuery = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor).indicator
+  const { indicator: indicatorQuery, branchQuery, changes: changeQueries } = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor)
+  useChatGitReads(!visible ? [] : [
+    ...indicatorQuery ? [{ query: indicatorQuery }] : [],
+    // A finished turn may have edited or committed files, so read again after it.
+    ...showDiff ? changeQueries.map(query => ({ query, after: lastTurn?.finishedAt })) : [],
+  ])
+  const prStatus = visible && indicatorQuery ? chatGitStatus(indicatorQuery) : undefined
+  const prState = prStatus && pullRequestState(indicatorQuery!.path, prStatus.data)
+  // Wait for the first pull request read so a merged chat never flashes its counts.
+  const diff = visible && showDiff && prStatus?.nextRead !== 0 && prState !== "merged"
+    ? liveChatDiff(summaryOf(session).changedPaths ?? [], changeQueries.map(query => ({ directory: query.directory, changes: chatGitStatus(query)?.changes }))) : undefined
+  const worktrees = open ? chatWorktreeCount(project, session, delegations, chatWorktree) : 0
+  const inWorktree = Boolean(chatWorktree?.(session.id))
   const { queries, terminals } = useMemo(() => {
     const terminals: { chatId: string; shell: NonNullable<TerminalTabs["shells"]>[number] }[] = []
     if (!visible && !open) return { queries: new Map<string, GitQuery>(), terminals }
@@ -126,8 +143,8 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
   }, [open, terminalRequests, workspaceFor, project.id, project.directory])
 
   const known = new Set(Array.from(queries.keys()).filter(key => key.startsWith("https://")))
-  const gitRows = Array.from(queries, ([key, query]) => !open && activity && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory
-    ? null : <ChatGitRows key={key} query={query} visible={open} known={known}
+  const gitRows = Array.from(queries, ([key, query]) => !open && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory
+    ? null : <ChatGitRows key={key} query={query} visible={open} known={known} showBranch={!inWorktree && query.path === branchQuery?.path && query.directory === branchQuery.directory}
       openPullRequest={openPullRequest && ((url, root) => { onOpenChange(false); openPullRequest(url, root) })} />)
 
   function containsTarget(target: EventTarget | null) {
@@ -153,7 +170,7 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
       }} onBlur={event => {
         event.preventDefault()
         if (!containsTarget(event.relatedTarget) && !row.current?.matches(":hover") && !card.current?.matches(":hover")) onOpenChange(false)
-      }}>{children(activity && indicatorQuery ? <ChatGitRows query={indicatorQuery} visible iconOnly /> : undefined)}</HoverCard.Trigger>
+      }}>{children({ pullRequest: prState && <PullRequestIcon path={indicatorQuery!.path} state={prState} />, diff, previewing: open })}</HoverCard.Trigger>
     <HoverCard.Portal><HoverCard.Content ref={card} onPointerEnter={enter} onPointerLeave={leave}
       side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border border-border/30 bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
@@ -175,6 +192,7 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
             <Icon icon={ComputerTerminal01Icon} className="shrink-0" />
             <span className="truncate" title={name}>Terminal open on {name}</span>
           </div>)}
+          {worktrees > 0 && <div className="flex min-w-0 items-center gap-2"><WorkspaceBranch branch="" /><span>{worktrees} {worktrees === 1 ? "worktree" : "worktrees"}</span></div>}
           <div className="grid min-w-0 gap-1 empty:hidden">{gitRows}</div>
         </div>
       </div>

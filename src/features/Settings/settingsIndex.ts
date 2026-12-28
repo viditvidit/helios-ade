@@ -29,6 +29,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "appearance", title: "Auto schedule", anchor: "appearance-light-at", keywords: "light dark hours" },
   { section: "appearance", title: "Interface font", anchor: "appearance-font", keywords: "typeface" },
   ...(isMacDesktop ? [{ section: "appearance" as const, title: "High refresh rate", anchor: "appearance-high-refresh-rate", keywords: "ProMotion scrolling 120 Hz 120fps animation battery" }] : []),
+  { section: "appearance", title: "Sidebar", anchor: "settings-sidebar", keywords: "customize chat row layout default custom agent model device icon name branch pull request diff count line changes timestamp preview" },
   { section: "appearance", title: "Conversation width", anchor: "appearance-chat-width", keywords: "wide normal" },
   { section: "appearance", title: "Work while running", anchor: "appearance-live-work", keywords: "steps status activity" },
   { section: "appearance", title: "Open images and videos in", anchor: "appearance-reply-media", keywords: "dialog right sidebar attachments screenshots gallery" },

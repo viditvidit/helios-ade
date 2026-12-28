@@ -1,6 +1,7 @@
 import { localWorkspaceAccess } from "@/features/Hub"
 import type { Project, Session } from "@/features/Sessions"
-import { projectKey, sideChatParent, summaryOf } from "@/features/Sessions"
+import { projectKey, registeredProjectFolders, sideChatParent, summaryOf } from "@/features/Sessions"
+import type { GitChanges } from "@/features/Workbench"
 import type { ChatGitWork } from "@/shared/PreferencesProvider"
 import type { DelegationView } from "@/shared/delegation"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -36,7 +37,30 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
     queries.set(url, pullRequestQuery)
   }
   // A linked pull request is the more specific status for the row's own icon.
-  return { queries, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery }
+  // Turns name files in other project folders by absolute path; read those checkouts too.
+  const paths = summary.changedPaths ?? []
+  const others = [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
+    .filter(folder => paths.some(path => path.startsWith(folder + "/") && !path.startsWith(directory + "/")))
+  const changes: GitQuery[] = paths.length ? [directory, ...others].map(root => ({ path: "", directory: root, access, computerId: host, changes: true })) : []
+  return { queries, changes, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery, branch: branch && branch !== "HEAD" ? branch : undefined }
+}
+
+/** Uncommitted lines in the files a chat changed. A partly staged file adds its staged and unstaged edits. */
+export function liveChatDiff(paths: readonly string[], checkouts: readonly { directory: string; changes?: GitChanges }[]) {
+  let files = 0, additions = 0, deletions = 0
+  checkouts.forEach(({ directory, changes }, index) => {
+    // Relative paths belong to the chat's own checkout, which comes first.
+    const own = new Set(paths.flatMap(path => path.startsWith(directory + "/") ? [path.slice(directory.length + 1)] : index === 0 ? [path] : []))
+    for (const entry of changes?.entries ?? []) {
+      if (!own.has(entry.path) && !(entry.previous_path && own.has(entry.previous_path))) continue
+      files++
+      for (const counts of [entry.staged_counts, entry.unstaged_counts]) {
+        additions += counts?.additions ?? 0
+        deletions += counts?.deletions ?? 0
+      }
+    }
+  })
+  return files ? { files, additions, deletions } : undefined
 }
 
 /** The chat, its side chats, and its delegated chats, parent first. */
@@ -62,4 +86,15 @@ export function chatHoverGitQueries(project: Project, session: Session, lastChat
     }
   }
   return queries
+}
+
+/** Worktrees made for a chat, its side chats, or the tasks they delegated. */
+export function chatWorktreeCount(project: Project, session: Session, delegations: readonly DelegationView[], chatWorktree: WorkspaceRunner["chatWorktree"]) {
+  const family = new Set([...chatFamily(project, session, delegations)].map(chat => chat.id))
+  const trees = [
+    ...[...family].flatMap(id => chatWorktree?.(id) ?? []).filter(tree => tree.state === "ready"),
+    // Until its worktree exists, a task names its source checkout and has no base commit.
+    ...delegations.filter(task => task.worktree && task.base && family.has(task.parentThreadId)),
+  ]
+  return new Set(trees.flatMap(tree => tree.directory ? [`${tree.computerId}:${tree.directory}`] : [])).size
 }
