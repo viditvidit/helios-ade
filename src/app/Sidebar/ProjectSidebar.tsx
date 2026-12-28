@@ -99,8 +99,6 @@ type SidebarProps = {
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
   /** Whether a chat can move to its own window. */
   movable?: (chat: Session) => boolean
-  /** Whether a chat can continue on another computer with its code. */
-  continuable?: (chat: Session) => boolean
   splittable: (chat: Session, project: Project) => boolean
   startChatDrag: StartChatDrag
   splitView?: {
@@ -117,7 +115,7 @@ type SidebarProps = {
   onForward: () => void
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, chatWorktree, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, continuable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, chatWorktree, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = useWorkspacePreferences()
@@ -335,7 +333,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "in-[html:not([data-preview-pointer])]:hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
       )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-selected={selected || undefined} data-current={isCurrent || undefined} data-previewing={previewing || undefined} data-pinned={pinned || undefined} data-show-project={isMultiRow || undefined}>
-      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={!isCurrent && movable?.(session)} splittable={!isCurrent && !inSplit && canSplit} continuable={continuable?.(session)}
+      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={!isCurrent && movable?.(session)} splittable={!isCurrent && !inSplit && canSplit}
         completable={activityRow?.canComplete}
         bulkCompletion={bulk ? { count: selectedCompletable.length, clear: selection.clear } : undefined}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}

@@ -1,4 +1,4 @@
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, Loading03Icon, InformationCircleIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import { useChatNotices } from "@/shared/ChatNotices"
 import { IconButton } from "@/components/IconButton"
@@ -15,11 +15,14 @@ export function TitlebarNotices() {
   const state = useChatNotices()
   if (!state?.notices.length) return null
   const { notices, opening, setOpening } = state
+  const busy = notices.some(notice => notice.busy)
+  const alert = notices.some(notice => notice.tone !== "info")
+  const label = busy ? "Worktree activity and notices" : "Notices"
   return <Popover.Root open={Boolean(opening)} onOpenChange={open => setOpening(open ? "manual" : undefined)}>
     <Popover.Trigger asChild>
-      <IconButton className="relative shrink-0 rounded-md text-destructive focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label={`Notices (${notices.length})`} title="Notices">
-        <Icon icon={Alert02Icon} />
-        {notices.length > 1 && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-destructive px-1 text-[9px] leading-[14px] font-medium text-white">{notices.length}</span>}
+      <IconButton className={`relative shrink-0 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${alert ? "text-destructive" : "text-primary"}`} label={`${label} (${notices.length})`} title={label}>
+        <Icon icon={busy ? Loading03Icon : alert ? Alert02Icon : InformationCircleIcon} className={busy ? "motion-safe:animate-spin" : undefined} />
+        {notices.length > 1 && <span aria-hidden="true" className={`absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full px-1 text-[9px] leading-[14px] font-medium ${alert ? "bg-destructive text-white" : "bg-primary text-primary-foreground"}`}>{notices.length}</span>}
       </IconButton>
     </Popover.Trigger>
     <Popover.Portal>

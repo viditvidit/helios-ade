@@ -35,7 +35,7 @@ const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
 type WorkspaceProps = {
   computer?: import("@/shared/hosts").WorkspaceComputer
-  commandComputer?: import("@/shared/hosts").WorkspaceComputer
+  switchingComputer: boolean
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
   directory: string
@@ -137,15 +137,14 @@ export function isWorkbenchOpen(
   return Boolean(chatId && hasTabs && (preferences.chatContextVisible?.[chatId] ?? preferences.contextVisible) && splitFits)
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const tabs = workbenchTabs(session, sideChats)
   const hasTabs = tabs.length > 0
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, session.id, hasTabs, splitFits))
   const workspaceAccess = useWorkspaceAccess()
-  const viewed = commandComputer ?? computer
-  const computerId = viewed?.id ?? "local"
-  const resolved = Boolean(viewed) || !workspaceAccess.remote(directory)
-  const activeDirectory = viewed?.directory || (resolved ? projectFolders?.find(folder => folder.hostId === computerId)?.directory : undefined)
+  const computerId = computer?.id ?? "local"
+  const resolved = Boolean(computer) || !workspaceAccess.remote(directory)
+  const activeDirectory = computer?.directory || (resolved ? projectFolders?.find(folder => folder.hostId === computerId)?.directory : undefined)
   const activeRoot = useMemo(() => activeDirectory ? { computerId, directory: activeDirectory } : undefined, [computerId, activeDirectory])
   const linkedChats = useMemo(() => [session, ...sideChats], [session, sideChats])
   useGitHubPrefetch(runner?.readGitHub, projectId, linkedChats, (chatId, runId) => runner?.previewRunRoot?.(chatId, runId), activeRoot)
@@ -204,7 +203,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     setRevealedFolder({ root, path })
     openTabAndShow({ kind: "panel", id: "files" })
   }, [])
-  const messageFilesDirectory = computer?.directory || commandComputer?.directory || directory
+  const messageFilesDirectory = computer?.directory || directory
   const messageFilesValue = useMemo(() => ({
     directory: messageFilesDirectory, open: openFile,
     rootForRun: (runId?: string) => (runId && runner?.previewRunRoot?.(session.id, runId)) || activeRoot,
@@ -330,10 +329,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       {primaryLeads && chatNotice && <div className={split ? "shrink-0" : "mt-[44px] shrink-0"}>{chatNotice}</div>}
       <SplitPaneContent delegated={split?.delegatedContent.primary && <PreviewLinks.Provider value={openPreview}>{split.delegatedContent.primary}</PreviewLinks.Provider>}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} projectComputers={projectComputers} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
+      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} projectComputers={projectComputers} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
         openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
         loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
-        running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
+        running={running} updatingFiles={switchingComputer || trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
         runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} chooseComputer={chooseComputer} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
       </SplitPaneContent>
@@ -432,7 +431,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           style={dock ? undefined : { minHeight: terminalHeight ?? DEFAULT_TERMINAL_HEIGHT }}>
           {(dock || openedTerminal === session.id) &&
             <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
-              <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />
+              <TerminalPane setup={setup} key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={computer?.available !== false} hide={() => { setHiddenSetup(setup?.attempt); if (terminal) closeTerminal() }} tabs={terminalTabs} />
             </Suspense>}
         </div>
       </ResizablePanel>

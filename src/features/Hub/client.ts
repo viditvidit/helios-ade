@@ -57,7 +57,7 @@ export class HubClient implements WorkspaceRunner {
   }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
-    (await this.folderCatalog(projectId, checkHostId)).computers
+    (await this.folderCatalog(projectId, checkHostId)).computers.filter(computer => computer.folders?.length)
 
   // Calls that overlap share one /devices and /hosts read, since several views ask for the computer list together.
   private catalogReads = new Map<string, Promise<DeviceCatalog>>()
@@ -251,7 +251,7 @@ export class HubClient implements WorkspaceRunner {
     // A chat worktree is pinned to its computer. Its registered source folder still routes the turn.
     const worktree = child ? undefined : this.chatWorktree(threadId)
     const targetId = child?.computerId ?? worktree?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
-    const computers = await this.computers(project?.id ?? "")
+    const { computers } = await this.folderCatalog(project?.id ?? "")
     const target = computers.find(computer => computer.id === targetId)
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.projectFolder }

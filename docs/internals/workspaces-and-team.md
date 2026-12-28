@@ -8,9 +8,10 @@ A stable project ID groups checkouts across computers. Files shows all registere
 
 | Selection | Folder resolution |
 | --- | --- |
-| This computer | Use the chat’s most recent valid local checkout, or the project’s default local checkout. |
-| Named device | Use the chat’s most recent valid checkout on the device, or the project’s default there. If the device is unavailable, surface that route's error. |
-| Follow active agent | Use the participant's recorded execution folder when available. A worktree stays visible here even when the named device points to the main checkout. |
+| New or side chat on this computer | Use the chat’s most recent valid local checkout, or the project’s default local checkout. |
+| New or side chat on a device | Use the chat’s most recent valid checkout on the device, or the project’s default there. If the device is unavailable, surface that route's error. |
+| Open an existing chat | Resolve its recorded computer and checkout, including any chat or delegated worktree. |
+| Choose another computer in a started top-level chat | Verify shared history, transfer the working checkout and adopt the verified destination worktree. A failed move keeps the original route. |
 
 Changes groups the selected computer’s files by checkout. A file diff or index action uses the originating checkout. The Git menu chooses a repository independently for branch changes, commits, and pushes.
 

@@ -55,8 +55,7 @@ import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { DeviceWarningsProvider, type WarningChatTarget, type WarningTerminalTarget } from "@/features/Hub/Devices/DeviceWarnings"
 import type { DeviceCatalog } from "@/shared/devices"
-import { ContinueOnDialog, moveStatus } from "./ContinueOnDialog"
-import { moveRunning, type ChatMoveView } from "@/shared/chatMove"
+import { useChatMoves } from "./useChatMoves"
 import { SplitChatTab } from "./SplitChatHeader"
 import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane, type SplitSide } from "./useSplitView"
 import { useSplitChatDrag } from "./useSplitChatDrag"
@@ -98,7 +97,6 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon, splitView: LayoutRightIcon, focusPrimaryPane: BubbleChatIcon, focusSecondaryPane: BubbleChatIcon, navigateBack: ArrowLeft01Icon, navigateForward: ArrowRight01Icon }
 
 const emptyDelegations: readonly DelegationView[] = []
-const emptyMoves: readonly ChatMoveView[] = []
 const noModels: readonly Model[] = []
 
 const appearanceModes = [
@@ -256,7 +254,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [settingsHost, setSettingsHost] = useState<{ id: string; nonce: number }>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [themeSheet, setThemeSheet] = useState(false)
-  const [selection, setSelection] = useState<{ projectId?: string; computer?: WorkspaceComputer }>()
+  const [selection, setSelection] = useState<{ projectId?: string; chatId?: string; computer: WorkspaceComputer }>()
   const [computerRows, setComputerRows] = useState<{ projectId: string; rows: WorkspaceComputer[] }>()
   const [searchOpen, setSearchOpen] = useState(false)
   const [splitSearch, setSplitSearch] = useState(false)
@@ -287,7 +285,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [chatDialogError, setChatDialogError] = useState("")
   const [deletingChat, setDeletingChat] = useState(false)
   const [chatName, setChatName] = useState("")
-  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; hostId?: string; trigger: HTMLElement }>()
+  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
@@ -431,41 +429,21 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const projectFolders = useMemo(() => directory
     ? [{ hostId: recordedHost, directory }, ...additionalFolders ?? []].sort(compareProjectFolders) : [], [directory, recordedHost, additionalFolders])
   const rows = computerRows?.projectId === projectId ? computerRows?.rows : undefined
-  const activeSelection = selection?.projectId === projectId ? selection : undefined
-  const chosen = activeSelection?.computer
   const delegations = runner?.delegations?.views() ?? emptyDelegations
-  const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
-  const [continueOn, setContinueOn] = useState<{ projectId: string; id: string; destinationId?: string; trigger: HTMLElement }>()
-  const continueProject = registeredProjects.find(item => projectKey(item) === continueOn?.projectId)
-  const continueChat = continueProject?.sessions.find(chat => chat.id === continueOn?.id)
-  const chatMoves = runner?.chatMoves
-  // Each move belongs to the window that shows its chat.
-  const moves = (chatMoves?.views() ?? emptyMoves).filter(move => ownChatWindow ? move.threadId === ownChatWindow : !chatWindows.moved.has(move.threadId))
-  const appliedMoves = useRef(new Set<string>())
-  const applyMoves = useEffectEvent(() => {
-    for (const move of moves) {
-      if (move.state !== "done" || appliedMoves.current.has(move.id)) continue
+  const computerName = useCallback((id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id, [runner])
+  const ownsChat = (id: string) => ownChatWindow ? id === ownChatWindow : !chatWindows.moved.has(id)
+  const { moveChat, switchingTo } = useChatMoves({
+    runner, connecting, computerName, owns: ownsChat,
+    title: id => getChat(id)?.title ?? "Chat",
+    apply: move => {
       const owner = desktopRef.current.projects.find(item => item.sessions.some(chat => chat.id === move.threadId))
-      if (!owner) continue
-      appliedMoves.current.add(move.id)
-      const ownerId = projectKey(owner)
-      updateSession(ownerId, move.threadId, chat => ({ ...chat, modelId: move.modelId, participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined }))
-      // Follow the chat's new worktree instead of an earlier manual computer choice.
-      if (owner.active === move.threadId) setSelection(current => current?.projectId === ownerId ? { projectId: ownerId, computer: undefined } : current)
-      setContinueOn(current => current?.id === move.threadId ? undefined : current)
-      void chatMoves?.dismiss(move.id).catch(() => { /* The hub drops it with the chat's next move. */ })
-    }
+      if (!owner) return false
+      updateSession(projectKey(owner), move.threadId, chat => ({ ...chat, modelId: move.modelId, participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined }))
+      setSelection(current => current?.chatId === move.threadId ? undefined : current)
+      if (preferences.sideChatComputers?.[move.threadId]) selectSideComputer(move.threadId)
+      return true
+    },
   })
-  const finishedMoves = moves.filter(move => move.state === "done").map(move => move.id).join()
-  useEffect(() => { if (finishedMoves && !connecting) applyMoves() }, [finishedMoves, connecting])
-  usePublishNotices("chat-moves", moves.filter(move => move.state !== "done" && move.threadId !== continueOn?.id).map(move => {
-    const title = desktop.projects.flatMap(item => item.sessions).find(chat => chat.id === move.threadId)?.title ?? "Chat"
-    const settle = (action: (id: string) => Promise<void>) => () => void action(move.id).catch(error => setStorageError(error instanceof Error ? error.message : String(error)))
-    return { id: `move-${move.id}`, tone: moveRunning(move.state) ? "info" as const : move.state === "uncertain" ? "warning" as const : "error" as const,
-      text: `“${title}”: ${moveStatus(move, computerName(move.destinationId))}`,
-      action: move.state === "uncertain" && chatMoves ? { label: "Check", run: settle(chatMoves.check) } : undefined,
-      dismiss: move.state === "failed" && chatMoves ? settle(chatMoves.dismiss) : undefined }
-  }))
   const activeChat = chatProject?.sessions.find(chat => chat.id === project?.active && !chatWindows.moved.has(chat.id))
   const visibleSelection = workbenchParent(chatProject, activeChat, delegations) ?? activeChat
   const drafting = Boolean(chatProject && (desktop.draftProjectId === projectId || !chatProject.sessions.length ||
@@ -473,8 +451,11 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const savedDraft = projectId ? desktop.newDrafts?.[projectId] : undefined
   // The hub continues whatever chat owns an id, so a saved draft whose id already belongs to a chat or its recorded runs (even a deleted one) needs a new id.
   const draftIdTaken = Boolean(savedDraft && (runThreads.has(savedDraft.id) || desktop.projects.some(item => item.sessions.some(chat => chat.id === savedDraft.id))))
-  const follow = Boolean(visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
-    visibleSelection.participantId || summaryOf(visibleSelection).lastTurn?.participantId || visibleSelection.importInfo))
+  const selectedSession = drafting ? undefined : visibleSelection
+  const chatWorktree = selectedSession && runner?.chatWorktree?.(selectedSession.id)
+  const chosen = selection?.projectId === projectId && selection?.chatId === selectedSession?.id ? selection?.computer : undefined
+  const follow = Boolean(selectedSession && runner?.computerFor && (chatWorktree || (!chosen &&
+    (selectedSession.participantId || summaryOf(selectedSession).lastTurn?.participantId || selectedSession.importInfo))))
   const preferredModel = (drafting ? savedDraft?.modelId : visibleSelection?.modelId) ?? defaultModel
   const preferredHost = preferredModel ? accountDevice(preferredModel.split("/")[0])?.hostId ?? "local" : undefined
   const foldersForSelection = useMemo(() => [
@@ -494,7 +475,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     }).catch(error => { if (!cancelled) setFolderError(String(error)) })
     return () => { cancelled = true }
   }, [runner, projectId, projectFolders, folderRefresh, selectedHostId])
-  const chatWorktree = visibleSelection && !drafting ? runner?.chatWorktree?.(visibleSelection.id) : undefined
   const checkoutComputer = useMemo<WorkspaceComputer | undefined>(() => {
     if (!selectedHostId || !directory) return
     const row = rows?.find(computer => computer.id === selectedHostId) ?? chosen
@@ -525,7 +505,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       return saved ? { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...saved, id: uid() } } } : state
     })
   }, [projectId, draftIdTaken])
-  const selectedSession = drafting ? undefined : visibleSelection
   const visibleChatId = selectedSession?.id
   const claimChatWindow = chatWindows.claim
   useEffect(() => {
@@ -773,7 +752,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   // Changing the model re-resolves the followed computer, but the chat's last known one stays until the lookup settles,
   // so the checkouts and their Git trees (and the Changes list) don't reset to "Checking Git changes…" on every switch.
   const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, (session && summaryOf(session).lastTurn?.id), followedHost])
-  const followChat = JSON.stringify([projectId, session?.id])
+  const followChat = JSON.stringify([projectId, session?.id, chatWorktree?.directory, chatWorktree?.computerId, chatWorktree?.state])
   useEffect(() => {
     if (computer) { setFollowingComputer(undefined); return }
     if (!directory || !selectedSession?.id || !runner?.computerFor) return
@@ -1452,7 +1431,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       id: splitHost, name: computerName(splitHost), kind: splitHost === "local" ? "local" as const : "device" as const,
       directory: "", projectId: splitProjectId, available: false,
     } : undefined
-    setSelection({ projectId: splitProjectId, computer: target })
+    setSelection(target ? { projectId: splitProjectId, chatId: id, computer: target } : undefined)
     setDesktop(state => editProject({ ...state, projectId: splitProjectId, draftProjectId: undefined }, splitProjectId, owner => openSession(owner, id)))
     closeSplit()
   }
@@ -1680,11 +1659,10 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (kind === "split") return void openSplit(id, owner)
     if (kind === "window") return moveToWindow(id)
     // A moved chat is edited in its own window.
-    if (!ownChatWindow && (kind === "rename" || kind === "delete" || kind === "continue") && chatWindows.isMoved(id)) {
+    if (!ownChatWindow && (kind === "rename" || kind === "delete") && chatWindows.isMoved(id)) {
       chatWindows.focus(id)
       return
     }
-    if (kind === "continue") return setContinueOn({ projectId: projectKey(owner), id, trigger })
     if (kind === "archive") {
       const archived = preferences.archivedChats
       updatePreferences({ archivedChats: archived.includes(id) ? archived.filter(chat => chat !== id) : [...archived, id] })
@@ -2076,7 +2054,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     // The hub starts a kept plan's implementation in this chat itself, under a stable run ID.
     await runner.delegations.keepCompare(taskId)
     // Clear any manual computer override so the parent follows the kept worktree's checkout.
-    setSelection(current => current?.projectId === targetProjectId ? { projectId: targetProjectId, computer: undefined } : current)
+    setSelection(current => current?.projectId === targetProjectId ? undefined : current)
   }
 
   async function judgeCompare(session: Session, groupId: string, modelId: string, targetProjectId = projectId, targetDirectory = directory) {
@@ -2105,13 +2083,24 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     await runner.probeHost!(id)
     setFolderRefresh(value => value + 1)
   })
+  function movesCode(chat?: Session) {
+    return Boolean(chat && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
+      (runner?.chatWorktree?.(chat.id) || runThreads.has(chat.id) || (summaryOf(chat).lastTurn && chat.importInfo?.continuation !== "history-only")))
+  }
+  function chooseComputer(target: WorkspaceComputer) {
+    if (!target.available || target.id === mainComputer?.id || mainDelegation) return
+    if (selectedSession && movesCode(selectedSession)) {
+      void moveChat(selectedSession, target, project?.agentDefaults?.[target.id])
+    } else {
+      setSelection({ projectId, chatId: selectedSession?.id, computer: target })
+    }
+  }
+  const movingTo = selectedSession && switchingTo(selectedSession.id)
   const routeControls = <>
-    <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
-      unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
-      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })}
-      modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection}
-      onContinue={selectedSession && project && chatContinuable(selectedSession) ? trigger => chatAction(selectedSession.id, "continue", trigger, project) : undefined}
-      onSetup={projectFolderClient && projectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId, hostId, trigger }) : undefined} />
+    {!mainDelegation && <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id} label={mainComputer?.name ?? followedHost ?? (follow ? "Computer" : "This computer")}
+      unavailable={!!unavailableName || !!followedComputer?.error} list={listComputers}
+      workspaceFor={runner?.workspaceFor} movesCode={movesCode(selectedSession)} switchingTo={movingTo} onSelect={chooseComputer}
+      modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection} />}
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
       checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, runSetup: runner.runSetup, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
@@ -2155,19 +2144,19 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const route = childPane === "primary" ? primaryChildRoute : childPane === "secondary" ? secondaryChildRoute : secondary ? splitRoute : paneRoute
     const source = childPane === "primary" ? primaryChildSource : childPane === "secondary" ? secondaryChildSource : secondary ? splitSource : paneSource
     const trees = childPane ? route.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!) : secondary ? splitTrees : paneTrees
-    const host = secondary ? splitHost : paneHost
     const computer = route.computer
     const delegation = childPane ? delegationByChild.get(chat.id) : secondary ? undefined : paneDelegation
     const ownTree = runner?.chatWorktree?.(chat.id)
     const parentTree = chat.parentThreadId && runner?.chatWorktree?.(chat.parentThreadId)
     const worktree = ownTree ?? (parentTree && parentTree.computerId === computer?.id && parentTree.directory === computer.directory ? parentTree : undefined)
+    const move = movesCode(chat)
+    const movingTo = switchingTo(chat.id)
     const controls = !delegation && <>
-      {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
-        unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
-        list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)}
+      {(!worktree || move) && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Computer"}
+        unavailable={Boolean(route.error)} list={listComputers} workspaceFor={runner?.workspaceFor} movesCode={move} switchingTo={movingTo}
+        onSelect={target => move ? void moveChat(chat, target, paneOwner?.agentDefaults?.[target.id]) : selectSideComputer(chat.id, target.id)}
         modelId={chat.modelId ?? source.accountId} trees={trees} onSettings={openSettings}
-        onCheck={checkConnection && (async id => { await checkConnection(id); route.retry() })}
-        onSetup={projectFolderClient && paneProjectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId: paneProjectId, hostId, trigger }) : undefined} />}
+        onCheck={checkConnection && (async id => { await checkConnection(id); route.retry() })} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
         computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
         checkout={worktree ? { editable: false, runSetup: runner?.runSetup, worktree, chosen: true, onChange: () => {} } : undefined} />}
@@ -2179,7 +2168,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       <div className="min-h-0 min-w-0 flex-1">
         <SideChatPane session={chat} directory={paneDirectory!} source={source} runner={runner} computer={computer}
           split={inSplit} projectRoots={inSplit && paneProjectId && paneDirectory ? { projectId: paneProjectId, directory: paneDirectory, folders: secondary ? splitFolders : projectFolders } : undefined} access={route.access} workingTrees={trees} delegation={delegation} routeControls={controls} openDelegation={id => selectSession(id, paneOwner)}
-          targetPending={!computer?.available} targetError={route.error} retryTarget={route.error ? route.retry : undefined}
+          targetPending={!computer?.available || !!movingTo} targetError={route.error} retryTarget={route.error ? route.retry : undefined}
           running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={trees.some(tree => tree.updatingFiles)}
           runtimeRequests={runtimeRequests?.(chat, requests)} changeCount={chat.files.length} reviewChanges={review => showChanges(review, chat.id)}
           edit={update => updateSession(paneProjectId!, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
@@ -2195,11 +2184,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   /** Top-level chats move to their own window. An imported chat moves once Helios continues it, since resuming it changes the workspace. */
   function chatMovable(chat: Session) {
     return isTauri() && !!persistence && !connecting && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
-      !(chat.importInfo?.continuation === "history-only" && !chat.participantId)
-  }
-  /** Top-level chats with a sent message can move to another computer with their code. The hub checks that the chat is idle. */
-  function chatContinuable(chat: Session) {
-    return Boolean(chatMoves && !connecting && summaryOf(chat).lastTurn) && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
       !(chat.importInfo?.continuation === "history-only" && !chat.participantId)
   }
   const openWorkspaceWindow = useEffectEvent(() => {
@@ -2484,7 +2468,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           return { pinnedChats: [...current.pinnedChats, session.id], chatLifecycle }
         }),
       },
-      continuable: chatContinuable(session),
       onAction: (action, trigger) => chatAction(session.id, action, trigger, project),
     } : undefined}
   />
@@ -2576,7 +2559,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                   setSettingsProjectId(projectKey(project))
                 } else setProjectDialog({ action, projectId: projectKey(project), trigger })
               }}
-              selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} continuable={chatContinuable} markCompleted={markCompleted}
+              selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
               nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences(current => ({ sidebarVisible: !current.sidebarVisible }))}
               canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
           }
@@ -2587,7 +2570,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                 {!hasWorkspace && !splitTabs && homeHeader}
                 {!hasWorkspace && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory
-                  ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ModelMentionCatalog.Provider value={runner?.models ?? noModels}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ModelMentionCatalog.Provider value={runner?.models ?? noModels}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={mainComputer} switchingComputer={!!movingTo || (follow && !mainComputer)} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
@@ -2606,7 +2589,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
-                      chooseComputer={mainDelegation ? undefined : computer => setSelection({ projectId, computer })}
+                      chooseComputer={mainDelegation || movingTo ? undefined : chooseComputer}
                       onCloseSideChat={discardEmptySideChat}
                       scratchpads={scratchpads}
                       onDeleteScratchpad={async id => {
@@ -2759,27 +2742,9 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       }} />
       {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
-      {continueChat && continueOn && chatMoves && !projectDialog && <ContinueOnDialog key={continueOn.id} chat={continueChat}
-        sourceId={runner.chatWorktree?.(continueChat.id)?.computerId ?? runner.lastChatRun?.(continueChat.id)?.hostId ?? "local"}
-        initialDestination={continueOn.destinationId} moves={chatMoves} computers={() => listComputers(continueOn.projectId)} computerName={computerName}
-        models={runner.models ?? []} defaultModel={hostId => continueProject?.agentDefaults?.[hostId]}
-        onSetup={hostId => {
-          // The review starts again on this computer after the checkout dialog closes.
-          setContinueOn({ ...continueOn, destinationId: hostId })
-          setProjectDialog({ action: "folders", projectId: continueOn.projectId, hostId, trigger: continueOn.trigger })
-        }}
-        onDevices={() => { setContinueOn(undefined); openSettings("devices") }}
-        close={() => setContinueOn(undefined)}
-        restoreFocus={() => { if (continueOn.trigger.isConnected) continueOn.trigger.focus(); else mainRef.current?.focus() }} />}
-      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={`${projectDialog.projectId}:${projectDialog.hostId ?? ""}`}
-        project={dialogProject} client={projectFolderClient} initialHostId={projectDialog.hostId} onGitSignIn={id => openSettings("devices", id)}
-        update={folders => {
-          // Adding a folder can make the draft's preferred model eligible on a different computer.
-          if (projectDialog.hostId && projectDialog.projectId === projectId && !chosen && checkoutComputer) {
-            setSelection({ projectId, computer: checkoutComputer })
-          }
-          return saveProjectFolders(projectKey(dialogProject), folders)
-        }} close={() => setProjectDialog(undefined)}
+      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={projectDialog.projectId}
+        project={dialogProject} client={projectFolderClient} onGitSignIn={id => openSettings("devices", id)}
+        update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}
         returnFocus={projectDialog.trigger} />}
       {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}
         update={name => setDesktop(state => editProject(state, projectKey(dialogProject), project => ({ ...project, name })))}

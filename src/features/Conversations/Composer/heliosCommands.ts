@@ -27,7 +27,7 @@ export function heliosMenuCommands({ delegate, compare, device, model, reasoning
     ...model ? [{ name: "model", description: "Switch this chat’s model" }] : [],
     ...reasoning ? [{ name: "reasoning", description: "Switch this chat’s reasoning effort" }] : [],
     ...compare ? [{ name: "compare", description: "Send this prompt to 2–4 models", select: compare }] : [],
-    ...device ? [{ name: "device", description: "Run the next turn on another computer" }] : [],
+    ...device ? [{ name: "device", description: "Switch this chat to another computer" }] : [],
     ...pr ? [{ name: "pr", description: "Commit, push, and create a pull request", select: pr }] : [],
     ...watch ? [{ name: "watch", description: "Wake this chat when its pull request’s CI fails, it conflicts, or someone comments", select: watch }] : [],
   ]

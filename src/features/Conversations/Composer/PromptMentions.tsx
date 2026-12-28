@@ -43,7 +43,8 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   switchModel?: { models: readonly Model[]; current?: string; choose: (modelId: string) => void }
   /** Switches this chat's reasoning effort via `/reasoning`. */
   switchReasoning?: { model: Model; current?: string; choose: (effort?: string) => void }
-  /** Switches the chat's computer; `/device` lists computers to choose. */
+  movesCode?: boolean
+  /** Switches the chat’s computer through `/device`. */
   chooseComputer?: (computer: WorkspaceComputer) => void
 }
 
@@ -104,7 +105,7 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, usage, switchModel, switchReasoning, chooseComputer, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, usage, switchModel, switchReasoning, movesCode, chooseComputer, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
   const accountIdentities = useMemo(() => new Map(usageAccounts?.map(account => [account.id, account.accountKey])), [usageAccounts])
@@ -342,8 +343,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       token: effort ?? "default",
       select: () => { removeSlashCommand(switchReasoningQuery!); switchReasoning.choose(effort) },
     })) : []
-  const deviceOptions: Option[] = deviceTrigger ? matchingDevices.map(device => ({
-    label: device.name, path: "", detail: device.available && device.directory ? "Run the next turn here" : "Unavailable",
+  const deviceOptions: Option[] = deviceTrigger ? matchingDevices.filter(device => device.available && device.id !== currentComputerId).map(device => ({
+    label: device.name, path: "", detail: movesCode ? "Copy commits and edits to a new worktree" : "Run the next turn here",
     icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
     select: () => { change(""); chooseComputer?.(device) },
   })) : []
