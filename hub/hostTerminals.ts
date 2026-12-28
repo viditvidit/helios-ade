@@ -52,7 +52,12 @@ export class HostTerminals {
     const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();if(session.exitCode===undefined){session.exitCode=null;event({type:'exit',code:null})}else for(const wake of [...session.waiters])wake();if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state=? WHERE id=?").run(session.exitCode==null?"ended":"exit:"+session.exitCode,input.sessionId)}
     child.on('error',exit);child.on('close', () => {
       exit()
-      void log?.close().catch(error => console.error("Could not close terminal log", error))
+      void log?.close().then(() => {
+        // Give in-flight terminal reads time to collect the exit. Later attaches replay the saved log.
+        setTimeout(() => {
+          if (this.sessions.get(input.sessionId) === session) this.sessions.delete(input.sessionId)
+        }, 60_000).unref()
+      }).catch(error => console.error("Could not close terminal log", error))
     });return {attached:true}
   }
   exitCode(id: string) { return this.sessions.get(id)?.exitCode }
