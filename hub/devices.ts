@@ -140,7 +140,11 @@ export class Devices {
       }))
     return this.catalog()
   }
-  connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
+  findConnection(id: string): DeviceConnection | undefined {
+    const row = this.store.db.prepare("SELECT data FROM devices WHERE host_id=?").get(id)
+    if (row) return JSON.parse(String(row.data))
+  }
+  connection(id: string) { const device = this.findConnection(id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
   async socket(hostId: string) {
     const device = this.connection(hostId)
     const port = await this.hosts.tunnel(hostId, device.port)

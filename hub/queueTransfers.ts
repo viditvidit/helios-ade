@@ -51,7 +51,13 @@ export class QueueTransfers {
   }
 
   private pending() { return this.queue.rows().filter(row => row.transfer && row.transfer.phase !== "mac") }
-  hosts() { return new Set(this.pending().map(row => row.transfer!.host)) }
+  private activeHosts?: Set<string>
+  queueChanged() { this.activeHosts = undefined }
+  private transferHosts() {
+    return this.activeHosts ??= new Set(this.store.db.prepare(`SELECT DISTINCT t.host FROM queue_transfers t
+      JOIN orchestration_queue q ON q.id=t.id WHERE q.state IN ('waiting','ready','held') AND t.phase<>'mac'`).all().map(row => String(row.host)))
+  }
+  hosts() { return new Set(this.transferHosts()) }
 
   unavailable(host: string) {
     if (this.offline.has(host)) return
@@ -97,13 +103,14 @@ export class QueueTransfers {
       if (previous ? previous.transfer?.phase !== "owned" || previous.transfer.host !== origin.runtimeHostId ||
           previous.checkout !== row.checkout || previous.request.participantId !== row.request.participantId :
           !this.sameRoute(origin, prior) || (prior?.state !== "running" && prior?.state !== "starting")) return false
-      const device = this.devices.catalog().devices.find(device => device.hostId === origin.runtimeHostId)
+      const device = this.devices.findConnection(origin.runtimeHostId)
       if (!device?.deviceQueue || device.status !== "connected" || this.offline.has(device.hostId)) return false
       const token = randomUUID()
       this.store.transaction(() => {
         this.store.db.prepare("INSERT INTO queue_transfers VALUES (?,?,?,'sending')").run(row.id, token, device.hostId)
         this.store.orchestration.append(row.threadId, origin.id, "queue.offered", { id: row.id, token, host: device.hostId })
       })
+      this.queueChanged()
       row.transfer = { token, host: device.hostId, phase: "sending" }
       this.runtime.touch()
     }
@@ -162,6 +169,7 @@ export class QueueTransfers {
           this.store.db.prepare("UPDATE orchestration_queue SET state='held',reason='Confirm the returned message before sending.' WHERE id=?").run(id)
         }
       })
+      this.queueChanged()
       this.retryAt.delete(transfer!.token)
       this.runtime.touch()
     } finally { this.withdrawing.delete(threadId) }
@@ -171,8 +179,8 @@ export class QueueTransfers {
   accept(host: string, update: HubRuntimeView) {
     if (this.offline.delete(host)) this.runtime.touch()
     const incoming = new Map<string, StoredRun>()
-    for (const row of this.pending()) {
-      if (row.transfer!.host !== host) continue
+    if (!this.transferHosts().has(host)) return incoming
+    for (const row of this.queue.rows(host)) {
       const remote = update.queued?.find(item => item.id === row.id)
       if (remote && remote.prompt === row.prompt && (remote.state !== row.state || remote.reason !== row.reason) && row.state !== "held") {
         this.store.db.prepare("UPDATE orchestration_queue SET state=?,reason=? WHERE id=?").run(remote.state, remote.reason ?? null, row.id)

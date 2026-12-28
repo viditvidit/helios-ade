@@ -56,8 +56,10 @@ export class QueuedRuns {
     return [...roots].filter(([, root]) => root === origin).map(([id]) => id)
   }
 
-  rows(): Queued[] {
-    return this.store.db.prepare("SELECT q.*,t.token,t.host,t.phase FROM orchestration_queue q LEFT JOIN queue_transfers t ON t.id=q.id WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
+  rows(transferHost?: string): Queued[] {
+    const filter = transferHost === undefined ? "" : "AND t.host=? AND t.phase<>'mac'"
+    return this.store.db.prepare(`SELECT q.*,t.token,t.host,t.phase FROM orchestration_queue q LEFT JOIN queue_transfers t ON t.id=q.id
+      WHERE state IN ('waiting','ready','held') ${filter} ORDER BY sequence`).all(...(transferHost === undefined ? [] : [transferHost])).map(row => {
       const target = readQueueTarget(row.request)
       const transfer = row.token ? { token: String(row.token), host: String(row.host), phase: row.phase } as Queued["transfer"] : undefined
       return { ...target, transfer, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,

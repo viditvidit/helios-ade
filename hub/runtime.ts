@@ -272,7 +272,7 @@ export class Runtime {
     this.cursorUsageAuth = new CursorUsageAuth(store.hubId)
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
-    this.followUps.onChange = () => this.touch()
+    this.followUps.onChange = () => { this.transfers?.queueChanged(); this.touch() }
     if (process.env.HELIOS_DEVICE === "1") this.deviceQueue = new DeviceQueue(store, this)
     else if (devices) {
       const transfers = this.transfers = new QueueTransfers(store, devices, this, this.followUps)
