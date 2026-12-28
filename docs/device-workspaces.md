@@ -76,11 +76,34 @@ With Workspace auto, Antigravity and Claude Code can work in all registered proj
 
 Ask the selected agent to inspect or edit the related folders. Normal Codex Build turns use native commands, edits, and Git across all registered project folders on their computer. The same account continues its native chat when the working folder changes. Codex uses the project bridge to reach other computers. Bridge edits run in a sandbox on the target computer and require Codex CLI 0.171.0 or later there. The runner uses no model session there. Approvals show the chosen computer and working directory. For branch creation, staging, commits, and pushes on another computer, use a native turn there. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
 
+## Continue a chat on another computer with its code
+
+Choose **Continue on…** in the chat menu or at the bottom of the computer selector to move an idle chat between this computer and a connected device, in either direction. It takes the chat’s unpushed commits and uncommitted edits with it. No push or Git remote is needed.
+
+1. Finish or stop the current response and send or remove queued messages.
+2. Choose the computer. If the project has no checkout there that shares Git history, choose **Set up checkout** first. The review starts again when that dialog closes.
+3. Choose the account and model, then review the missing commits, changed and deleted files, and total size. Clear any untracked file you want to leave behind; all of them start selected.
+4. Select **Continue on** the named computer. You can close the dialog. Progress appears in the title bar’s notices.
+5. Approve the new worktree’s setup if the project has one, then send your next message. It starts a session on the chosen account with this conversation as context.
+
+The chat continues in a new worktree on its own `helios/chat-…` branch, at the commit you were on. Your edits arrive uncommitted and unstaged. The original checkout keeps its branch, index and files, and an original chat worktree stays listed in **Settings → Worktrees**. Continuing back creates another new worktree. It never writes into the folder you started from, so bring the result into your main checkout with Git.
+
+These stay behind: ignored files, `.env` files (examples and templates still move), credential and key files, dependency folders, nested repositories, agent sessions, and edits in the project’s other folders. The review lists the files it holds back.
+
+The review refuses a move when the repository uses submodules or Git LFS, a merge or conflict is unfinished, an unpushed commit contains a credential or `.env` file, more than 5,000 files changed, or the commits and files total more than 100 MB before compression. In those cases commit and push the work, then fetch it on the other computer.
+
+| When a move stops | What happens |
+| --- | --- |
+| The source changed after the review | Nothing is sent. Review it again. |
+| The connection drops while sending | The chat stays on its original computer and nothing is created on the other one. Start again when you are ready. |
+| The connection drops while the worktree is created, or Helios quits then | Helios reads the other computer’s receipt once. If it still cannot tell, the notice offers **Check**. Nothing is sent again automatically. |
+| The device runs an older Helios service | The review stops before anything is sent and asks you to update it in **Settings → Updates**. |
+
 ## Example · Continue a local diagnosis on Linux
 
 Suppose you diagnosed a login bug in a Cursor turn on your Mac and want to fix it using a Linux-owned Codex account. Map the project to Linux, select the Linux computer, and choose its account and model in the same chat. Before sending, check **Runs on** in the composer. The new participant receives the relevant diagnosis and runs tools in the mapped Linux checkout.
 
-If the original turn edited an untracked file on the Mac, that file belongs to the Mac checkout. Bring the required changes to Linux before asking Codex to use them. Your local terminal and Linux terminal each show their own state. Returning to the Mac account in the same chat lets you continue its original native session. [Switching and handoffs](user/agents-and-chats.md#switch-agents-in-the-same-chat)
+If the original turn edited an untracked file on the Mac, that file belongs to the Mac checkout. Use [Continue on…](#continue-a-chat-on-another-computer-with-its-code) to take the edits along, or bring the required changes to Linux another way before asking Codex to use them. Your local terminal and Linux terminal each show their own state. Returning to the Mac account in the same chat lets you continue its original native session. [Switching and handoffs](user/agents-and-chats.md#switch-agents-in-the-same-chat)
 
 ## Quit while a device works
 

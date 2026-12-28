@@ -1,6 +1,6 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
-import { AlertCircleIcon, ArrowDown01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown01Icon, ComputerPhoneSyncIcon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
 import { Fragment, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -26,7 +26,7 @@ function upstreamLabel(status: CheckoutStatus) {
   return undefined
 }
 
-export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup, modelId, trees, onSettings, onCheck }: {
+export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup, onContinue, modelId, trees, onSettings, onCheck }: {
   modelId?: string
   trees: readonly WorkingTree[]
   onSettings: ReadinessSettings
@@ -41,6 +41,8 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   workspaceFor?: WorkspaceRunner["workspaceFor"]
   onSelect: (computer?: WorkspaceComputer) => void
   onSetup?: (hostId: string, trigger: HTMLElement) => void
+  /** Moves the chat and its code to another computer. */
+  onContinue?: (trigger: HTMLElement) => void
 }) {
   const [computers, setComputers] = useState<WorkspaceComputer[]>([])
   const [checking, setChecking] = useState<string>()
@@ -158,6 +160,15 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
           </Fragment>
         })}
       </DropdownMenu.RadioGroup>
+      {onContinue && <DropdownMenu.Item aria-haspopup="dialog" onSelect={() => {
+        const button = trigger.current
+        if (button) requestAnimationFrame(() => onContinue(button))
+      }}>
+        <Icon icon={ComputerPhoneSyncIcon} />
+        <span className="flex min-w-0 flex-col wrap-anywhere"><span>Continue on…</span>
+          <small className="text-muted-foreground in-[[data-highlighted]]:text-inherit">Move this chat and its code to another computer</small>
+        </span>
+      </DropdownMenu.Item>}
       {pending && <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-[length:12px] text-muted-foreground" role="status"><Icon icon={Loading03Icon} className="animate-spin" />Loading computers…</p>}
       {error && <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-[length:12px] text-destructive" role="alert">{error}</p>}
     </WorkspaceMenu></DropdownMenu.Portal>

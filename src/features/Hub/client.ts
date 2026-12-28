@@ -21,6 +21,8 @@ class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
 class HubHttpError extends Error {}
 
+const noMoves: readonly import("@/shared/chatMove").ChatMoveView[] = []
+
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
     (id, action, attemptId) => this.api("/usage/login", { id, action, attemptId }))
@@ -320,6 +322,18 @@ export class HubClient implements WorkspaceRunner {
     },
     judgePrompt: (threadId, groupId) => this.api<{ prompt: string }>("/compare/judge-prompt", { threadId, groupId }),
   }
+  chatMoves: import("@/shared/chatMove").ChatMoveAccess = {
+    views: () => this.runtime.moves ?? noMoves,
+    // Hashing a large checkout over SSH can outlast the usual request limit.
+    review: (threadId, destinationId) => this.api("/chats/move", { action: "review", threadId, destinationId }, AbortSignal.timeout(600_000)),
+    start: (id, modelId, untracked) => this.moveAction({ action: "start", id, modelId, untracked }),
+    check: id => this.moveAction({ action: "check", id }),
+    dismiss: id => this.moveAction({ action: "dismiss", id }),
+  }
+  private async moveAction(input: object) {
+    await this.api("/chats/move", input, AbortSignal.timeout(600_000))
+    await this.refreshRuntime()
+  }
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
   private reconnect?: ReturnType<typeof setTimeout>
@@ -441,7 +455,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }

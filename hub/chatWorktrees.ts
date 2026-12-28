@@ -45,12 +45,13 @@ export class ChatWorktrees {
   /** Adopts a prepared worker worktree (e.g. a kept Compare attempt) as this chat's checkout for follow-ups. */
   adopt(worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) {
     const current = this.get(worktree.threadId)
-    if (current && current.directory !== worktree.directory) {
-      // Keep the displaced checkout's ownership so Settings → Worktrees can still inspect and remove it.
-      const retained = `${worktree.threadId}~replaced-${Date.now()}`
-      this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?)").run(retained, JSON.stringify({ ...current, threadId: retained }))
-    }
+    if (current && current.directory !== worktree.directory) this.retain(current)
     this.save({ ...worktree, state: "ready" })
+  }
+  /** Keeps the ownership of a checkout the chat does not use, so Settings → Worktrees can still inspect and remove it. */
+  retain(worktree: Omit<ChatWorktree, "state">) {
+    const retained = `${worktree.threadId}~replaced-${Date.now()}`
+    this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?)").run(retained, JSON.stringify({ state: "ready", ...worktree, threadId: retained }))
   }
 
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */

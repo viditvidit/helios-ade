@@ -10,6 +10,8 @@ The React renderer composes the desktop shell and owns the workspace UI. [`main.
 
 [Workspace windows](app/useChatWindows.ts) share the same hub and project list. **New Window** in Spotlight opens a fresh workspace. **Move to New Window** opens the same workspace around an existing chat. Each window has its own navigation and saves workspace edits through the main renderer. Closing a window hands its unsent new-chat drafts to the main window, which keeps them in local renderer state; a draft already typed there wins. A chat has one owning window. Opening it elsewhere focuses its owner. Closing the main window hides it while secondary windows still need it for saves.
 
+[Continue on…](app/ContinueOnDialog.tsx) reviews and starts moving a chat with its code to another computer. Each move belongs to the window that owns the chat. When the hub reports it done, [Desktop](app/Desktop.tsx) selects the chosen model, follows the new worktree and dismisses it. Running, failed and unconfirmed moves appear in the title bar notices. [Transfer and recovery](../hub/README.md#continue-on-another-computer)
+
 [Split view](app/useSplitView.ts) stores the secondary chat, side, width ratio, and active pane per window. [Workspace](app/Workspace.tsx) shares the window’s chat, workbench, and terminal layout. The secondary pane reuses [SideChatPane](features/Hub/Chats/SideChatPane.tsx) with its own route and composer. [Sidebar drag previews](app/useSplitChatDrag.tsx) use pointer events and keep the panels at their current sizes until drop.
 
 | Feature | What it owns |
