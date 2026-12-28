@@ -1,3 +1,4 @@
+import { decodeBase64 } from "@/features/Workbench/Files/workspaceBytes"
 import { terminalFolderKey } from "./workspaceAccess"
 import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from '../client'
@@ -29,11 +30,11 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
         const emit = (text: string) => output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode(text)] })
         attaching.set(sessionId, owner)
         try {
-          const { ended } = await client.api<{ ended?: { gap: boolean; bytes: number[]; code: number | null } }>('/devices/terminal/attach', { ...args, ...scope, sessionId, output: undefined })
+          const { ended } = await client.api<{ ended?: { gap: boolean; bytes: string | number[]; code: number | null } }>('/devices/terminal/attach', { ...args, ...scope, sessionId, output: undefined })
           if (attaching.get(sessionId) !== owner) return undefined as T
           if (ended) {
             if (ended.gap) emit("\r\n[Earlier output unavailable]\r\n")
-            output.onmessage({ type: "data", replay: true, bytes: ended.bytes })
+            output.onmessage({ type: "data", replay: true, bytes: typeof ended.bytes === "string" ? decodeBase64(ended.bytes) : ended.bytes })
             output.onmessage({ type: "exit", code: ended.code })
             return undefined as T
           }

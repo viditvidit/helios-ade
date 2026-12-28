@@ -8,14 +8,14 @@ import { terminalLimit, terminalLog } from "./terminalLog.ts"
 import type { Store } from "./store.ts"
 export type AgentTerminalInput = { action: "read"; after?: number } | { action: "write"; bytes: number[] } | { action: "resize"; size: { cols: number; rows: number } }
 type Event = { sequence: number; type: "data" | "exit"; bytes?: number[]; replay?: boolean; code?: number | null }
-type Session = { shell: boolean; owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string>; exitCode?: number | null; waiters: Set<() => void>; statuses: Map<string, (active?: boolean) => void> }
+type Session = { log?: ReturnType<typeof terminalLog>; shell: boolean; owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string>; exitCode?: number | null; waiters: Set<() => void>; statuses: Map<string, (active?: boolean) => void> }
 const validSize=(size?:{cols:number;rows:number})=>size&&[size.cols,size.rows].every(n=>Number.isInteger(n)&&n>0&&n<=500)
 export class HostTerminals {
   private sessions = new Map<string,Session>()
   private store: Store
   environment?: ProjectEnvironment
   constructor(store: Store) { this.store=store;store.db.exec("CREATE TABLE IF NOT EXISTS host_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL,state TEXT NOT NULL)") }
-  async attach(input: {hostId?: string;sessionId: string;directory: string;owner: number;resumeOnly?: boolean;size:{cols:number;rows:number}}, launch?: { argv: string[]; env: NodeJS.ProcessEnv }): Promise<{attached:boolean; ended?: { code: number | null; gap: boolean; bytes: number[] }}> {
+  async attach(input: {hostId?: string;sessionId: string;directory: string;owner: number;resumeOnly?: boolean;size:{cols:number;rows:number}}, launch?: { argv: string[]; env: NodeJS.ProcessEnv }): Promise<{attached:boolean; ended?: { code: number | null; gap: boolean; bytes: string }}> {
     if(!validSize(input.size))throw new Error("Invalid terminal dimensions")
     if(!/^[\w-]{1,120}$/.test(input.sessionId)||!Number.isSafeInteger(input.owner))throw new Error("Invalid terminal identity")
     const location={hostId:"local",directory:await realpath(input.directory)}
@@ -28,7 +28,7 @@ export class HostTerminals {
     if (input.resumeOnly && log && saved?.directory === location.directory) {
       const state = String(saved.state)
       try {
-        return { attached: true, ended: { ...log.read(), code: state.startsWith("exit:") ? Number(state.slice(5)) : null } }
+        return { attached: true, ended: { ...await log.read(), code: state.startsWith("exit:") ? Number(state.slice(5)) : null } }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
       }
@@ -45,12 +45,15 @@ export class HostTerminals {
       launchPipe.on("error", () => child.kill())
       launchPipe.end(JSON.stringify(launch.env))
     }
-    const session:Session={shell:!launch,owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set(),statuses:new Map()};this.sessions.set(input.sessionId,session)
+    const session:Session={log,shell:!launch,owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set(),statuses:new Map()};this.sessions.set(input.sessionId,session)
     let buffered=0;const event=(value:Omit<Event,'sequence'>)=>{if(value.bytes)log?.append(value.bytes);session.events.push({...value,sequence:++session.sequence});buffered+=value.bytes?.length??0;while(buffered>terminalLimit || session.events.length>8192){buffered-=session.events.shift()?.bytes?.length??0};for(const wake of [...session.waiters])wake()}
     createInterface({input:child.stdout}).on('line',line=>{try{const value=JSON.parse(line);if(value.type==='status'){session.statuses.get(value.id)?.(value.error ? undefined : value.active);return}if(value.type==='exit')session.exitCode=value.code;event(value)}catch{child.kill()}})
     child.stderr.resume();child.stdin.on('error',()=>{})
     const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();if(session.exitCode===undefined){session.exitCode=null;event({type:'exit',code:null})}else for(const wake of [...session.waiters])wake();if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state=? WHERE id=?").run(session.exitCode==null?"ended":"exit:"+session.exitCode,input.sessionId)}
-    child.on('error',exit);child.on('close',exit);return {attached:true}
+    child.on('error',exit);child.on('close', () => {
+      exit()
+      void log?.close().catch(error => console.error("Could not close terminal log", error))
+    });return {attached:true}
   }
   exitCode(id: string) { return this.sessions.get(id)?.exitCode }
 
@@ -82,7 +85,8 @@ export class HostTerminals {
     if (input.action.kind === "close") {
       if (s && s.owner !== input.owner) throw new Error("Terminal owner unavailable")
       if (s) await this.stop(s)
-      if (this.sessions.get(input.sessionId) !== s) throw new Error("Terminal ownership changed")
+      await s?.log?.close()
+      if (this.sessions.get(input.sessionId) !== s || (s && s.owner !== input.owner)) throw new Error("Terminal ownership changed")
       if (!/^[\w-]{1,120}$/.test(input.sessionId)) throw new Error("Invalid terminal identity")
       terminalLog(this.store.artifacts, input.sessionId).remove()
       this.store.db.prepare("DELETE FROM host_terminals WHERE id=?").run(input.sessionId)
