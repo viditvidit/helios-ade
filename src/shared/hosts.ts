@@ -5,12 +5,15 @@ export type ComputerReadinessInfo = {
   error?: string
   runtimeUpdate?: import("./devices.js").Device["runtimeUpdate"]
   canRecoverRuntime: boolean
-  accounts?: { id: string; label: string }[]
+  accountIds?: string[]
 }
 export type WorkspaceComputer = { id: string; name: string; directory: string; projectFolder?: string; projectDirectory?: string; projectId?: string; folders?: string[]; kind: "local" | "device"; available: boolean; filesAvailable?: boolean; readiness?: ComputerReadinessInfo }
 export type EditorLocation = { target: string; sshPort?: number; directory: string }
 export type WorkspaceAccess = { id?: string; fileEditing?: boolean; remote(directory: string): boolean; editorLocation?(directory: string): Promise<EditorLocation>; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }
 export type PreviewShare = { id: string; projectId: string; hostId: string; source: "local" | "device"; port: number; receiverPort: number; state: "waiting" | "ready" | "failed"; error?: string; automatic?: boolean }
+
+export const githubSshError = "Could not check GitHub over SSH. Check the device connection and try again."
+export const runtimeSshError = "Could not reach the Helios runtime through SSH."
 
 export type DeviceGithubAuth =
   | { state: "missing" | "signedOut" }

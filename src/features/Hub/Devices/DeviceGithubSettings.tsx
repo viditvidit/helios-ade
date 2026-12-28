@@ -87,7 +87,7 @@ export function useDeviceGithub(client: HubClient, host: Host) {
   return { available, state, status, statusColor, busy, code, browserError, act }
 }
 
-export function DeviceGithubSettings({ github, computerName }: { github: ReturnType<typeof useDeviceGithub>; computerName: string }) {
+export function DeviceGithubSettings({ github, computerName, sharedSshFailure }: { sharedSshFailure: boolean; github: ReturnType<typeof useDeviceGithub>; computerName: string }) {
   const { available, state, status, busy, code, browserError, act } = github
   const [copyStatus, setCopyStatus] = useState<{ code: string; label: string }>()
   const pending = state?.state === 'pending'
@@ -105,7 +105,7 @@ export function DeviceGithubSettings({ github, computerName }: { github: ReturnT
       </div>}
     </div>
     {available && state?.state === 'missing' && <p className="text-xs text-muted-foreground">Install GitHub CLI (`gh`) on {computerName}, then check GitHub again.</p>}
-    {available && state?.state === 'error' && <p role="alert" className="wrap-anywhere text-xs text-destructive">{state.message}</p>}
+    {available && !sharedSshFailure && state?.state === 'error' && <p role="alert" className="wrap-anywhere text-xs text-destructive">{state.message}</p>}
     {available && pending && <div className="space-y-2 text-xs text-muted-foreground">
       <p>{code ? 'Enter this one-time code on GitHub to authorize this device.' : 'Requesting a one-time code…'}</p>
       {code && <div className="flex flex-wrap items-center gap-2">

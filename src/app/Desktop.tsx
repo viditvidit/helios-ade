@@ -2070,7 +2070,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })}
-      active={mainComputer} modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection}
+      modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection}
       onSetup={projectFolderClient && projectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId, hostId, trigger }) : undefined} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
@@ -2125,7 +2125,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
         list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)}
-        active={computer} modelId={chat.modelId ?? source.accountId} trees={trees} onSettings={openSettings}
+        modelId={chat.modelId ?? source.accountId} trees={trees} onSettings={openSettings}
         onCheck={checkConnection && (async id => { await checkConnection(id); route.retry() })}
         onSetup={projectFolderClient && paneProjectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId: paneProjectId, hostId, trigger }) : undefined} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}

@@ -84,9 +84,9 @@ SSH can work while Git access, the device service or an agent account still need
 | SSH works but the service is down or outdated | Offer **Recover runtime** or **Update runtime** as appropriate. Keep available file access usable. |
 | A private origin rejects the device’s Git credentials | Identify the affected device and offer its Git sign-in path. |
 | Files are accessible but the selected agent has no login | Open **Settings → Agents** on that computer. |
-| Account and folder are ready | Show the account and actual working folder. Ask the agent for `hostname` and `pwd` and compare with the terminal. |
+| Account and folder are ready | Show folder names and Git status without account details or full paths. Ask the agent for `hostname` and `pwd` and compare with the terminal. |
 
-Repeat the last check with **Follow active agent** in a worktree. The displayed path should follow the worker. Changing the composer selection must leave active and queued work on their recorded routes.
+Repeat the last check with **Follow active agent** in a worktree. The working directory should match the worker’s worktree. Changing the composer selection must leave active and queued work on their recorded routes.
 
 ## Phase 3 — Improve daily Linux development
 

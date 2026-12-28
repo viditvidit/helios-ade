@@ -11,7 +11,7 @@ import { projectName } from "@/features/Sessions"
 import { DiffCounts, workingTreeTotals, type GitChanges, type WorkingTree } from "@/features/Workbench"
 import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { ComputerReadiness, ComputerReadinessActions, type ReadinessSettings } from "./ComputerReadiness"
+import { ComputerReadinessActions, type ReadinessSettings } from "./ComputerReadiness"
 
 type CheckoutStatus = Pick<GitChanges, "repository" | "branch" | "detached" | "upstream" | "ahead" | "behind" | "total_files" | "totals">
 
@@ -25,8 +25,7 @@ function upstreamLabel(status: CheckoutStatus) {
   return undefined
 }
 
-export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup, active, modelId, trees, onSettings, onCheck }: {
-  active?: WorkspaceComputer
+export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup, modelId, trees, onSettings, onCheck }: {
   modelId?: string
   trees: readonly WorkingTree[]
   onSettings: ReadinessSettings
@@ -106,13 +105,10 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
     <DropdownMenu.Portal><WorkspaceMenu variant="computer" side="top" align="start" sideOffset={5}>
       <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers</DropdownMenu.Label>
       <DropdownMenu.RadioGroup value={selected?.id ?? "follow"} onValueChange={id => onSelect(computers.find(c => c.id === id))}>
-        <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span className="flex min-w-0 flex-col">Follow active agent
-          {canFollow && !selected && active && <small className="wrap-anywhere">{active.name} · {active.directory}</small>}
-        </span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
+        <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
         {computers.map(computer => {
           const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
           const gitError = trees.find(tree => tree.root.computerId === computer.id && isGitAuthError(tree.actionError))?.actionError
-          const current = active?.id === computer.id
           return <Fragment key={computer.id}>
             {!folders.length && computer.available && onSetup ? <DropdownMenu.Item disabled={pending} aria-haspopup="dialog" onSelect={() => {
               const button = trigger.current
@@ -128,7 +124,6 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
               <DeviceIcon computerId={computer.id} />
               <span className="flex min-w-0 flex-col wrap-anywhere"><span>{computer.name}</span>
                 {!computer.available && <small className="truncate">{computer.filesAvailable ? "Runtime unavailable · SSH files only" : "Unavailable"}</small>}
-                <ComputerReadiness computer={computer} modelId={modelId} directory={current && selected ? active.directory : undefined} />
                 {!folders.length ? <small className="truncate">Project not added</small> : (computer.filesAvailable ?? computer.available) && folders.map(folder => {
                   const status = branches[value({ ...computer, projectFolder: folder })]
                   const git = typeof status !== "string" && status?.repository ? status : undefined

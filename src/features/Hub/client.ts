@@ -91,9 +91,9 @@ export class HubClient implements WorkspaceRunner {
         error: check?.error ?? device?.error ?? host?.error,
         runtimeUpdate: device?.runtimeUpdate,
         canRecoverRuntime: Boolean(device && devices.expectedCatalogVersion && !available && device.runtimeUpdate !== "newer"),
-        accounts: this.modelCatalogReady ? this.lastCatalog?.accounts
+        accountIds: this.modelCatalogReady ? this.lastCatalog?.accounts
           .filter(account => (account.hostId ?? "local") === hostId && !account.error && !account.authRequired && modelAccounts.has(account.id))
-          .map(account => ({ id: account.id, label: [account.name, account.identity].filter(Boolean).join(" · ") })) : undefined,
+          .map(account => account.id) : undefined,
       }
       const folders = [...new Set([
         ...(project?.hostId === hostId ? [project.directory] : []),
