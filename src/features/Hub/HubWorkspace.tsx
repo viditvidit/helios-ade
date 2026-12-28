@@ -22,7 +22,7 @@ import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
 import { WorktreeSettings } from "./WorktreeSettings"
-import { SetupRequest } from "./WorktreeSetup"
+import { SetupRequest, WorktreeActivity } from "./WorktreeSetup"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
@@ -93,6 +93,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} refreshDevices={client ? refreshDevices : undefined} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
+    worktreeActivity={client && (owns => <WorktreeActivity view={controls.view} client={client} owns={owns} />)}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
       setups: controls.view.setups?.filter(job => job.threadId === thread.id || job.parent === thread.id),
       setupRow: (id, compact) => {

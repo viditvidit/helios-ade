@@ -212,7 +212,7 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
   </ResizableGroup>
 }
 
-export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], devices, refreshDevices, connecting = false }: {
+export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, refreshDevices, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
@@ -222,6 +222,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   /** Apps and skills shared by every agent, opened from the destination strip. */
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean, project?: Project) => ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
+  worktreeActivity?: (owns: (id: string) => boolean) => ReactNode
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   devices?: DeviceCatalog
   refreshDevices?: () => Promise<void>
@@ -2538,6 +2539,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         event.dataTransfer.dropEffect = "none"
       }
     }}>
+      {worktreeActivity?.(ownsChat)}
       <HomeDestinationStrip
         destination={destination}
         select={openDestination}

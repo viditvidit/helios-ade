@@ -60,7 +60,7 @@ The model catalog loads independently of saved chats. The composer checks model 
 
 ### Worktree setup
 
-New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. Stop, Retry or Skip from the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.
+New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. [WorktreeActivity](WorktreeSetup.tsx) publishes creation and setup progress from the runtime view in the window that owns the chat. It keeps the Stop action available when you switch chats. Approve, retry or skip setup in the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.
 
 ### Retained worktrees
 
