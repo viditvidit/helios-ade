@@ -26,6 +26,8 @@ function packageDevice() {
   return { files, release: createHash('sha256').update(JSON.stringify(files)).digest('hex') }
 }
 
+export class DeviceRequestRejected extends Error {}
+
 export class Devices {
   private store: Store
   private hosts: Hosts
@@ -35,6 +37,7 @@ export class Devices {
   private healthTrackers = new Map<string, DeviceHealthTracker>()
   private healthTimer?: ReturnType<typeof setInterval>
   private pollingHealth = false
+  private nextProbe = new Map<string, number>()
   private bundle?: ReturnType<typeof packageDevice>
   resolveRunThread?: (runId: string) => string | undefined
   constructor(store: Store, hosts: Hosts) {
@@ -79,8 +82,13 @@ export class Devices {
     return [...dirs].slice(0, 64)
   }
   private healthPath(hostId: string) {
-    const dirs = this.registeredDirectories(hostId)
-    return dirs.length ? `/device/health?${new URLSearchParams(dirs.map(directory => ['path', directory])).toString()}` : '/device/health'
+    let path = "/device/health"
+    for (const directory of this.registeredDirectories(hostId)) {
+      const query = new URLSearchParams({ path: directory }).toString()
+      if (path.length + query.length > 8192) continue
+      path += (path.includes("?") ? "&" : "?") + query
+    }
+    return path
   }
   health() {
     const now = Date.now()
@@ -105,7 +113,7 @@ export class Devices {
       headers: { Authorization: `Bearer ${device.token}` },
       signal: AbortSignal.timeout(10_000),
     })
-    if (!response.ok || response.headers.get('X-Helios-Device') !== device.deviceId) return
+    if (!response.ok || response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device health unavailable')
     const health = await response.json() as DeviceHealth
     const receivedAt = Date.now()
     this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), receivedAt))
@@ -116,9 +124,13 @@ export class Devices {
       if (this.pollingHealth) return
       this.pollingHealth = true
       try {
-        const known = new Set(this.hosts.hosts().map(host => host.id))
+        const known = new Set(this.hosts.hosts().filter(host => !host.attention).map(host => host.id))
         const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
-        await Promise.allSettled(targets.map(device => this.probeHealth(device.hostId)))
+        await Promise.all(targets.map(async ({ hostId }) => {
+          if (Date.now() < (this.nextProbe.get(hostId) ?? 0)) return
+          try { await this.probeHealth(hostId); this.nextProbe.delete(hostId) }
+          catch { this.nextProbe.set(hostId, Date.now() + 2 * DEVICE_HEALTH_POLL_MS) }
+        }))
       } finally { this.pollingHealth = false }
     }
     this.healthTimer = setInterval(() => void poll(), DEVICE_HEALTH_POLL_MS)
@@ -183,7 +195,7 @@ export class Devices {
       const data = await response.json() as T & { error?: string; code?: string }
       responded = true
       if (!response.ok && data.code === 'worktree_preparation_rejected') throw new WorktreePreparationRejected(data.error)
-      if (!response.ok) throw new Error(data.error ?? 'Device request failed')
+      if (!response.ok) throw new DeviceRequestRejected(data.error ?? 'Device request failed')
       if (device.status !== "connected") this.save({ ...this.connection(hostId), status: "connected", error: undefined })
       return data
     } catch (error) {
@@ -260,6 +272,7 @@ export class Devices {
       } catch { /* Keep the device's blocker if its terminal paths are unavailable. */ }
     }
     const device = this.connection(hostId)
+    this.nextProbe.delete(hostId)
     const version = health.catalogVersion ?? device.catalog?.version
     const runtimeUpdate = version !== undefined && version > CATALOG_VERSION ? 'newer'
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'

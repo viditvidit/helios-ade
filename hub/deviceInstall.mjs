@@ -34,8 +34,15 @@ async function installService(release) {
     PATH: process.env.PATH, HELIOS_DEVICE: '1', HELIOS_DEVICE_SYSTEMD: '1', HELIOS_DEVICE_RELEASE: input.release,
     HELIOS_DEVICE_CONNECTION: join(root, 'connection.json'), HELIOS_CODEX_BIN: input.codex || '',
   }
+  // Proxy URLs can contain credentials. Keep them out of the unit and its public properties.
+  const envFile = join(root, 'service.env')
+  const settings = Object.entries(process.env)
+    .filter(([key, value]) => /^(?:HTTPS?_PROXY|NO_PROXY|https?_proxy|no_proxy|NODE_EXTRA_CA_CERTS|LANG|LC_[A-Z_]+)$/.test(key) && !/[\r\n]/.test(value))
+    .map(([key, value]) => key + '=' + JSON.stringify(value))
+  await writeFile(envFile + '.next', settings.join('\n') + '\n', { mode: 0o600 })
+  await rename(envFile + '.next', envFile)
   const service = [
-    '[Unit]', 'Description=Helios device runtime', '[Service]', 'Type=simple', 'UMask=0077',
+    '[Unit]', 'Description=Helios device runtime', '[Service]', 'Type=simple', 'EnvironmentFile=' + envFile.replaceAll('%', '%%'),
     ...Object.entries(env).map(([key, value]) => 'Environment=' + quote(key + '=' + value)),
     'UnsetEnvironment=HELIOS_SSH_PASSWORD OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN',
     'ExecStart=' + args.map(value => quote(value).replaceAll('$', () => '$$')).join(' '), 'Restart=on-failure', 'RestartSec=5',

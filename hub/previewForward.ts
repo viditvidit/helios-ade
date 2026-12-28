@@ -70,7 +70,9 @@ export class PreviewForward {
       const exited = () => {
         clearTimeout(timer)
         if (this.child === child) { this.child = undefined; this.port = undefined }
-        reject(/bind .*: (Address already in use|Permission denied)/i.test(stderr) ? new UnavailableLocalPort() : new Error("Could not forward this port through SSH. Check the connection and retry."))
+        const bindFailed = /bind .*: (Address already in use|Permission denied)/i.test(stderr) ||
+          (ssh.shared && /Master refused forwarding request: Port forwarding failed/i.test(stderr))
+        reject(bindFailed ? new UnavailableLocalPort() : new Error("Could not forward this port through SSH. Check the connection and retry."))
       }
       child.once("error", exited)
       child.once("close", exited)

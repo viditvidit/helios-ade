@@ -1,5 +1,5 @@
 import { readdir, readFile, realpath, stat, statfs } from "node:fs/promises"
-import { availableParallelism, cpus, loadavg } from "node:os"
+import * as os from "node:os"
 import { posix } from "node:path"
 import { isMemoryLow, areDisksAlmostFull, isLoadOverloaded } from "../src/shared/deviceWarnings.ts"
 import type {
@@ -114,30 +114,22 @@ async function readMemory(): Promise<DeviceMemoryReading | undefined> {
   const cgroupText = await readText("/proc/self/cgroup")
   if (cgroupText) {
     const { v2, v1Memory } = parseCgroupPaths(cgroupText)
-    if (v2 !== undefined) {
-      for (const dir of cgroupHierarchyDirs("/sys/fs/cgroup", v2)) {
-        const limit = parseInteger(await readText(`${dir}/memory.max`))
+    const path = v2 ?? v1Memory
+    if (path !== undefined) {
+      const modern = v2 !== undefined
+      const root = modern ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory"
+      const limitFile = modern ? "memory.max" : "memory.limit_in_bytes"
+      const usageFile = modern ? "memory.current" : "memory.usage_in_bytes"
+      const inactiveKeys = modern ? ["inactive_file"] : ["total_inactive_file", "inactive_file"]
+      for (const dir of cgroupHierarchyDirs(root, path)) {
+        const limit = parseInteger(await readText(`${dir}/${limitFile}`))
         if (!limit || limit <= 0 || limit >= host.totalBytes) continue
-        const current = parseInteger(await readText(`${dir}/memory.current`))
-        if (current === undefined) continue
-        const inactiveFile = parseCgroupStat(await readText(`${dir}/memory.stat`), ["inactive_file"])
-        const used = Math.max(0, current - Math.min(current, inactiveFile))
-        const cgroupAvail = Math.max(0, limit - used)
-        totalBytes = Math.min(totalBytes, limit)
-        availableBytes = Math.min(availableBytes, cgroupAvail)
-        cgroupLimited = true
-      }
-    } else if (v1Memory !== undefined) {
-      for (const dir of cgroupHierarchyDirs("/sys/fs/cgroup/memory", v1Memory)) {
-        const limit = parseInteger(await readText(`${dir}/memory.limit_in_bytes`))
-        if (!limit || limit <= 0 || limit >= host.totalBytes) continue
-        const usage = parseInteger(await readText(`${dir}/memory.usage_in_bytes`))
+        const usage = parseInteger(await readText(`${dir}/${usageFile}`))
         if (usage === undefined) continue
-        const inactiveFile = parseCgroupStat(await readText(`${dir}/memory.stat`), ["total_inactive_file", "inactive_file"])
-        const used = Math.max(0, usage - Math.min(usage, inactiveFile))
-        const cgroupAvail = Math.max(0, limit - used)
+        const inactive = parseCgroupStat(await readText(`${dir}/memory.stat`), inactiveKeys)
+        const used = Math.max(0, usage - inactive)
         totalBytes = Math.min(totalBytes, limit)
-        availableBytes = Math.min(availableBytes, cgroupAvail)
+        availableBytes = Math.min(availableBytes, Math.max(0, limit - used))
         cgroupLimited = true
       }
     }
@@ -212,8 +204,8 @@ async function readDisks(checkoutPaths: readonly string[], dataDirectory: string
 
 function readLoad(): DeviceLoadReading | undefined {
   if (process.platform !== "linux") return undefined
-  const parsed = loadavg()
-  const count = typeof availableParallelism === "function" ? availableParallelism() : cpus().length
+  const parsed = os.loadavg()
+  const count = os.availableParallelism?.() ?? os.cpus().length
   if (!count || count <= 0 || !parsed.every(Number.isFinite)) return undefined
   return { load1: parsed[0], load5: parsed[1], load15: parsed[2], cpus: count }
 }

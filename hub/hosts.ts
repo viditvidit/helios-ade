@@ -123,7 +123,8 @@ export class Hosts {
     // A saved password never goes to an address whose identity is unverified.
     return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async releaseProbe=>{
       if(address){
-        await this.verifyMove(next)
+        const paired = await this.verifyMove(next)
+        if (!paired && this.host(host.id).passwordSaved) this.password(host.id, "")
         for(const [key,tunnel] of this.tunnels)if(key.startsWith(host.id+":")){tunnel.close();this.tunnels.delete(key)}
         this.persist({...this.host(host.id),target:next.target,sshPort:next.sshPort})
         this.signIns.drop(host)
@@ -143,12 +144,13 @@ export class Hosts {
     const row=this.store.db.prepare("SELECT data FROM devices WHERE host_id=?").get(host.id)
     if(!row){
       if(this.ownsWorkspaces(host.id)||this.ownsImports(host.id))throw new Error("Connect this device’s agents at its current address first, so Helios can recognize it at a new one.")
-      return
+      return false
     }
     const reply=await this.remoteReply<string|null>(host,{command:"deviceIdentity",coordinatorId:this.store.hubId})
     if("error" in reply)throw new Error(reply.error)
     if(!reply.result)throw new Error("Could not read a Helios device at this address. The original address is unchanged. Check that its device service is running.")
     if(reply.result!==(JSON.parse(String(row.data)) as { deviceId: string }).deviceId)throw new Error("This address belongs to a different device. The original address is unchanged.")
+    return true
   }
   private ownsImports(id: string) { return Boolean(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id)) }
   save(input: HostInput) {

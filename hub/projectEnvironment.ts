@@ -66,12 +66,11 @@ export class ProjectEnvironment {
   async values(directory: string): Promise<Record<string, string>> {
     if (!this.store.db.prepare("SELECT 1 FROM project_environment LIMIT 1").get()) return {}
     const project = await this.project(directory)
-    const entries: [string, string][] = []
-    for (const { name, storage } of this.rows(project)) {
+    const entries = await Promise.all(this.rows(project).map(async ({ name, storage }) => {
       const value = storage === "file" ? await readFile(this.file(project, name), "utf8") : await this.vault.readAsync(`${project}:${name}`)
       if (value === undefined) throw new Error(`The saved value for ${name} is missing. Set it again in project settings.`)
-      entries.push([name, value])
-    }
+      return [name, value] as const
+    }))
     return Object.fromEntries(entries)
   }
 }

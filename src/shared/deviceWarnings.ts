@@ -151,22 +151,13 @@ export function evaluateDeviceHealth(
   tracker: DeviceHealthTracker | undefined,
   now: number,
 ): DeviceHealthSnapshot {
-  if (!tracker?.reading || tracker.receivedAt === undefined) {
-    return { freshness: "missing", receivedAt: tracker?.receivedAt, warnings: [] }
-  }
-  const stale = now - tracker.receivedAt > DEVICE_READING_STALE_MS
   const warnings: DeviceWarning[] = []
   for (const kind of DEVICE_WARNING_ORDER) {
-    const streak = tracker.streaks[kind]
+    const streak = tracker?.streaks[kind]
     if (!streak?.active) continue
-    warnings.push({ kind, label: DEVICE_WARNING_LABELS[kind], since: streak.since, stale })
+    warnings.push({ kind, label: DEVICE_WARNING_LABELS[kind], since: streak.since, stale: false })
   }
-  return {
-    freshness: stale ? "stale" : "current",
-    receivedAt: tracker.receivedAt,
-    reading: tracker.reading,
-    warnings,
-  }
+  return evaluateHealthSnapshot({ freshness: "current", receivedAt: tracker?.receivedAt, reading: tracker?.reading, warnings }, now)
 }
 
 /** Re-evaluates staleness against the client's current clock so an old reading is never shown as current. */
