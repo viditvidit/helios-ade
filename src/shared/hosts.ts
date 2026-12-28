@@ -14,8 +14,19 @@ export type ComputerReadinessInfo = {
   accountIds?: string[]
 }
 export type WorkspaceComputer = { id: string; name: string; directory: string; projectFolder?: string; projectDirectory?: string; projectId?: string; folders?: string[]; kind: "local" | "device"; available: boolean; filesAvailable?: boolean; readiness?: ComputerReadinessInfo }
+export type UploadFile = { path: string; file: File }
+/** Moves files between this computer and a device checkout. Only device workspaces have it. */
+export type FileTransfers = {
+  /** Paths that already exist in the folder. */
+  existing(directory: string, folder: string, files: UploadFile[]): Promise<string[]>
+  upload(id: string, directory: string, folder: string, files: UploadFile[], replace: boolean): Promise<void>
+  /** Saves to this computer's Downloads folder. */
+  download(id: string, directory: string, path: string): Promise<{ name: string; skipped: number }>
+  progress(id: string): Promise<{ done?: number; total?: number }>
+  cancel(id: string): Promise<void>
+}
 export type EditorLocation = { target: string; sshPort?: number; directory: string }
-export type WorkspaceAccess = { id?: string; fileEditing?: boolean; remote(directory: string): boolean; editorLocation?(directory: string): Promise<EditorLocation>; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }
+export type WorkspaceAccess = { id?: string; fileEditing?: boolean; remote(directory: string): boolean; editorLocation?(directory: string): Promise<EditorLocation>; transfers?: FileTransfers; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }
 export type PreviewShare = { id: string; projectId: string; hostId: string; source: "local" | "device"; port: number; receiverPort: number; state: "waiting" | "ready" | "failed"; error?: string; automatic?: boolean }
 
 export const githubSshError = "Could not check GitHub over SSH. Check the device connection and try again."

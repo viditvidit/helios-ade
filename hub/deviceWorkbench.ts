@@ -4,6 +4,8 @@ import type { Devices } from './devices.ts'
 import type { Hosts } from './hosts.ts'
 import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
+import { DeviceTransfers } from './deviceTransfers.ts'
+import type { Readable } from 'node:stream'
 
 type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string; projectId?: string }
 export class DeviceWorkbench {
@@ -11,8 +13,10 @@ export class DeviceWorkbench {
   private runtime: Runtime
   private devices: Devices
   private hosts: Hosts
+  readonly transfers: DeviceTransfers
   constructor(store: Store, runtime: Runtime, devices: Devices, hosts: Hosts) {
     this.store = store; this.runtime = runtime; this.devices = devices; this.hosts = hosts
+    this.transfers = new DeviceTransfers(hosts)
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
   private target(input: Scope, readOnly = false) {
@@ -66,6 +70,19 @@ export class DeviceWorkbench {
     return this.hosts.at(location, input, () => {
       if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile work on this checkout before changing Git state')
     })
+  }
+  upload(input: Scope & { id: string; directory: string; path: string; replace?: boolean; check?: boolean }, body: Readable) {
+    const location = this.target(input)
+    if (input.directory !== location.directory) throw new Error('Open Files on its original checkout before uploading.')
+    if (input.check) return this.transfers.check(location, input.path, body)
+    return this.transfers.upload(location, { id: input.id, path: input.path, replace: input.replace === true }, body, () => {
+      if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Wait for work on this checkout to finish before uploading.')
+    })
+  }
+  download(input: Scope & { id: string; directory: string; path: string }) {
+    const location = this.target(input, true)
+    if (input.directory !== location.directory) throw new Error('Open Files on its original checkout before downloading.')
+    return this.transfers.download(location, input)
   }
   /** The SSH destination and real checkout path for opening a device file in a desktop editor. */
   editor(input: Scope) {

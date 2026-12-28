@@ -252,7 +252,8 @@ export class Hosts {
     if ((input.action as { kind?: string } | undefined)?.kind === "prContext") return gitOutcome(await call())
     return this.write({ hostId: "local", directory: checkout }, request, call, () => check(checkout))
   }
-  private async write(location: { hostId: string; directory: string }, input: { id?: string },
+  /** Runs a workspace change under its checkout lock and keeps a receipt until its outcome is known. */
+  async write(location: { hostId: string; directory: string }, input: { id?: string },
     call: () => Promise<GitReply>, check?: () => void) {
     const id = input.id
     if (typeof id !== 'string' || !/^[-\w]{1,120}$/.test(id)) throw new Error("Missing operation identity")

@@ -13,6 +13,13 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
     remote: () => true,
     label: () => client.hosts.hosts.find(h => h.id === hostId)?.name ?? 'Device unavailable',
     preview: url => client.api('/devices/preview', { ...scope, url }),
+    transfers: {
+      existing: (directory, path, files) => client.upload<string[]>({ ...scope, directory, path }, files, true),
+      upload: async (id, directory, path, files, replace) => { await client.upload({ ...scope, id, directory, path, replace }, files) },
+      download: (id, directory, path) => client.api('/devices/download', { ...scope, id, directory, path }, null),
+      progress: id => client.api('/devices/transfer', { id }),
+      cancel: async id => { await client.api('/devices/transfer', { id, cancel: true }) },
+    },
     editorLocation: directory => client.api('/devices/editor', { ...scope, directory }),
     async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
       const sessionId = command.startsWith("terminal_") ? (args.pinned ? String(args.sessionId) : await terminalId(args.sessionId)) : ""

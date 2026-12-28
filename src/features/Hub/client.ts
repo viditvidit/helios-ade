@@ -4,7 +4,7 @@ import { accountDevice } from "@/shared/devices"
 import { delegatedResponseInProgress, delegationWait } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
-import type { ComputerReadinessInfo, HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { ComputerReadinessInfo, HostCatalog, UploadFile, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { RunStream, type WireRuntime } from "@/shared/runDelta"
@@ -330,11 +330,17 @@ export class HubClient implements WorkspaceRunner {
   private queueRemovalRevision = 0
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
+  /** Streams files from disk to a device checkout. The first line of the body lists them. */
+  upload<T>(input: Record<string, unknown>, files: UploadFile[], check = false): Promise<T> {
+    const manifest = JSON.stringify({ files: files.map(({ path, file }) => ({ path, size: file.size })) }) + "\n"
+    return this.api("/devices/upload?input=" + encodeURIComponent(JSON.stringify({ ...input, check })),
+      new Blob([manifest, ...(check ? [] : files.map(({ file }) => file))]), check ? undefined : null)
+  }
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
     const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal,
+      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), signal,
     })
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
