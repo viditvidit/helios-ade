@@ -100,6 +100,10 @@ export class HostTerminals {
     return [...this.sessions.values()].flatMap(session => !session.ended && session.process.pid
       ? [{ pid: session.process.pid, directory: session.directory, terminal: true }] : [])
   }
+  terminalProcesses() {
+    return [...this.sessions].flatMap(([sessionId, session]) => !session.ended && session.process.pid
+      ? [{ sessionId, pid: session.process.pid, directory: session.directory }] : [])
+  }
 
   openTerminals() {
     return [...this.sessions].flatMap(([sessionId, session]) => session.ended ? [] : [{ sessionId, directory: session.directory }])

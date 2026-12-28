@@ -471,6 +471,10 @@ export class Runtime {
         pid: run.runtimePid!, directory, runId: run.id,
       })) : [])
   }
+  activeProcesses() {
+    return [...this.runs.values()].flatMap(run => activeRun(run.state) && run.runtimePid
+      ? [{ runId: run.id, pid: run.runtimePid, directory: run.executionDirectory ?? run.request.directory }] : [])
+  }
 
   view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,

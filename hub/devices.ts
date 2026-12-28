@@ -10,6 +10,13 @@ import { WorktreePreparationRejected } from './gitWorktree.ts'
 import { quote, remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount, isTerminalUpdateBlocker } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection, DeviceHealth, OpenDeviceTerminal } from '../src/shared/devices.ts'
+import {
+  DEVICE_HEALTH_POLL_MS,
+  evaluateDeviceHealth,
+  recordDeviceReading,
+  type DeviceHealthTracker,
+  type DeviceResources,
+} from '../src/shared/deviceWarnings.ts'
 import { CodexUpdates } from './codexUpdates.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
@@ -25,7 +32,11 @@ export class Devices {
   private codex = new CodexUpdates()
   private failures = new Map<string, string>()
   private connecting = new Map<string, Promise<DeviceCatalog>>()
+  private healthTrackers = new Map<string, DeviceHealthTracker>()
+  private healthTimer?: ReturnType<typeof setInterval>
+  private pollingHealth = false
   private bundle?: ReturnType<typeof packageDevice>
+  resolveRunThread?: (runId: string) => string | undefined
   constructor(store: Store, hosts: Hosts) {
     this.store = store; this.hosts = hosts
     store.db.exec('CREATE TABLE IF NOT EXISTS devices(host_id TEXT PRIMARY KEY,data TEXT NOT NULL)')
@@ -33,12 +44,14 @@ export class Devices {
   private connections(): DeviceConnection[] { return this.store.db.prepare('SELECT data FROM devices').all().map(r => JSON.parse(String(r.data))) }
   private save(device: DeviceConnection) { this.store.db.prepare('INSERT INTO devices VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET data=excluded.data').run(device.hostId, JSON.stringify(device)) }
   catalog(): DeviceCatalog {
+    const now = Date.now()
     const devices = this.connections().map(({ token: _token, port: _port, catalog, ...device }) => {
       const version = catalog?.version
       const runtimeUpdate = version === undefined || version === CATALOG_VERSION ? device.runtimeUpdate
         : version > CATALOG_VERSION ? 'newer' as const : 'available' as const
       const detection = device.detection && { ...device.detection, codexUpdate: this.codex.available(device.detection.codexVersion) }
-      return { ...device, detection, catalogVersion: version, runtimeUpdate }
+      const health = evaluateDeviceHealth(this.healthTrackers.get(device.hostId), now)
+      return { ...device, detection, catalogVersion: version, runtimeUpdate, health }
     })
     const checks: NonNullable<DeviceCatalog['checks']> = []
     for (const host of this.hosts.hosts()) {
@@ -52,6 +65,65 @@ export class Devices {
     await Promise.all([this.check(), this.codex.check()])
     return this.catalog()
   }
+  private registeredDirectories(hostId: string): string[] {
+    const dirs = new Set<string>()
+    for (const row of this.store.db.prepare("SELECT host_id,directory,folders FROM projects WHERE COALESCE(registration,'added')='added'").all()) {
+      if (row.host_id === hostId && typeof row.directory === 'string') dirs.add(row.directory)
+      for (const folder of JSON.parse(String(row.folders ?? '[]')) as { hostId?: string; directory?: string }[]) {
+        if (folder.hostId === hostId && typeof folder.directory === 'string') dirs.add(folder.directory)
+      }
+    }
+    for (const row of this.store.db.prepare('SELECT directory FROM device_workspaces WHERE host_id=?').all(hostId)) {
+      if (typeof row.directory === 'string') dirs.add(row.directory)
+    }
+    return [...dirs].slice(0, 64)
+  }
+  private healthPath(hostId: string) {
+    const dirs = this.registeredDirectories(hostId)
+    return dirs.length ? `/device/health?${new URLSearchParams(dirs.map(directory => ['path', directory])).toString()}` : '/device/health'
+  }
+  private enrichResources(resources?: DeviceResources): DeviceResources | undefined {
+    if (!resources) return undefined
+    if (!resources.processes?.length || !this.resolveRunThread) return resources
+    return {
+      ...resources,
+      processes: resources.processes.map(item => item.kind === 'run'
+        ? { ...item, threadId: item.threadId ?? this.resolveRunThread?.(item.id) }
+        : item),
+    }
+  }
+  /** Background health check that never marks a device unavailable, so warnings cannot block work. */
+  private async probeHealth(hostId: string) {
+    const device = this.connections().find(d => d.hostId === hostId)
+    if (!device || device.status !== 'connected') return
+    const port = await this.hosts.tunnel(hostId, device.port)
+    const response = await fetch(`http://127.0.0.1:${port}${this.healthPath(hostId)}`, {
+      headers: { Authorization: `Bearer ${device.token}` },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok || response.headers.get('X-Helios-Device') !== device.deviceId) return
+    const health = await response.json() as DeviceHealth
+    const receivedAt = Date.now()
+    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health.resources), receivedAt))
+  }
+  startHealthPolling() {
+    if (this.healthTimer) return
+    const poll = async () => {
+      if (this.pollingHealth) return
+      this.pollingHealth = true
+      try {
+        const known = new Set(this.hosts.hosts().map(host => host.id))
+        const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
+        await Promise.allSettled(targets.map(device => this.probeHealth(device.hostId)))
+      } finally { this.pollingHealth = false }
+    }
+    this.healthTimer = setInterval(() => void poll(), DEVICE_HEALTH_POLL_MS)
+    this.healthTimer.unref()
+  }
+  stopHealthPolling() {
+    clearInterval(this.healthTimer)
+    this.healthTimer = undefined
+  }
   async check(hostId?: string) {
     const known = new Set(this.hosts.hosts().map(host => host.id))
     // Let an in-flight handshake or update settle so callers act on the device's real state.
@@ -59,7 +131,7 @@ export class Devices {
     await Promise.allSettled(this.connections().filter(device => (!hostId || device.hostId === hostId) && known.has(device.hostId) && !this.connecting.has(device.hostId))
       .map(async device => {
         try {
-          const health = await this.call<DeviceHealth>(device.hostId, '/device/health')
+          const health = await this.call<DeviceHealth>(device.hostId, this.healthPath(device.hostId))
           await this.recordHealth(device.hostId, health)
           this.failures.delete(device.hostId)
         } catch (error) {
@@ -177,6 +249,7 @@ export class Devices {
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
+    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health.resources), Date.now()))
     this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
