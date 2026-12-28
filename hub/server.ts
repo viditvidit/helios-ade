@@ -1,6 +1,6 @@
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { createReadStream, writeFileSync, renameSync } from "node:fs"
+import { createReadStream, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
@@ -59,6 +59,12 @@ import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
 const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
+const autoStart = process.env.HELIOS_DEVICE_SYSTEMD === "1"
+if (autoStart) {
+  const connection = JSON.parse(readFileSync(process.env.HELIOS_DEVICE_CONNECTION!, "utf8"))
+  process.env.HELIOS_HUB_TOKEN = connection.token
+  process.env.HELIOS_HUB_PORT = String(connection.port)
+}
 const token = process.env.HELIOS_HUB_TOKEN
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
@@ -268,7 +274,7 @@ const server = createServer(async (request, response) => {
         ...deviceTerminals.terminalProcesses().map(item => ({ kind: "terminal" as const, id: item.sessionId, pid: item.pid, directory: item.directory })),
       ]
       const resources = await collectDeviceResources({ checkoutPaths, dataDirectory: directory, owners }).catch(() => undefined)
-      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0, ...(resources ? { resources } : {}) }
+      result = { ...update, autoStart, deviceQueue: !!runtime.deviceQueue, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0, ...(resources ? { resources } : {}) }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
@@ -346,7 +352,7 @@ const server = createServer(async (request, response) => {
       return
     } else if (request.method === "POST" && url.pathname === "/devices/upload") {
       result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -427,14 +433,21 @@ const server = createServer(async (request, response) => {
           case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
           case "/device/terminal/read": result = await deviceTerminals.read(input.sessionId, input.owner, input.after, Number(input.wait ?? 0)); break
           case "/device/terminal/status": result = await deviceTerminals.status(input.sessionId, input.owner); break
-          case "/device/terminal/close-all": await deviceTerminals.closeAll(); result = {}; break
-          case "/devices/terminal/close-all": result = await deviceWorkbench.closeAll(); break
+          case "/devices/terminal/stop":
+            await devices.call(input.hostId, "/device/terminal/control", { sessionId: input.sessionId, owner: input.owner, id: input.sessionId, action: { kind: "stop" } })
+            result = await devices.check(input.hostId)
+            break
           case "/device/terminal/control": await deviceTerminals.control(input); result = {}; break
           case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
           case "/skills": result = await runtime.skills(input); break
           case "/device/skills":
             if (process.env.HELIOS_DEVICE !== "1") throw new Error("Skill lookup is available on a connected device")
             result = (await runtime.skillCatalog(input.accountId, input.directory, true)).map(({ name, description }) => ({ name, description }))
+            break
+          case "/device/queue":
+          case "/device/queue/withdraw":
+            if (!runtime.deviceQueue) throw new Error("Only paired devices can receive queued messages")
+            result = url.pathname === "/device/queue" ? runtime.deviceQueue.receive(input) : runtime.deviceQueue.withdraw(input.receipts)
             break
           case "/device/runs": result = await deviceService.admit(input); break
           case "/device/control": result = await deviceService.control(input); break

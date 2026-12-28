@@ -7,7 +7,7 @@ import type { Store } from "./store.ts"
 import type { ChatAttachment } from "../src/shared/chatAttachments.ts"
 
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
-type Queued = QueuedRun & QueueTarget & { afterRunId: string }
+export type Queued = QueuedRun & QueueTarget & { afterRunId: string; transfer?: import("./queueTransfers.ts").Transfer }
 
 function readQueueTarget(value: unknown): QueueTarget {
   const target = JSON.parse(String(value)) as QueueTarget
@@ -41,9 +41,12 @@ export class QueuedRuns {
   /** Called after the queue changes, so clients see it without asking. */
   onChange: () => void = () => {}
   private store: Store
+  route?: (row: Queued, rows: Queued[]) => boolean
+  describe?: (row: Queued) => Partial<QueuedRun>
   private responseRoots: (threadId: string) => Map<string, string>
   constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
     this.store = store
+    store.db.exec("CREATE TABLE IF NOT EXISTS queue_transfers(id TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,host TEXT NOT NULL,phase TEXT NOT NULL)")
     this.responseRoots = responseRoots
   }
 
@@ -53,10 +56,11 @@ export class QueuedRuns {
     return [...roots].filter(([, root]) => root === origin).map(([id]) => id)
   }
 
-  private rows(): Queued[] {
-    return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
+  rows(): Queued[] {
+    return this.store.db.prepare("SELECT q.*,t.token,t.host,t.phase FROM orchestration_queue q LEFT JOIN queue_transfers t ON t.id=q.id WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
       const target = readQueueTarget(row.request)
-      return { ...target, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
+      const transfer = row.token ? { token: String(row.token), host: String(row.host), phase: row.phase } as Queued["transfer"] : undefined
+      return { ...target, transfer, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
         state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
     })
   }
@@ -75,7 +79,7 @@ export class QueuedRuns {
     return rows.map(row => {
       const { id, threadId, prompt, state, reason } = row
       const run = active.get(threadId)
-      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, ...this.describe?.(row), steerRunId: canSteerInto(row, run) ? run?.id : undefined }
     })
   }
 
@@ -136,7 +140,7 @@ export class QueuedRuns {
   prepareSteer(id: string, run?: StoredRun) {
     const row = this.rows().find(row => row.id === id)
     if (!row && run?.turn.steers?.some(steer => steer.id === id)) return
-    if (!row || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
+    if (!row || (row.transfer && row.transfer.phase !== "mac") || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
     return { prompt: row.prompt, attachments: row.request.attachments, consume: () => this.remove(row, "steered") }
   }
 
@@ -145,6 +149,7 @@ export class QueuedRuns {
     this.transaction(() => {
       const row = this.rows().find(row => row.id === id)
       if (!row) throw new Error("This follow-up is no longer queued")
+      if (row.transfer && row.transfer.phase !== "mac") throw new Error("Wait for this message to return from its device.")
       if (action === "resume") {
         if (row.state !== "held") throw new Error("Only a held follow-up can be resumed")
         this.set(row, "ready")
@@ -174,6 +179,7 @@ export class QueuedRuns {
     }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return
+    if (row.transfer && row.transfer.phase !== "mac" && (!run.dispatched || run.runtimeHostId !== row.transfer.host)) throw new Error("This message belongs to its device")
     if (JSON.stringify(row.request) !== JSON.stringify(run.request)) throw new Error("Run identity belongs to a queued follow-up")
     this.set(row, "dispatched")
   }
@@ -181,7 +187,7 @@ export class QueuedRuns {
   tick(runs: Map<string, StoredRun>, start: (queued: Queued) => void) {
     const rows = this.rows()
     for (const row of rows) {
-      if (row.state === "held") continue
+      if (this.route?.(row, rows) || row.state === "held") continue
       const previous = runs.get(row.afterRunId)
       if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) {
         this.wait(row, row.state)

@@ -286,27 +286,6 @@ impl Terminals {
     }
 }
 
-/// Asks the hub to end the shells it opened on connected devices. Best effort: a hub that is
-/// not running has nothing to close.
-pub fn close_device_terminals(port: u16, token: &str) {
-    use std::{
-        io::{Read, Write},
-        net::{SocketAddr, TcpStream},
-        time::Duration,
-    };
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
-        return;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(9)));
-    let request = format!(
-        "POST /devices/terminal/close-all HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-    );
-    if stream.write_all(request.as_bytes()).is_ok() {
-        let _ = stream.read_to_end(&mut Vec::new());
-    }
-}
-
 /// Values saved in project settings for this folder. A shell still opens when the hub is not running.
 #[cfg(unix)]
 fn project_environment(

@@ -35,6 +35,9 @@ async function seedState(source: string, target: string) {
   try {
     seeded.exec("PRAGMA journal_mode=DELETE")
     const tables = new Set(seeded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name))
+    // A copied coordinator must never take back or resume messages that belong to the packaged hub's device.
+    if (tables.has("queue_transfers")) seeded.exec(`DELETE FROM orchestration_queue WHERE state IN ('waiting','ready','held')
+      AND id IN (SELECT id FROM queue_transfers WHERE phase<>'mac')`)
     if (tables.has("orchestration_queue")) seeded.prepare("UPDATE orchestration_queue SET state='held',reason=? WHERE state IN ('waiting','ready')").run(held)
     if (tables.has("delegations")) seeded.prepare("UPDATE delegations SET data=json_set(data,'$.continuation','held','$.continuationError',?) WHERE json_extract(data,'$.continuation')='ready'").run(held)
   } finally { seeded.close() }

@@ -42,6 +42,12 @@ To use either folder as its own project, choose **Open project** and select just
 
 New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
 
+## After a Linux restart
+
+Helios enables a systemd user service and login lingering for the SSH user where supported. The service starts at boot without a login. Update an existing device under **Settings → Updates** to migrate its detached runtime. If systemd or lingering is unavailable, the device card warns that the service will stay down after reboot. Use **Check connection** to start it again.
+
+A Linux restart ends terminal jobs and interrupts active turns. Inspect uncertain work before reconciling it. Helios does not resend those prompts. For service diagnostics, run `systemctl --user list-units 'helios-device-*' --all` and `journalctl --user -u <unit>` as the SSH user.
+
 ## Sign in to GitHub on a device
 
 In **Settings → Devices**, select an icon for **This computer** or expand a remote device to choose its icon. The sidebar and workspace use that choice on this desktop.
@@ -60,7 +66,7 @@ When a paired Linux device stays short of memory, disk or processor time for a m
 
 Select a computer to use the chat’s last valid checkout there, or the project’s default checkout for a new chat. **Follow active agent** uses the recorded working checkout, including an isolated worktree. Changes shows files from every registered folder on the selected computer. Search or refresh all folders together. Each diff and stage action uses the file’s own checkout. The Git menu asks which repository to use when several are available.
 
-The working checkout supplies previews and the first shell. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock. Each chat remembers its tabs, selected shell and dock visibility across desktop restarts. Hiding the dock leaves shell jobs running. Quitting Helios and closing a terminal tab end the shell and its jobs. After a relaunch, a saved tab offers **Restart**. In a multi-folder project, an empty terminal dock lists the folders to open. If the computer or runtime restarted and the shell ended, choose **Restart** to open a new one. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
+The working checkout supplies previews and the first shell. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock. Each chat remembers its tabs, selected shell and dock visibility across desktop restarts. Hiding the dock leaves shell jobs running. Quitting Helios ends Mac shells and leaves Linux shells running. Reopening a saved device tab reattaches to its shell and shows recent output. The device saves up to 1 MiB per shell and marks gaps in the replay. An ended shell shows its exit status when known and offers **Restart**. Closing a tab ends its shell and jobs. To stop a shell whose tab is missing, open **Settings → Devices**, expand the computer and select **Stop** beside its terminal. In a multi-folder project, an empty terminal dock lists the folders to open. If the computer or runtime restarted and the shell ended, choose **Restart** to open a new one. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
 
 A new side chat starts with its parent’s computer. Use the side chat’s composer dock to choose a computer for its follow-ups independently. Chats in the same project can run together on a shared checkout or on different computers. Each running chat keeps the computer and folder recorded when its turn started. When Helios reports an incompatible device service, open **Settings → Updates** and choose **Update runtime** under that computer.
 
@@ -75,6 +81,12 @@ Ask the selected agent to inspect or edit the related folders. Normal Codex Buil
 Suppose you diagnosed a login bug in a Cursor turn on your Mac and want to fix it using a Linux-owned Codex account. Map the project to Linux, select the Linux computer, and choose its account and model in the same chat. Before sending, check **Runs on** in the composer. The new participant receives the relevant diagnosis and runs tools in the mapped Linux checkout.
 
 If the original turn edited an untracked file on the Mac, that file belongs to the Mac checkout. Bring the required changes to Linux before asking Codex to use them. Your local terminal and Linux terminal each show their own state. Returning to the Mac account in the same chat lets you continue its original native session. [Switching and handoffs](user/agents-and-chats.md#switch-agents-in-the-same-chat)
+
+## Quit while a device works
+
+Queue a follow-up in the same chat on the same Linux account and checkout. Wait for **Queued on device** before quitting the Mac app. Linux sends the message once the preceding turn succeeds, with the model, permissions and attachments you selected. **Confirming device handover** means the Mac is still checking ownership. Reconnect to confirm the outcome without sending another copy.
+
+Stop or failure holds the next message for **Resume**. An uncertain outcome waits for verification. Edit, Delete and Steer first withdraw the message from Linux and are unavailable while disconnected. The Mac still handles approvals, delegated results, shared project references and PR watches. Keep it open for messages labeled **Waiting on Mac** and for devices without the queue update.
 
 ## When a device goes offline
 
@@ -99,7 +111,7 @@ Before checking execution, create a project from a single SSH folder and a separ
 4. **Verify worker isolation.** Give a worker a small edit, then use **Follow active agent** to inspect its worktree. The mapped main checkout should stay unchanged until you review and integrate the result. Integration requires a clean, compatible base; a divergent checkout should be rejected rather than overwritten.
 5. **Verify reconnect.** During a harmless remote task, temporarily disconnect the network and restore it. Expect a disconnected/uncertain state followed by reconciliation of the original run. Do not resubmit the prompt to recover it. The terminal may report a gap if older output is unavailable; input must not be replayed. Confirm there is only one run/result for the original submission.
 6. **Verify unavailable-device behavior.** Select a mapped device that becomes unreachable and refresh Files/Changes. Expect an error for that device, never local files presented under its name. The selector should continue to identify the selected computer.
-7. **Verify queued work.** During a long Linux turn, queue “Report the working directory once.” Disconnect until the device shows unavailable. Reconnect without resending. After the device confirms success, expect one follow-up on its saved route. Repeat with **Stop** and confirm the follow-up stays held.
+7. **Verify queued work.** During a long Linux turn, queue “Report the working directory once.” Wait for **Queued on device**, quit Helios and let the Linux turn finish. Reopen without resending. After the device confirms success, expect one follow-up on its saved route. Repeat with **Stop** and confirm the follow-up stays held.
 8. **Verify device setup.** Choose a new device under **Add computer or folder**. Confirm the default checkout and verify the linked folder is the repository root. Try editing the link to a destination containing an unrelated repository. Expect an error and the original link to remain. Compare the selector with `git status -sb` in each checkout. An unchanged, up-to-date branch shows only its name and folder.
 9. **Verify persistence.** Restart Helios. The chat and folders should remain. An SSH-only project should reopen on its registered computer, and an offline device should be shown as unavailable.
 

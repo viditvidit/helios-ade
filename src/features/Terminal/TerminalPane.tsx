@@ -337,7 +337,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         fit.fit()
         if (attachment || !mayAttach(sessionId)) return
         const { resumeOnly, previousOwner } = attachmentState()
-        if (!previousOwner) record({ owner: id })
+        if (!previousOwner || (!resumeOnly && tab.root.computerId !== "local")) record({ owner: id, attached: true })
         attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
           .then(() => {
             record({ owner: id, attached: true, unavailable: exited || undefined })
@@ -346,7 +346,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
             if (!exited) {
               setStatus("")
               const { command } = attachmentState()
-              if (command) {
+              if (command && !resumeOnly) {
                 // Clear at dispatch. A disposed attachment leaves the command pending, and an uncertain write is never replayed.
                 record({ command: undefined })
                 void control(sessionId, id, { kind: "write", bytes: Array.from(encoder.encode(command + "\r")) }).catch(report)

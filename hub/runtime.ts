@@ -1,3 +1,4 @@
+import { deviceBoot } from "./deviceBoot.ts"
 import { customAcpConfig, publicAcpConfig, storedAcpConfig } from "./acpAccount.ts"
 import { acpAuthMethods } from "./acpAuth.ts"
 import { discoverAcpAgents } from "./acpDiscovery.ts"
@@ -24,6 +25,8 @@ import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { providerRuns } from "./providerRuns.ts"
+import { DeviceQueue, resultsNeeded } from "./deviceQueue.ts"
+import { QueueTransfers } from "./queueTransfers.ts"
 import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
 import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
@@ -213,6 +216,8 @@ export class Runtime {
   private shuttingDown = false
   private removing = new Set<string>()
   private followUps: QueuedRuns
+  readonly deviceQueue?: DeviceQueue
+  private transfers?: QueueTransfers
   private queueTimer: ReturnType<typeof setInterval>
   private logins = new Map<string, { timer: ReturnType<typeof setTimeout>; loginId?: string; close?: () => void; ended?: boolean }>()
   private processes = new Map<string, Promise<Codex>>()
@@ -265,6 +270,18 @@ export class Runtime {
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
     this.followUps.onChange = () => this.touch()
+    if (process.env.HELIOS_DEVICE === "1") this.deviceQueue = new DeviceQueue(store, this)
+    else if (devices) {
+      const transfers = this.transfers = new QueueTransfers(store, devices, this, this.followUps)
+      this.followUps.route = (row, rows) => transfers.route(row, rows)
+      this.followUps.describe = row => {
+        const status = transfers.describe(row)
+        if (!status.unavailable && row.request.computerId !== "local" && [...this.approvals.values()].some(item => item.threadId === row.threadId)) {
+          return { reason: "Waiting on Mac · approval" }
+        }
+        return status
+      }
+    }
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
@@ -280,6 +297,7 @@ export class Runtime {
     store.orchestration.flushStreams = threadId => {
       for (const run of this.streamFlush.keys()) if (!threadId || run.threadId === threadId) this.flushStream(run)
     }
+    const boot = deviceBoot(store)
     const previousByThread = new Map<string, StoredRun>()
     const membersByThread = new Map<string, Participant[]>()
     for (const run of store.orchestration.loadRuns()) {
@@ -307,7 +325,11 @@ export class Runtime {
       if (run.dispatched) previousByThread.set(run.threadId, run)
       this.rememberRun(run)
       if (activeRun(run.state)) {
-        if (run.state !== "uncertain") {
+        if (boot?.changed && !run.runtimeHostId && !run.acpOutcome) {
+          run.state = "interrupted"
+          run.turn.stopped = true
+          run.turn.error = "The Linux device restarted. The turn was interrupted and was not replayed."
+        } else if (run.state !== "uncertain") {
           run.state = run.dispatched ? "uncertain" : "failed"
           run.turn.error = run.dispatched ? "The hub restarted while the agent was working. Its outcome is unverified." : "The hub restarted before dispatching the turn."
         }
@@ -316,6 +338,7 @@ export class Runtime {
         this.persist(run)
       }
     }
+    boot?.record()
     const recorded = (id: string) => this.runs.has(id)
     for (const [threadId, runs] of this.runsByThread) {
       const member = membersByThread.get(threadId)?.[0]
@@ -348,6 +371,11 @@ export class Runtime {
       try {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
+          if ((this.deviceQueue || request.computerId !== "local") && [...this.approvals.values()].some(item => item.threadId === queued.threadId)) throw new AdmissionBusyError("Waiting on Mac · approval")
+          if (this.deviceQueue?.owns(queued.id)) {
+            if (this.deviceQueue.needsResults(queued)) throw new AdmissionBusyError(resultsNeeded)
+            return this.deviceQueue.start(queued)
+          }
           const delegation = this.delegationBarrier(request.threadId, queued.afterRunId)
           if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work.")
           if (delegation === "held" && queued.state === "waiting") throw new Error("The preceding delegated work needs attention.")
@@ -1361,6 +1389,7 @@ export class Runtime {
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
     if (!continuationOf && !resumeOf && !deviceChat) {
+      if (this.transfers?.reserved(input.threadId)) throw new AdmissionBusyError("Wait for the device queue or add another follow-up.")
       const delegation = this.delegationBarrier(input.threadId)
       if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
       if (delegation === "held") throw new Error("Reconcile the uncertain delegated task before starting another turn.")
@@ -2376,16 +2405,22 @@ export class Runtime {
       }, input.attachments)
     }
     this.clearAsyncQuestions(run.threadId, "superseded")
+    if (this.transfers && run.runtimeHostId) {
+      const rows = this.followUps.rows()
+      const row = rows.find(item => item.id === input.id)
+      if (row) this.transfers.route(row, rows)
+    }
     return this.view()
   }
-  changeFollowUp(input: QueuedRunAction) {
+  async changeFollowUp(input: QueuedRunAction) {
     if (!input || typeof input.id !== "string" || !["resume", "discard", "edit", "steer"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
+    await this.transfers?.takeBack(input.id)
     if (input.action === "steer") {
       const queued = this.followUps.prepareSteer(input.id, this.runs.get(input.runId))
       if (!queued) return this.view()
       return this.steer({ id: input.id, runId: input.runId, prompt: queued.prompt, attachments: queued.attachments }, queued.consume)
     }
-    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
     this.followUps.change(input)
     return this.view()
   }
@@ -2454,7 +2489,11 @@ export class Runtime {
     run.turn.stopped = undefined
     return true
   }
-  deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
+  deviceHosts() {
+    const hosts = this.transfers?.hosts() ?? new Set<string>()
+    for (const run of this.runs.values()) if (run.runtimeHostId && run.dispatched && activeRun(run.state)) hosts.add(run.runtimeHostId)
+    return hosts
+  }
   /** The newest device cursor that still replays every run this hub believes is unfinished there, even if the device settled it earlier. */
   deviceCursor(hostId: string, after: number) {
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
@@ -2463,6 +2502,7 @@ export class Runtime {
     return after
   }
   deviceUnavailable(hostId: string, error: unknown) {
+    this.transfers?.unavailable(hostId)
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
       if (run.state === "uncertain" && run.turn.error === message) continue
@@ -2470,13 +2510,14 @@ export class Runtime {
     }
   }
   acceptDevice(hostId: string, update: HubRuntimeView) {
+    const received = this.transfers?.accept(hostId, update)
     const affected = new Set<string>()
     const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
       staleApprovals.add(id)
     }
     for (const approval of update.approvals) {
-      const run = this.runs.get(approval.runId)
+      const run = this.runs.get(approval.runId) ?? received?.get(approval.runId)
       if (run?.runtimeHostId !== hostId) continue
       const id = `${hostId}:${approval.id}`
       if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
@@ -2491,7 +2532,7 @@ export class Runtime {
       this.approvals.delete(id)
     }
     for (const incoming of update.runs) {
-      const run = this.runs.get(incoming.id)
+      const run = this.runs.get(incoming.id) ?? received?.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
       // A reconnect can repeat a device cursor after the coordinator marked the run uncertain.
       const previous = incoming.sequence === run.deviceSequence ? { ...run, context: run.context && { ...run.context } } : undefined
@@ -2527,6 +2568,7 @@ export class Runtime {
         }
       }
       this.persist(run)
+      if (received?.has(run.id)) this.rememberRun(run)
       affected.delete(run.id)
     }
     for (const id of affected) {

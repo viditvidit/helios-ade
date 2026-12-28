@@ -252,7 +252,7 @@ export class Devices {
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
     this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health.resources), Date.now()))
-    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, canStopForUpdate: health.canStopForUpdate })
+    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, deviceQueue: health.deviceQueue === true, autoStart: health.autoStart === true, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
   private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {

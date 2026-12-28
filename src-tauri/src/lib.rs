@@ -156,15 +156,8 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
                 let _ = set_keep_awake(false);
-                // Quitting ends every shell and the jobs running in it, on this computer and on devices.
-                let hub = app.state::<managed_hub::ManagedHub>();
-                let devices = hub.endpoint(app).map(|(port, token)| {
-                    std::thread::spawn(move || terminal::close_device_terminals(port, &token))
-                });
                 app.state::<terminal::Terminals>().shutdown();
-                if let Some(devices) = devices {
-                    let _ = devices.join();
-                }
+                let hub = app.state::<managed_hub::ManagedHub>();
                 hub.stop();
             }
         });
