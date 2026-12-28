@@ -27,7 +27,7 @@ export function ProjectPlugins({ client, projectId }: { client: HubClient; proje
     return () => controller.abort()
   }, [client, projectId])
 
-  async function save(change: Partial<Enabled> | { defaultApp: string; defaultConnectionId: string }) {
+  async function save(change: { connectionIds: string[] } | { pluginKey: string; enabled: boolean } | { defaultApp: string; defaultConnectionId: string }) {
     setBusy(true); setError("")
     try { setEnabled(await client.api<Enabled>("/apps/project", { projectId, ...change })) }
     catch (cause) { setError(message(cause)) } finally { setBusy(false) }
@@ -93,7 +93,7 @@ export function ProjectPlugins({ client, projectId }: { client: HubClient; proje
               <span className="block truncate text-xs text-muted-foreground">{plugin.source} · {plugin.skills.map(skill => `/${skill.name}`).join(" ")}</span>
             </label>
             <Switch id={id} disabled={busy || !enabled} checked={enabled?.pluginKeys.includes(plugin.key) ?? false}
-              onCheckedChange={on => void save({ pluginKeys: toggle(enabled!.pluginKeys, plugin.key, on) })} />
+              onCheckedChange={on => void save({ pluginKey: plugin.key, enabled: on })} />
           </li>
         })}
       </ul>}

@@ -542,12 +542,17 @@ const server = createServer(async (request, response) => {
             const id = projectId(input.projectId)
             if (input.connectionIds !== undefined) appConnections().setProjectConnections(id, input.connectionIds)
             if (input.pluginKeys !== undefined) pluginSkills().setProjectPlugins(id, input.pluginKeys)
+            if (input.pluginKey !== undefined) {
+              if (typeof input.enabled !== "boolean") throw new Error("Choose whether to enable the plugin.")
+              pluginSkills().setProjectPlugins(id, [input.pluginKey], input.enabled ? "enable" : "disable")
+            }
             if (input.defaultApp !== undefined) appConnections().setProjectDefault(id, input.defaultApp, input.defaultConnectionId ?? null)
             result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
             break
           }
           case "/plugins/sources":
-            result = input.action === "add" ? await pluginSkills().add(input.url) : input.action === "refresh" ? await pluginSkills().refresh(input.id)
+            result = input.action === "add" ? await pluginSkills().add(input.url, input.projectId === undefined ? undefined : projectId(input.projectId))
+              : input.action === "refresh" ? await pluginSkills().refresh(input.id)
               : input.action === "remove" ? pluginSkills().remove(input.id) : (() => { throw new Error("Unknown plugin source action") })()
             break
           case "/scratchpads":

@@ -83,7 +83,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
 
-  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
+  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
