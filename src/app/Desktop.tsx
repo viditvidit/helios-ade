@@ -53,6 +53,8 @@ import { chatHoverGitQueries } from "./Sidebar/chatGitQueries"
 import { useShortcutPullRequests } from "./useShortcutPullRequests"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
+import { DeviceWarningsProvider, type WarningChatTarget, type WarningTerminalTarget } from "@/features/Hub/Devices/DeviceWarnings"
+import type { DeviceCatalog } from "@/shared/devices"
 import { SplitChatTab } from "./SplitChatHeader"
 import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane, type SplitSide } from "./useSplitView"
 import { useSplitChatDrag } from "./useSplitChatDrag"
@@ -209,7 +211,7 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
   </ResizableGroup>
 }
 
-export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], devices, refreshDevices, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
@@ -220,6 +222,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean, project?: Project) => ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
+  devices?: DeviceCatalog
+  refreshDevices?: () => Promise<void>
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
@@ -602,7 +606,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     ? scratchpadsProjectId
     : projectId ?? (registeredProjects[0] ? projectKey(registeredProjects[0]) : undefined)
   const scratchpadsProject = registeredProjects.find(item => projectKey(item) === effectiveScratchpadsProjectId)
-  const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
+  const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal, remove: removeTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
   const terminal = Boolean(terminalTabs?.visible)
   const inheritedWorkspace = useWorkspaceAccess()
@@ -2449,8 +2453,59 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       : <Button size="xs" variant="ghost" onClick={closeSplit}>Close split</Button>}
   </div>
 
+  function resolveWarningChat(threadId: string): WarningChatTarget | undefined {
+    for (const owner of desktop.projects) {
+      const chat = owner.sessions.find(item => item.id === threadId && chatVisible(item))
+      if (!chat) continue
+      const ownerId = projectKey(owner)
+      return {
+        title: chat.title || "New session",
+        project: projectName(owner),
+        active: running.has(chat.id) || inflight.current.has(chat.id),
+        open: () => { void selectSession(chat.id, owner) },
+        stop: async () => {
+          if (chat.queued) updateSession(ownerId, chat.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
+          const turnId = chat.turns.at(-1)?.id
+          if (turnId) setSessionPause(turnId, true)
+          if (runner?.stop && (chat.participantId || chat.importInfo?.continuation !== "history-only")) {
+            try { await runner.stop(chat.id) }
+            catch (error) { if (turnId) setSessionPause(turnId, false); throw error }
+          } else inflight.current.get(chat.id)?.abort()
+        },
+      }
+    }
+    return undefined
+  }
+
+  function resolveWarningTerminal(sessionId: string): WarningTerminalTarget | undefined {
+    for (const owner of desktop.projects) {
+      const id = projectKey(owner)
+      const draft = desktop.newDrafts?.[id]
+      const chats = owner.sessions.filter(chat => chatVisible(chat))
+      for (const chat of draft ? [...chats, draft] : chats) {
+        const shell = (chatTerminals[chat.id]?.shells ?? []).find(item => item.id === sessionId && item.owner)
+        if (!shell) continue
+        return {
+          label: `${projectName(owner)} · ${chat.title || "New session"}`,
+          open: () => {
+            revealTerminal(chat.id, shell.id)
+            if (chat === draft) {
+              setDesktop(state => ({ ...state, projectId: id, draftProjectId: id }))
+              closeSettings()
+            } else void selectSession(chat.id, owner)
+          },
+          stop: async () => {
+            await closeShell(shell, checkoutAccess(runner, shell.root, owner.directory, id))
+            removeTerminal(chat.id, shell.id)
+          },
+        }
+      }
+    }
+    return undefined
+  }
+
   return (
-    <LiveTurns.Provider value={live}><ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
+    <LiveTurns.Provider value={live}><ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><DeviceWarningsProvider devices={devices} refreshDevices={refreshDevices} computerName={computerName} resolveChat={resolveWarningChat} resolveTerminal={resolveWarningTerminal} openWorktrees={() => openSettings("worktrees")}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -2738,6 +2793,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           </form>
         </DialogContent>
       </Dialog>
-    </div></WorkspaceAccessContext.Provider></ChatHistoryContext.Provider></LiveTurns.Provider>
+    </div></DeviceWarningsProvider></WorkspaceAccessContext.Provider></ChatHistoryContext.Provider></LiveTurns.Provider>
   )
 }

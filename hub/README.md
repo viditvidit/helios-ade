@@ -236,7 +236,7 @@ Explicit port watches let users choose a receiving port in either direction. A l
 | [`replyMedia.ts`](replyMedia.ts) | Images and videos agents attach to replies, and their copy from a device. |
 | [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
-| [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
+| [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts), [`deviceResources.ts`](deviceResources.ts) | SSH connections, device packaging, device access, and Linux `/device/health` resource readings. |
 | [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | GitHub items and PR pulses through the checkout computer’s GitHub CLI login, with conditional (`ETag`) reads. A renamed or transferred repository’s redirect is followed once, only within `api.github.com`. |
 | [`prWatch.ts`](prWatch.ts) | PR watches: polls a watched PR and queues a follow-up on the chat when it needs attention. |
 | [`appConnections.ts`](appConnections.ts), [`composio.ts`](composio.ts), [`appActions.ts`](appActions.ts) | App accounts, project enablement, catalog, and app action receipts through Composio. |
@@ -245,6 +245,12 @@ Explicit port watches let users choose a receiving port in either direction. A l
 Each turn carries the desktop's **Visual replies** setting as `visualReplies`. With **Prefer visuals**, a new native session receives the full component guide and a note to lead explanations, architecture, flows, comparisons, status, metrics, and next steps with an `openui-lang` fence (or a `mermaid` fence for branching diagrams) without waiting to be asked; later turns get a short reminder because the guide stays in native history. **When asked** adds a one-line pointer, and **Off** adds nothing. Queued follow-ups inherit the originating turn's setting, and a delegated run inherits its parent turn's setting. The context bridge's `helios_ui_guide` tool returns the generated core guide from [`generativeUi.ts`](generativeUi.ts) locally, without a hub request, or an on-demand section (`interactive` for filters or `mockups` for static HTML and SVG previews) when called with `section`. The guide is generated from the renderer's schemas, so hub and device packages need no OpenUI runtime. Workspace auto approves it with the other bridge reads.
 
 Use `npm run check:hub` for the hub's TypeScript check. When moving hub modules, also check the remote import manifest, its compiled entry path, script URLs, and the context bridge subprocess path. These references are used by packaged code.
+
+### Device resource readings and warnings
+
+On Linux devices, `GET /device/health` includes an optional `resources` reading collected by [`deviceResources.ts`](deviceResources.ts) using Node built-ins and `/proc`: available memory (respecting cgroup v2 or v1 memory limits on the service when set), free space on the filesystems holding registered checkouts (passed via `?path=`) and Helios data, load average relative to processor count, the reading timestamp, and process-tree RSS totals for active Helios runs and open terminals. Older device runtimes omit `resources` and keep working with missing readings marked unknown.
+
+The coordinating hub polls connected devices every 30 seconds in the background without marking a slow or unreachable device unavailable, so warnings never block sending or switch computers. [`deviceWarnings.ts`](../src/shared/deviceWarnings.ts) raises **Low on memory**, **Disk almost full**, or **Overloaded** only after a sustained breach (at least three consecutive readings spanning 60 seconds without a stale gap), marks readings older than 2 minutes as old, and scopes hidden warnings to their episode so a hidden warning returns if the condition clears and recurs.
 
 ### Worktree setup
 

@@ -4,6 +4,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import type { DeviceCatalog } from "@/shared/devices"
 import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
 import { DeviceAgentSettings } from "./DeviceAgentSettings"
+import { DeviceWarnings } from "./DeviceWarnings"
 import { useEffect, useRef, useState } from "react"
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
@@ -36,7 +37,8 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
   const working=pending.startsWith(`${host.id}:`)
   const status=working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
   return <Collapsible ref={rowRef} open={open} onOpenChange={setOpen} className="min-w-0">
-    <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
+    <div className="flex items-center gap-2">
+    <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-left">
       <DeviceIcon computerId={host.id} kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span>
         {(!open || device?.runtimeUpdate === 'available') && <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -47,6 +49,8 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
       {working&&<Spinner />}<Badge variant={!working && (host.status === 'unavailable' || device?.status === 'unavailable') ? 'error' : 'neutral'}>{status}</Badge>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
+    <DeviceWarnings hostId={host.id} computerName={host.name} layout="inline" className="mr-3 shrink-0" />
+    </div>
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 text-sm"><span>Device icon</span><DeviceIconPicker computerId={host.id} name={host.name} /></div>

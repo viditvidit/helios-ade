@@ -12,6 +12,7 @@ import { DiffCounts, workingTreeTotals, type GitChanges, type WorkingTree } from
 import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ComputerReadinessActions, type ReadinessSettings } from "./ComputerReadiness"
+import { DeviceWarnings } from "@/features/Hub/Devices/DeviceWarnings"
 
 type CheckoutStatus = Pick<GitChanges, "repository" | "branch" | "detached" | "upstream" | "ahead" | "behind" | "total_files" | "totals">
 
@@ -96,7 +97,8 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
     } finally { setChecking(undefined) }
   }
   const selectedLabel = selected?.name ?? label
-  return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
+  return <span className="inline-flex min-w-0 items-center gap-1">
+  <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
       <Button ref={trigger} data-workspace-picker="computer" variant="ghost" size="sm" className="h-[26px] min-w-0 max-w-[180px] flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Computer: ${selectedLabel}${unavailable ? ", unavailable" : ""}`}>
         {unavailable ? <Icon icon={AlertCircleIcon} /> : <DeviceIcon computerId={computerId} />}<span className="truncate">{selectedLabel}</span><Icon icon={ArrowDown01Icon} size={14} />
@@ -150,6 +152,7 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
               </span>
               <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>}
+            {!pending && computer.kind === "device" && <DeviceWarnings hostId={computer.id} computerName={computer.name} layout="menu" />}
             {!pending && <ComputerReadinessActions computer={computer} modelId={modelId} gitError={computer.kind === "device" ? gitError : undefined}
               checking={checking === computer.id} onCheck={onCheck && (() => void checkConnection(computer.id))} onSettings={onSettings} />}
           </Fragment>
@@ -159,4 +162,6 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
       {error && <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-[length:12px] text-destructive" role="alert">{error}</p>}
     </WorkspaceMenu></DropdownMenu.Portal>
   </DropdownMenu.Root>
+  {computerId && computerId !== "local" && <DeviceWarnings hostId={computerId} computerName={selectedLabel} layout="inline" />}
+  </span>
 }
