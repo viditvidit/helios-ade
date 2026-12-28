@@ -24,7 +24,7 @@ function upstreamLabel(status: CheckoutStatus) {
   return undefined
 }
 
-export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect }: {
+export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup }: {
   projectId: string
   label: string
   computerId?: string
@@ -34,12 +34,14 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   list?: (projectId: string) => Promise<WorkspaceComputer[]>
   workspaceFor?: WorkspaceRunner["workspaceFor"]
   onSelect: (computer?: WorkspaceComputer) => void
+  onSetup?: (hostId: string, trigger: HTMLElement) => void
 }) {
   const [computers, setComputers] = useState<WorkspaceComputer[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const [branches, setBranches] = useState<Record<string, CheckoutStatus | string>>({})
   const request = useRef(0)
+  const trigger = useRef<HTMLButtonElement>(null)
   const value = (computer: WorkspaceComputer) => JSON.stringify([computer.id, computer.projectFolder])
   async function refresh(open: boolean) {
     if (!open) return
@@ -79,7 +81,7 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   const selectedLabel = selected?.name ?? label
   return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
-      <Button data-workspace-picker="computer" variant="ghost" size="sm" className="h-[26px] min-w-0 max-w-[180px] flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Computer: ${selectedLabel}${unavailable ? ", unavailable" : ""}`}>
+      <Button ref={trigger} data-workspace-picker="computer" variant="ghost" size="sm" className="h-[26px] min-w-0 max-w-[180px] flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Computer: ${selectedLabel}${unavailable ? ", unavailable" : ""}`}>
         {unavailable ? <Icon icon={AlertCircleIcon} /> : <DeviceIcon computerId={computerId} />}<span className="truncate">{selectedLabel}</span><Icon icon={ArrowDown01Icon} size={14} />
       </Button>
     </DropdownMenu.Trigger>
@@ -89,6 +91,18 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
         <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
         {computers.map(computer => {
           const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
+          if (!folders.length && computer.available && onSetup) {
+            return <DropdownMenu.Item key={computer.id} disabled={pending} aria-haspopup="dialog" onSelect={() => {
+              const button = trigger.current
+              if (button) requestAnimationFrame(() => onSetup(computer.id, button))
+            }}>
+              <DeviceIcon computerId={computer.id} />
+              <span className="flex min-w-0 flex-1 flex-col wrap-anywhere"><span>{computer.name}</span>
+                <small className="truncate text-muted-foreground in-[[data-highlighted]]:text-inherit">Project not added</small>
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground in-[[data-highlighted]]:text-inherit">{computer.kind === "local" ? "Add" : "Set up"}</span>
+            </DropdownMenu.Item>
+          }
           return <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending || !folders.length}>
             <DeviceIcon computerId={computer.id} />
             <span className="flex min-w-0 flex-col wrap-anywhere"><span>{computer.name}</span>

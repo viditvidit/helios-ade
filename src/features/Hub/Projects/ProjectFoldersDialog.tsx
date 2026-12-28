@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { repositoryName, validRepositoryAddress } from "@/shared/projectClone"
+import { projectCopyExclusions, repositoryName, validRepositoryAddress } from "@/shared/projectClone"
 import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
@@ -45,6 +45,7 @@ export function CreateProjectDialog(props: DialogProps & { projects: Project[]; 
 export function ProjectFoldersDialog({ project, update, ...props }: DialogProps & {
   project: Project
   editing?: ProjectFolder
+  initialHostId?: string
   update: (folders: ProjectFolder[]) => void | Promise<void>
 }) {
   return <FolderDialog {...props} project={project} submit={async folders => {
@@ -54,15 +55,16 @@ export function ProjectFoldersDialog({ project, update, ...props }: DialogProps 
   }} />
 }
 
-function FolderDialog({ project, projects = [], editing, client, submit, close, returnFocus }: DialogProps & {
+function FolderDialog({ project, projects = [], editing, initialHostId, client, submit, close, returnFocus }: DialogProps & {
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
+  initialHostId?: string
   submit: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void>
 }) {
   const id = project ? projectKey(project) : ""
   const [catalog, setCatalog] = useState<Awaited<ReturnType<ProjectFolderClient["folderCatalog"]>>>()
-  const [hostId, setHostId] = useState(editing?.hostId ?? "local")
+  const [hostId, setHostId] = useState(editing?.hostId ?? initialHostId ?? "local")
   const [folders, setFolders] = useState<ProjectFolder[]>([])
   const [remoteFolder, setRemoteFolder] = useState<ProjectFolder>()
   const [removedRemote, setRemovedRemote] = useState<ProjectFolder>()
@@ -196,7 +198,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
             if (currentRemote) setFolders(current => editing ? [currentRemote] : [...current, currentRemote])
             setRemoteFolder(undefined); setRemovedRemote(undefined); setHostId(id); setSetup(undefined); setAllowCopy(false); setDestination(""); setError("")
           }}>
-            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue placeholder={!catalog && !catalogError ? "Loading computers…" : undefined} /></SelectTrigger>
             <SelectContent>
               {computers.map(row => <SelectItem key={row.id} value={row.id} disabled={!row.available}>
                 {row.name}{!row.available && " · Unavailable"}
@@ -240,6 +242,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
               <input type="checkbox" checked={allowCopy} disabled={busy} onChange={event => setAllowCopy(event.target.checked)} />
               Copy local files if the source has no Git origin
             </label>
+            <p className="text-xs text-muted-foreground wrap-anywhere">A one-time copy has no Git history and excludes {projectCopyExclusions.join(", ")}.</p>
           </div> : hostId !== "local" && client && computer?.available &&
             <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
               busy={busy} onFolderChange={onRemoteFolderChange} />}

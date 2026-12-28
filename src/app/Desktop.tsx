@@ -279,7 +279,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [chatDialogError, setChatDialogError] = useState("")
   const [deletingChat, setDeletingChat] = useState(false)
   const [chatName, setChatName] = useState("")
-  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
+  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; hostId?: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
@@ -2053,7 +2053,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const routeControls = <>
     <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
-      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
+      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })}
+      onSetup={projectFolderClient && projectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId, hostId, trigger }) : undefined} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, runSetup: runner.runSetup, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
         onChange: worktree => editCurrent({ worktree }) } : undefined} />}
@@ -2105,7 +2106,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const controls = !delegation && <>
       {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
-        list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)} />}
+        list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)}
+        onSetup={projectFolderClient && paneProjectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId: paneProjectId, hostId, trigger }) : undefined} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
         checkout={worktree ? { editable: false, runSetup: runner?.runSetup, worktree, chosen: true, onChange: () => {} } : undefined} />}
     </>
@@ -2639,7 +2641,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       }} />
       {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
-      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog project={dialogProject} client={projectFolderClient}
+      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={`${projectDialog.projectId}:${projectDialog.hostId ?? ""}`}
+        project={dialogProject} client={projectFolderClient} initialHostId={projectDialog.hostId}
         update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}
         returnFocus={projectDialog.trigger} />}
       {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}

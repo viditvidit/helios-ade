@@ -1,3 +1,15 @@
+export const projectCopyExclusions = [
+  ".git",
+  ".helios",
+  ".env",
+  ".env.*",
+  ".ssh",
+  "node_modules",
+  ".venv",
+  "__pycache__",
+  ".DS_Store",
+] as const
+
 // Repository addresses for cloning a new project: HTTPS or SSH without credentials, or GitHub `owner/repo`.
 const network = /^(?:https:\/\/[\w.-]+(?::\d+)?\/|ssh:\/\/(?:[\w.-]+@)?[\w.-]+(?::\d+)?\/|[\w.-]+@[\w.-]+:)[\w./~-]+$/
 
