@@ -121,14 +121,14 @@ export class Hosts {
     if(address)this.checkAddress(address,host.id)
     const next: Host=address?{...host,target:address.target,sshPort:address.sshPort}:host
     // A saved password never goes to an address whose identity is unverified.
-    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async()=>{
+    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async releaseProbe=>{
       if(address){
         await this.verifyMove(next)
         for(const [key,tunnel] of this.tunnels)if(key.startsWith(host.id+":")){tunnel.close();this.tunnels.delete(key)}
         this.persist({...this.host(host.id),target:next.target,sshPort:next.sshPort})
         this.signIns.drop(host)
       }
-      await this.probe(host.id)
+      await this.probe(host.id, releaseProbe)
       const { status,error }=this.host(host.id)
       if(status!=="connected")throw new Error(error??"The connection could not be confirmed.")
     })
@@ -280,11 +280,13 @@ export class Hosts {
     }
   }
   reconcile(id:string) { if (this.runningGit.has(id)) throw new Error("Wait for the Git action to finish"); const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
-  async probe(id: string) {
+  async probe(id: string, releaseProbe?: () => void) {
     const host=this.host(id)
     try { await this.call(id, { command: "health" }); host.status = "connected"; host.error = undefined; host.attention = undefined }
     catch(error){host.status="unavailable";host.attention=sshAttention(String(error));host.error=host.attention?attentionMessages[host.attention]:String(error)}
     this.persist(host)
+    // Discovery must not borrow a control socket that only lives for the address check.
+    releaseProbe?.()
     if (host.status === "connected") this.connected(id)
     return this.catalog()
   }

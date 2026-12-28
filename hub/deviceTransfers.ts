@@ -25,10 +25,14 @@ export class DeviceTransfers {
   progress(id: string) { const entry = this.active.get(id); return { done: entry?.done, total: entry?.total } }
   cancel(id: string) { this.active.get(id)?.cancel(); return {} }
 
-  private open(location: Location, input: Record<string, unknown>) {
+  private prepare(location: Location, input: Record<string, unknown>) {
     const host = this.hosts.host(location.hostId), ssh = this.hosts.ssh(host)
     const argument = Buffer.from(JSON.stringify({ ...input, directory: location.directory })).toString("base64")
-    const child = spawn("ssh", ["-T", ...ssh.args, remoteRuntime(host.node, ["--input-type=module", "-e", script, argument])], { env: ssh.env })
+    const command = remoteRuntime(host.node, ["--input-type=module", "-e", script, argument])
+    return { args: ["-T", ...ssh.args, command], env: ssh.env }
+  }
+  private open({ args, env }: { args: string[]; env: NodeJS.ProcessEnv }) {
+    const child = spawn("ssh", args, { env })
     let stderr = ""
     child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4096) })
     child.stdin.on("error", () => {})
@@ -46,7 +50,7 @@ export class DeviceTransfers {
 
   /** Files already at the destination, so the user can confirm replacing them. The body holds only the manifest. */
   async check(location: Location, path: string, body: Readable) {
-    const { child, closed, failure } = this.open(location, { action: "upload", path, check: true })
+    const { child, closed, failure } = this.open(this.prepare(location, { action: "upload", path, check: true }))
     let stdout = ""
     child.stdout.on("data", chunk => { stdout += chunk })
     await pipeline(body, child.stdin).catch(() => {})
@@ -55,8 +59,9 @@ export class DeviceTransfers {
   }
 
   async upload(location: Location, input: { id: string; path: string; replace: boolean }, body: Readable, check: () => void) {
+    const ssh = this.prepare(location, { action: "upload", ...input })
     await this.hosts.write(location, { ...input, command: "upload" } as { id: string }, async () => {
-      const { child, closed, failure } = this.open(location, { action: "upload", ...input })
+      const { child, closed, failure } = this.open(ssh)
       child.stdout.resume()
       return this.track(input.id, () => child.kill(), async count => {
         // The device moves files into place only after the last byte, so an unfinished stream has changed nothing.
@@ -72,7 +77,7 @@ export class DeviceTransfers {
   }
 
   async download(location: Location, input: { id: string; path: string }) {
-    const { child, closed, failure } = this.open(location, { action: "download", path: input.path })
+    const { child, closed, failure } = this.open(this.prepare(location, { action: "download", path: input.path }))
     child.stdin.end()
     const downloads = join(homedir(), "Downloads")
     const staging = join(downloads, `.helios-download-${randomUUID()}`)

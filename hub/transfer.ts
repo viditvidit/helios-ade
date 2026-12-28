@@ -62,28 +62,40 @@ export class TransferReader {
 
 export async function conflicts(folder: string, manifest: Manifest) {
   const found: string[] = []
-  for (const { path } of manifest.files) {
+  async function conflict({ path }: Manifest["files"][number]) {
     const current = await lstat(join(folder, path)).catch(error => {
       if (error.code === "ENOENT") return
       if (error.code === "ENOTDIR") throw new Error(`Part of ${path} is a file, not a folder.`)
       throw error
     })
     if (current?.isDirectory()) throw new Error(`${path} is already a folder.`)
-    if (current) found.push(path)
+    return current ? path : undefined
+  }
+  for (let i = 0; i < manifest.files.length; i += 64) {
+    const batch = await Promise.all(manifest.files.slice(i, i + 64).map(conflict))
+    for (const path of batch) if (path) found.push(path)
   }
   return found
 }
 
 /** Moves staged files to their names. Folders that lead outside root through a link are refused. */
 export async function place(root: string, folder: string, manifest: Manifest, staging: string, replace: boolean) {
+  const prepared = new Set<string>()
   for (const [index, { path }] of manifest.files.entries()) {
     const target = join(folder, path)
     try {
-      // Resolve the deepest existing parent before creating anything beneath it.
-      let parent = dirname(target)
-      while (!(await lstat(parent).catch(() => undefined))) parent = dirname(parent)
-      inside(root, await realpath(parent))
-      await mkdir(dirname(target), { recursive: true })
+      const directory = dirname(target)
+      if (!prepared.has(directory)) {
+        let parent = directory
+        while (!(await lstat(parent).catch(error => {
+          if (error.code !== "ENOENT") throw error
+        }))) parent = dirname(parent)
+        inside(root, await realpath(parent))
+        if (parent !== directory) await mkdir(directory, { recursive: true })
+        prepared.add(directory)
+      }
+      // A link can change between files, even in an already prepared folder.
+      inside(root, await realpath(directory))
       if (!replace && await lstat(target).catch(() => undefined)) throw new Error(`${path} already exists.`)
       await rename(join(staging, String(index)), target)
     } catch (error) { throw new Error(`Added ${index} of ${manifest.files.length} files, then stopped at ${path}. ${(error as Error).message}`) }

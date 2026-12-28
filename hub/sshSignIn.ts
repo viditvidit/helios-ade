@@ -46,7 +46,7 @@ export class SshSignIns {
   state(id: string): SshSignInState { return this.sessions.get(id)?.state ?? { state: "failed", message: "Sign-in ended. Start it again." } }
 
   /** keep holds the connection open even if it needed no secret, so connected() talks to the machine the user just approved. */
-  start(host: Host, password: string | undefined, keep: boolean, connected: () => Promise<void>) {
+  start(host: Host, password: string | undefined, keep: boolean, connected: (releaseProbe: () => void) => Promise<void>) {
     this.cancel(host.id)
     const directory = mkdtempSync(join(tmpdir(), "helios-ssh-"))
     const askpass = join(directory, "askpass")
@@ -93,7 +93,9 @@ export class SshSignIns {
       if (secret || keep) this.shared.set(address(host), { path: controlPath(directory), close: stop })
       else stop()
       try {
-        await connected()
+        await connected(() => {
+          if (keep && !secret && this.control(host) === controlPath(directory)) this.drop(host)
+        })
         session.state = { state: "connected" }
       } catch (error) {
         session.state = { state: "failed", message: error instanceof Error ? error.message : String(error) }
@@ -108,7 +110,7 @@ export class SshSignIns {
       if (current) this.shared.delete(address(host))
       if (!ready) session.state = { state: "failed", message: sshAttention(stderr) === "keyChanged" ? changedKey(stderr)
         : stderr.trim().split("\n").at(-1)?.trim() || "The SSH connection ended before sign-in finished." }
-      else if (current && !child.killed) this.lost(host)
+      else if (current && secret && !child.killed) this.lost(host)
     }
     child.once("error", ended)
     child.once("close", ended)
