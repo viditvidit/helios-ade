@@ -88,7 +88,7 @@ Choose **Continue on…** in the chat menu or at the bottom of the computer sele
 
 The chat continues in a new worktree on its own `helios/chat-…` branch, at the commit you were on. Your edits arrive uncommitted and unstaged. The original checkout keeps its branch, index and files, and an original chat worktree stays listed in **Settings → Worktrees**. Continuing back creates another new worktree. It never writes into the folder you started from, so bring the result into your main checkout with Git.
 
-These stay behind: ignored files, `.env` files (examples and templates still move), credential and key files, dependency folders, nested repositories, agent sessions, and edits in the project’s other folders. The review lists the files it holds back.
+These stay behind: ignored files, `.env` files (examples and templates still move), credential and key files, dependency folders, nested repositories, agent sessions, and edits in the project’s other folders. The review lists the files it holds back, and names any [environment value](#set-environment-values-for-one-computer) the destination lacks. Values are never copied.
 
 The review refuses a move when the repository uses submodules or Git LFS, a merge or conflict is unfinished, an unpushed commit contains a credential or `.env` file, more than 5,000 files changed, or the commits and files total more than 100 MB before compression. In those cases commit and push the work, then fetch it on the other computer.
 

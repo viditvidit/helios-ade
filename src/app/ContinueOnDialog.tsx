@@ -214,6 +214,7 @@ export function ContinueOnDialog({ chat, sourceId, initialDestination, moves, co
                 {review.review.stays.map(file => <li key={file.path} className="flex justify-between gap-3 px-2.5 py-1.5"><span className="min-w-0 wrap-anywhere">{file.path}</span><span className="shrink-0 text-muted-foreground">{file.reason}</span></li>)}
               </Section>}
               <p className="text-xs text-muted-foreground">Edits arrive uncommitted and unstaged. Ignored files, .env files, credentials, dependencies and agent sessions stay on {computerName(review.source.computerId)}.</p>
+              {review.missingEnvironment.length > 0 && <p className="text-xs text-muted-foreground wrap-anywhere">Environment values not set on {targetName}: {review.missingEnvironment.join(", ")}. Values are never copied. Add them there in project settings.</p>}
               {review.otherFolders.length > 0 && <p className="text-xs text-muted-foreground wrap-anywhere">Edits in the project’s other folders also stay there: {review.otherFolders.join(", ")}.</p>}
             </>}
           </>}

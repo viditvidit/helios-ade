@@ -202,7 +202,7 @@ Each project can set an **Auto-delegation** policy in **Project settings → Age
 - **[Remote receiver](remoteMove.mjs)** writes a bundle from SSH standard input and checks its size and SHA-256 before it can be unpacked. A device sends its bundle through the existing tunnel.
 - **[Move coordinator](chatMoves.ts)** checks that the chat is idle, blocks turns and queueing while it moves, and switches the chat in one transaction after the destination is verified. The previous worktree is retained and the new one uses normal setup approval. `capture` and `unpack` can be called without the dialog.
 
-`chat_moves` holds each chat’s latest move. A failure before unpacking leaves nothing on the destination. After an unknown unpack outcome the coordinator reads the destination’s receipt once, then waits for **Check**. A restart marks a move that was capturing or sending as failed and one that was unpacking as uncertain. If the chat continued on its original computer in the meantime, it stays there and the copy is kept as a retained worktree.
+`chat_moves` holds each chat’s latest move. A failure before unpacking leaves nothing on the destination. After an unknown unpack outcome the coordinator reads the destination’s receipt once, then waits for **Check**. The review also compares saved environment names on both computers and lists the missing ones; values stay put. A restart marks a move that was capturing or sending as failed and one that was unpacking as uncertain. If the chat continued on its original computer in the meantime, it stays there and the copy is kept as a retained worktree.
 
 Run `node scripts/checkChatMove.ts` to check capture, bundling and unpacking between temporary local clones.
 

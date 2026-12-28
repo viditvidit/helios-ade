@@ -11,6 +11,7 @@ import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
 import { collectDeviceResources } from "./deviceResources.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
+import type { EnvironmentValue } from "../src/shared/hosts.ts"
 import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
 import { realpath, stat } from "node:fs/promises"
@@ -147,7 +148,10 @@ async function stopHostRuns(hostId: string) {
 const cleanup = new WorktreeCleanup(store, runtime, directory, deviceTerminals)
 const delegations = new Delegations(store, runtime, directory)
 // Created after the other owners of chat work, so its idle check includes them.
-const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, chatWorktrees)
+const environmentOn = (hostId: string, input: { directory: string; name?: string; value?: string | null }) => hostId === "local" ? environment.change(input)
+  : devices.call<EnvironmentValue[]>(hostId, "/project/environment", { ...input, hostId: "local" })
+const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, chatWorktrees,
+  async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
@@ -425,10 +429,7 @@ const server = createServer(async (request, response) => {
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory, input.prepare)
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
-          case "/project/environment":
-            result = input.hostId === "local" ? await environment.change(input)
-              : await devices.call(input.hostId, "/project/environment", { ...input, hostId: "local" })
-            break
+          case "/project/environment": result = await environmentOn(input.hostId, input); break
           // Read by the desktop when it opens a local shell.
           case "/desktop/environment": result = Object.entries(await environment.values(input.directory)); break
           case "/devices/download": result = await deviceWorkbench.download(input); break

@@ -34,9 +34,10 @@ export class ChatMoves {
   private worktrees: ChatWorktrees
   private reviews = new Map<string, Reviewed>()
   private otherWork: (threadId: string) => boolean
+  private environmentNames: (place: Place) => Promise<string[]>
 
-  constructor(store: Store, runtime: Runtime, hosts: Hosts, devices: Devices, service: DeviceService, worktrees: ChatWorktrees) {
-    this.store = store; this.runtime = runtime; this.hosts = hosts; this.devices = devices; this.service = service; this.worktrees = worktrees
+  constructor(store: Store, runtime: Runtime, hosts: Hosts, devices: Devices, service: DeviceService, worktrees: ChatWorktrees, environmentNames: (place: Place) => Promise<string[]>) {
+    this.store = store; this.runtime = runtime; this.hosts = hosts; this.devices = devices; this.service = service; this.worktrees = worktrees; this.environmentNames = environmentNames
     store.db.exec("CREATE TABLE IF NOT EXISTS chat_moves(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL)")
     const busy = this.otherWork = store.threadBusy
     store.threadBusy = id => busy(id) || this.rows(id).some(move => moveRunning(move.state) || move.state === "uncertain")
@@ -129,13 +130,15 @@ export class ChatMoves {
       if (!known) continue
       const review = await this.at<SourceReview>(source, { command: "moveReview", known }, transferTimeout)
       if (!review.shared) continue
+      const [names, present] = await Promise.all([this.environmentNames(source), this.environmentNames(destination)])
       const id = `move-${randomUUID()}`
       const workerId = `chat-${createHash("sha256").update(id).digest("hex").slice(0, 10)}`
       // A slower review for another destination can finish later, so keep recent ones instead of one per chat.
       if (this.reviews.size >= 20) this.reviews.delete(this.reviews.keys().next().value!)
       this.reviews.set(id, { id, threadId, workerId, source, destination, known, review })
       return { id, threadId, source: { ...source, branch: review.branch }, destination: { ...destination, branch: `helios/${workerId}` }, review,
-        otherFolders: this.runtime.chatWorktree(threadId) ? [] : this.store.projectFolders(projectId, source.computerId).filter(folder => folder !== source.directory) }
+        otherFolders: this.runtime.chatWorktree(threadId) ? [] : this.store.projectFolders(projectId, source.computerId).filter(folder => folder !== source.directory),
+        missingEnvironment: names.filter(name => !present.includes(name)) }
     }
     return { needsCheckout: true, reason: `No folder of this project on ${this.name(destinationId)} shares Git history with ${source.directory}.` }
   }
