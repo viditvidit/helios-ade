@@ -57,8 +57,9 @@ export function QueuedFollowUps({ items, change, onEdit, activeSteerRunId, compu
       {items.map(item => <li key={item.id} className="flex min-w-0 items-center gap-1.5 px-2 py-0.5">
         <QueuedPrompt computerName={computerName} prompt={item.prompt || `${item.attachments?.length ?? 0} attachment${item.attachments?.length === 1 ? "" : "s"}`} />
         {Boolean(item.prompt && item.attachments?.length) && <span className="shrink-0 text-xs text-muted-foreground">+{item.attachments!.length} attached</span>}
-        <span className="shrink-0 text-xs text-muted-foreground" title={item.reason}>{item.state === "held" ? "Held" : "Queued"}
-          {item.reason && <span className="sr-only">. {item.reason}</span>}</span>
+        <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground" title={item.reason}>{item.state === "held"
+          ? <>Held{item.reason && <span className="sr-only">. {item.reason}</span>}</>
+          : item.reason ?? "Queued"}</span>
         {item.state === "held" && <Button type="button" size="xs" variant="ghost" className={actionClass} disabled={busy} onClick={() => void update(() => change({ id: item.id, action: "resume" }))}>{resumeLabel}</Button>}
         {activeSteerRunId && item.steerRunId === activeSteerRunId && <Button type="button" size="xs" variant="ghost" className={actionClass} disabled={busy}
           aria-label="Steer queued message" title="Send to the current turn now" onClick={() => void update(() => change({ id: item.id, action: "steer", runId: activeSteerRunId }))}>Steer</Button>}

@@ -348,12 +348,12 @@ export class Runtime {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
           const delegation = this.delegationBarrier(request.threadId, queued.afterRunId)
-          if (delegation === "waiting") return
+          if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work.")
           if (delegation === "held" && queued.state === "waiting") throw new Error("The preceding delegated work needs attention.")
           if (request.computerId !== "local") {
             const device = accountDevice(request.modelId.split("/")[0])
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
-            if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
+            if (this.devices!.connection(device.hostId).status !== "connected") throw new AdmissionBusyError("Waiting for the original computer to reconnect.")
           }
           const directory = this.followUpCheckout(request.threadId, request.computerId!, request.projectFolder)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")

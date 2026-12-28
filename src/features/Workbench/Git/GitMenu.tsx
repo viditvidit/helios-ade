@@ -13,6 +13,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { projectName } from "@/features/Sessions"
 import { fileRootKey } from "../projectRoots"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
+import { isGitAuthError } from "@/shared/hosts"
 import type { ChatWorktreeView } from "@/shared/runtime"
 import type { GitBranches, WorkingTree } from "./projectGit"
 import { useProjectRead } from "../useProjectRead"
@@ -35,7 +36,7 @@ type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 /** Local or a new worktree is chosen before a chat's first message, then shown as recorded. */
 export type CheckoutChoice = { runSetup?: (id: string) => Promise<void>; editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
 
-export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
+export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout, computerName, onOpenGitSignIn }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean; computerName?: (id: string) => string; onOpenGitSignIn?: (computerId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
@@ -140,8 +141,16 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
   }
 
   // Progress and errors sit at the edge away from the trigger. The menu grows from the trigger's far side, so rows stay under the pointer.
+  const remoteAuthError = Boolean(selected?.actionError && selected.root.computerId !== "local" && isGitAuthError(selected.actionError))
+  const affectedDevice = selected ? computerName?.(selected.root.computerId) ?? selected.root.computerId : undefined
   const status = selected && <>
-    {selected.actionError && <p className={`${noteClass} whitespace-pre-line`} role="alert">{selected.actionError}</p>}
+    {selected.actionError && <div className="space-y-1">
+      <p className={`${noteClass} whitespace-pre-line`} role="alert">{selected.actionError}</p>
+      {remoteAuthError && onOpenGitSignIn && <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1 text-[length:12px] text-muted-foreground">
+        <span className="min-w-0 wrap-anywhere">Git credentials failed on {affectedDevice}.</span>
+        <Button type="button" size="xs" variant="outline" onClick={() => { setOpen(false); onOpenGitSignIn(selected.root.computerId) }}>Git sign-in</Button>
+      </div>}
+    </div>}
     {(busy || notice) && <p className={noteClass} role="status">{busy ? "Running Git…" : notice}</p>}
   </>
 

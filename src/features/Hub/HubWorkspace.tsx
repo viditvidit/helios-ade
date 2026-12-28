@@ -102,7 +102,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         change: input => client.changeQueuedFollowUp(input),
       },
     }) : undefined}
-    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals) => ({
+    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals, focusHost) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
@@ -121,12 +121,12 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             if (changes.folders) await saveFolders(projectKey(project), changes.folders)
             else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
-      agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
+      agent: client ? <RuntimeSettings client={client} controls={controls} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       worktrees: client && <WorktreeSettings client={client} terminals={terminals} />,
-      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
+      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       devices: <>
         <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
-        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
+        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} focusHost={focusHost} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
       </>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />

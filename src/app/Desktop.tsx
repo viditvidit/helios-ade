@@ -215,7 +215,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
-  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
+  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[], focusHost?: { id: string; nonce: number }) => SettingsPanels
   /** Apps and skills shared by every agent, opened from the destination strip. */
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean, project?: Project) => ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
@@ -246,6 +246,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [scratchpadsProjectId, setScratchpadsProjectId] = useState<string>()
   const [openScratchpad, setOpenScratchpad] = useState<OpenScratchpadTarget>()
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
+  const [settingsHost, setSettingsHost] = useState<{ id: string; nonce: number }>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [themeSheet, setThemeSheet] = useState(false)
   const [selection, setSelection] = useState<{ projectId?: string; computer?: WorkspaceComputer }>()
@@ -279,7 +280,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [chatDialogError, setChatDialogError] = useState("")
   const [deletingChat, setDeletingChat] = useState(false)
   const [chatName, setChatName] = useState("")
-  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
+  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; hostId?: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
@@ -466,9 +467,11 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const recent = visibleSelection && !drafting && runner?.lastCheckout?.(visibleSelection.id, selectedHostId, folders)
     const primary = recordedHost === selectedHostId ? directory : undefined
     const folder = (ownCheckout && folders.find(path => path === ownCheckout.checkout)) || recent || [primary, row?.directory].find(path => path && folders.includes(path)) || folders[0]
+    const available = (row?.available ?? local) && !!folder && folders.includes(folder)
+    const filesAvailable = (row?.filesAvailable ?? row?.available ?? local) && !!folder && folders.includes(folder)
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
       directory: ownCheckout?.directory ?? folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
-      available: (row?.available ?? local) && !!folder && folders.includes(folder) }
+      available, filesAvailable, readiness: row?.readiness }
   }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost, chatWorktree?.state, chatWorktree?.directory])
   const draftId = useMemo(uid, [projectId, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
@@ -589,7 +592,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   // The main window alone sets the Dock badge and sends notifications.
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting || Boolean(ownChatWindow), mac && !ownChatWindow)
   useEffect(() => {
-    const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setDestination("settings") }
+    const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsHost(undefined); setSettingsSection(section); setDestination("settings") }
     window.addEventListener("helios:open-settings", open)
     return () => window.removeEventListener("helios:open-settings", open)
   }, [])
@@ -707,6 +710,13 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     projectId: paneProjectId, directory: paneDirectory, projectFolders: paneFolders,
     selectedHost: paneHost, delegatedDirectory: paneDelegation?.directory })
   const paneRoute = reviewInSplit ? splitRoute : workbenchRoute
+  useEffect(() => {
+    if (settingsOpen || !settingsHost) return
+    setSettingsHost(undefined)
+    setFolderRefresh(value => value + 1)
+    if (splitRoute.computer?.id === settingsHost.id) splitRoute.retry()
+    if (workbenchRoute.computer?.id === settingsHost.id) workbenchRoute.retry()
+  }, [settingsOpen, settingsHost])
   const [delegatedComputer, setDelegatedComputer] = useState<{ id: string; directory: string; computer?: WorkspaceComputer; error?: string }>()
   useEffect(() => {
     if (!mainDelegation || !directory || !runner?.computerFor) return
@@ -733,15 +743,16 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       if (!cancelled) setFollowingComputer({ key: followChat, target })
     }).catch(error => { if (!cancelled) setFollowingComputer({ key: followChat, error: String(error) }) })
     return () => { cancelled = true }
-  }, [computer, directory, source.session?.id, session?.modelId, parentParticipant, followKey, followChat, runner])
+  }, [computer, directory, source.session?.id, session?.modelId, parentParticipant, followKey, followChat, folderRefresh, runner])
   const followedComputer = followingComputer?.key === followChat ? followingComputer : undefined
   const mainComputer = computer ?? followedComputer?.target
   const unavailableName = mainComputer?.available === false ? mainComputer.name : undefined
+  const filesUnavailableName = mainComputer && (mainComputer.filesAvailable ?? mainComputer.available) === false ? mainComputer.name : undefined
   const unavailableWorkspace = useMemo<WorkspaceAccess | undefined>(() => {
-    if (!unavailableName) return
-    const unavailable = async () => { throw new Error(`${unavailableName} is unavailable. Reconnect it or select another registered folder.`) }
-    return { id: `unavailable:${projectId}:${unavailableName}`, remote: () => true, label: () => unavailableName, invoke: unavailable, preview: unavailable }
-  }, [projectId, unavailableName])
+    if (!filesUnavailableName) return
+    const unavailable = async () => { throw new Error(`${filesUnavailableName} is unavailable. Reconnect it or select another registered folder.`) }
+    return { id: `unavailable:${projectId}:${filesUnavailableName}`, remote: () => true, label: () => filesUnavailableName, invoke: unavailable, preview: unavailable }
+  }, [projectId, filesUnavailableName])
   const workspace = unavailableWorkspace ?? runner?.workspaceFor?.(session?.id ?? "", parentParticipant, session?.modelId, mainComputer) ?? offlineWorkspace ?? inheritedWorkspace
   const viewedHost = mainComputer?.id ?? recordedHost
   const viewedFolder = mainComputer?.directory ?? (follow ? "" : directory ?? "")
@@ -797,9 +808,10 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     })
   }, [desktop.projects, updatePreferences])
 
-  const openSettings = useCallback((section: SettingsSection = "general") => {
+  const openSettings = useCallback((section: SettingsSection = "general", hostId?: string) => {
     if (!settingsOpen && document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
     setSettingsProjectId(undefined)
+    setSettingsHost(hostId ? current => ({ id: hostId, nonce: (current?.nonce ?? 0) + 1 }) : undefined)
     setSettingsSection(section)
     setDestination("settings")
   }, [settingsOpen])
@@ -2050,11 +2062,18 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
 
   const listComputers = runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])
   const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
+  const checkConnection = runner?.probeHost && (async (id: string) => {
+    await runner.probeHost!(id)
+    setFolderRefresh(value => value + 1)
+  })
   const routeControls = <>
     <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
-      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
+      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })}
+      modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection}
+      onSetup={projectFolderClient && projectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId, hostId, trigger }) : undefined} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
+      computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
       checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, runSetup: runner.runSetup, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
         onChange: worktree => editCurrent({ worktree }) } : undefined} />}
   </>
@@ -2105,8 +2124,12 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const controls = !delegation && <>
       {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
-        list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)} />}
+        list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)}
+        modelId={chat.modelId ?? source.accountId} trees={trees} onSettings={openSettings}
+        onCheck={checkConnection && (async id => { await checkConnection(id); route.retry() })}
+        onSetup={projectFolderClient && paneProjectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId: paneProjectId, hostId, trigger }) : undefined} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
+        computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
         checkout={worktree ? { editable: false, runSetup: runner?.runSetup, worktree, chosen: true, onChange: () => {} } : undefined} />}
     </>
     const requests = inSplit ? delegations.filter(task => task.child.id !== secondaryChild?.id && task.child.id !== primaryChild?.id &&
@@ -2477,7 +2500,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                         </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
                       openBrowserSettings={() => openSettings("browser")}
-                      openAgentSettings={() => { setSettingsSection("agent"); setDestination("settings") }} openUsageSettings={() => { setSettingsSection("usage"); setDestination("settings") }}
+                      openAgentSettings={() => openSettings("agent", mainComputer?.id)} openUsageSettings={() => openSettings("usage")}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading || loadingReview}
@@ -2616,7 +2639,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           <SettingsPage active={settingsOpen} activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} sidebarSample={sidebarSample}
             sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
             header={<><DestinationHeader nativeOverlay={nativeOverlay} />{settingsOpen && <SwipeIndicator />}</>}
-            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" || settingsSection === "worktrees" ? settingsTerminalTabs() : []) : undefined} />
+            panels={settingsOpen ? settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" || settingsSection === "worktrees" ? settingsTerminalTabs() : [], settingsHost) : undefined} />
         </main>}
       </div>
       {dragOverlay}
@@ -2639,9 +2662,16 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       }} />
       {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
-      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog project={dialogProject} client={projectFolderClient}
-        update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}
-        returnFocus={projectDialog.trigger} onCheckoutAdded={() => setFolderRefresh(value => value + 1)} />}
+      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={`${projectDialog.projectId}:${projectDialog.hostId ?? ""}`}
+        project={dialogProject} client={projectFolderClient} initialHostId={projectDialog.hostId} onGitSignIn={id => openSettings("devices", id)}
+        update={folders => {
+          // Adding a folder can make the draft's preferred model eligible on a different computer.
+          if (projectDialog.hostId && projectDialog.projectId === projectId && !chosen && checkoutComputer) {
+            setSelection({ projectId, computer: checkoutComputer })
+          }
+          return saveProjectFolders(projectKey(dialogProject), folders)
+        }} close={() => setProjectDialog(undefined)}
+        returnFocus={projectDialog.trigger} />}
       {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}
         update={name => setDesktop(state => editProject(state, projectKey(dialogProject), project => ({ ...project, name })))}
         close={() => setProjectDialog(undefined)} />}

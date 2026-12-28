@@ -92,7 +92,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
         </ul>
       </section>
       {dialog && <ProjectFoldersDialog project={project} client={client} editing={dialog.editing}
-        update={folders => update({ folders })} close={() => setDialog(undefined)} returnFocus={dialog.trigger} onCheckoutAdded={setRows} />}
+        update={folders => update({ folders })} close={() => setDialog(undefined)} returnFocus={dialog.trigger} />}
       {client && <PreviewTunnels client={client} projectId={id} devices={computers.filter(row => row.kind !== "local" && row.directory)} />}
     </TabsContent>
     <TabsContent value="agents" forceMount className="data-[state=inactive]:hidden">

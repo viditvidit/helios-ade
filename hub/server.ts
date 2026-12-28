@@ -392,7 +392,8 @@ const server = createServer(async (request, response) => {
           case "/devices/connect": result = await devices.connect(input.hostId, input.detectOnly === true); break
           case "/devices/update": result = await devices.updateRuntime(input.hostId, input.stopProcesses === true); break
           case "/devices/setup-project":
-            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
+            if (input.prepare !== undefined && input.prepare !== "clone" && input.prepare !== "clone-or-copy") throw new Error("Invalid device setup mode")
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory, input.prepare)
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
           case "/devices/editor": result = deviceWorkbench.editor(input); break

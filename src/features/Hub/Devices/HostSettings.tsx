@@ -28,7 +28,7 @@ function DeviceSettingsSection({ title, icon, open, onOpenChange, children }: {
   </Collapsible>
 }
 
-export function HostSettings({client,changed,devices,onDevicesChange}:{client:HubClient;changed:()=>void;devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void}) {
+export function HostSettings({client,changed,devices,onDevicesChange,focusHost}:{client:HubClient;changed:()=>void;devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;focusHost?:{id:string;nonce:number}}) {
   const [catalog,setCatalog]=useState<HostCatalog>(client.hosts),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [pending,setPending]=useState(''),[sshPort,setSshPort]=useState('22')
   const [name,setName]=useState(''),[target,setTarget]=useState(''),[node,setNode]=useState(''),[codex,setCodex]=useState('')
@@ -66,7 +66,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
     <section className="min-w-0" aria-label="Connected devices" aria-busy={checking}>
     <h3 className="font-medium">Connected devices</h3><p className="mt-1 text-sm text-muted-foreground">Connect a Linux computer over SSH to use its own coding agents and accounts. Each device keeps its sessions; Helios brings their work into one chat.</p>
     {checking && <p className="mt-3 text-sm text-muted-foreground" role="status">Checking connections…</p>}
-    <div className="rounded-lg border bg-(--settings-surface) mt-4 flex flex-col divide-y divide-border">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} devices={devices} onDevicesChange={onDevicesChange} key={host.id} host={host} busy={busy || checking} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setNewPassword('');setFormOpen(true)}} />)}</div>
+    <div className="rounded-lg border bg-(--settings-surface) mt-4 flex flex-col divide-y divide-border">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} devices={devices} onDevicesChange={onDevicesChange} key={host.id} host={host} busy={busy || checking} pending={pending} action={action} focusNonce={focusHost?.id === host.id ? focusHost.nonce : undefined} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setNewPassword('');setFormOpen(true)}} />)}</div>
     </section>
     <DeviceSettingsSection title={editing?'Edit SSH host':'Add SSH host'} icon={Add01Icon} open={formOpen} onOpenChange={setFormOpen}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveHost()}}>
       <FieldGroup className="gap-4">

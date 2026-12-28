@@ -27,11 +27,14 @@ function canSteerInto(row: Queued, run?: StoredRun) {
 }
 
 export class AdmissionBusyError extends Error {}
-/** Other work on the checkout has an unverified outcome. User turns report it; queued delegations wait for its reconciliation. */
+/** Other work on the checkout has an unverified outcome. User turns report it; queued follow-ups and delegations wait for its reconciliation. */
 export class UncertainWorkError extends Error {}
 
+const unconfirmedReason = "Waiting to confirm how the previous turn ended."
+
+/** An uncertain run may still prove successful, so its follow-ups wait for the confirmed outcome. */
 function needsHold(run: StoredRun | undefined) {
-  return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
+  return !run || run.stopRequested || (!activeRun(run.state) && run.state !== "completed")
 }
 
 export class QueuedRuns {
@@ -119,6 +122,11 @@ export class QueuedRuns {
     this.onChange()
   }
 
+  /** Keeps an unsent follow-up in line, saving only a changed state or reason. */
+  private wait(row: Queued, state: "waiting" | "ready", reason?: string) {
+    if (row.state !== state || row.reason !== reason) this.transaction(() => this.set(row, state, reason))
+  }
+
   private remove(row: Queued, state: "discarded" | "steered") {
     this.set(row, state)
     this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
@@ -175,16 +183,31 @@ export class QueuedRuns {
     for (const row of rows) {
       if (row.state === "held") continue
       const previous = runs.get(row.afterRunId)
-      if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) continue
+      if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) {
+        this.wait(row, row.state)
+        continue
+      }
       const origin = row.originRunId ? runs.get(row.originRunId) : previous
-      if (previous?.state === "uncertain" || origin?.state === "uncertain" || (row.state === "waiting" && (needsHold(previous) || needsHold(origin)))) {
+      const uncertain = previous?.state === "uncertain" || origin?.state === "uncertain"
+      if ((row.state === "waiting" || uncertain) && (needsHold(previous) || needsHold(origin))) {
         this.transaction(() => this.set(row, "held", "The previous turn did not complete."))
         continue
       }
-      if ([...runs.values()].some(run => run.threadId === row.threadId && activeRun(run.state))) continue
+      if (uncertain) {
+        // Even a resumed follow-up goes back to waiting, so it is held if the run turns out to have failed.
+        this.wait(row, "waiting", unconfirmedReason)
+        continue
+      }
+      const active = [...runs.values()].filter(run => run.threadId === row.threadId && activeRun(run.state))
+      if (active.length) {
+        this.wait(row, row.state, active.some(run => run.state === "uncertain") ? unconfirmedReason : undefined)
+        continue
+      }
       try { start(row) }
       catch (error) {
-        if (!(error instanceof AdmissionBusyError)) this.transaction(() => this.set(row, "held", error instanceof Error ? error.message : String(error)))
+        const reason = error instanceof Error ? error.message : String(error)
+        if (error instanceof AdmissionBusyError || error instanceof UncertainWorkError) this.wait(row, row.state, reason)
+        else this.transaction(() => this.set(row, "held", reason))
       }
     }
   }

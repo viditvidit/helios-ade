@@ -4,7 +4,7 @@ import { accountDevice } from "@/shared/devices"
 import { delegatedResponseInProgress, delegationWait } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
-import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { ComputerReadinessInfo, HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { RunStream, type WireRuntime } from "@/shared/runDelta"
@@ -46,6 +46,13 @@ export class HubClient implements WorkspaceRunner {
     activeRun(run.state) && (run.hostId ?? "local") === computerId &&
     (run.workspaceRoots ?? [run.executionDirectory ?? run.projectDirectory]).some(root => root && overlappingDirectories(root, directory)))
   async refreshHosts() { return this.hosts = await this.api<HostCatalog>("/hosts") }
+  probeHost: NonNullable<WorkspaceRunner["probeHost"]> = async hostId => {
+    this.hosts = await this.api<HostCatalog>("/hosts/probe", { id: hostId })
+    if (this.hosts.hosts.find(host => host.id === hostId)?.status === "connected") {
+      await this.readDeviceCatalog("/devices?check=1&hostId=" + encodeURIComponent(hostId))
+      await this.catalog({ hostId })
+    }
+  }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
     (await this.folderCatalog(projectId, checkHostId)).computers
@@ -72,17 +79,31 @@ export class HubClient implements WorkspaceRunner {
     for (const folder of [...(project ? [project, ...project.folders ?? []] : []), ...mapped]) {
       if (folder.hostId !== "local" && !hosts.has(folder.hostId)) hosts.set(folder.hostId, folder.hostId)
     }
-    const computer = (hostId: string, name: string, available: boolean): WorkspaceComputer => {
+    const modelAccounts = new Set(this.models.map(model => model.id.split("/")[0]))
+    const computer = (hostId: string, name: string): WorkspaceComputer => {
+      const local = hostId === "local"
+      const host = this.hosts.hosts.find(row => row.id === hostId)
+      const device = devices.devices.find(row => row.hostId === hostId)
+      const check = devices.checks?.find(row => row.hostId === hostId)
+      const available = local || device?.status === "connected"
+      const filesAvailable = available || Boolean(device && host?.status === "connected")
+      const readiness: ComputerReadinessInfo = {
+        error: check?.error ?? device?.error ?? host?.error,
+        runtimeUpdate: device?.runtimeUpdate,
+        canRecoverRuntime: Boolean(device && devices.expectedCatalogVersion && !available && device.runtimeUpdate !== "newer"),
+        accountIds: this.modelCatalogReady ? this.lastCatalog?.accounts
+          .filter(account => (account.hostId ?? "local") === hostId && !account.error && !account.authRequired && modelAccounts.has(account.id))
+          .map(account => account.id) : undefined,
+      }
       const folders = [...new Set([
         ...(project?.hostId === hostId ? [project.directory] : []),
         ...mapped.filter(folder => folder.hostId === hostId).map(folder => folder.directory),
         ...(project?.folders ?? []).filter(folder => folder.hostId === hostId).map(folder => folder.directory),
       ])]
-      return { id: hostId, name, directory: folders[0] ?? "", available, folders, projectId: project?.id,
-        projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device" }
+      return { id: hostId, name, directory: folders[0] ?? "", available, filesAvailable, readiness, folders, projectId: project?.id,
+        projectDirectory: project?.directory, kind: local ? "local" : "device" }
     }
-    const computers = [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
-      computer(id, name, devices.devices.some(device => device.hostId === id && device.status === "connected")))]
+    const computers = [computer("local", "This computer"), ...[...hosts].map(([id, name]) => computer(id, name))]
     return { computers, workspaces: devices.workspaces }
   }
   async verifyProjectFolder(hostId: string, directory: string) {
@@ -92,10 +113,10 @@ export class HubClient implements WorkspaceRunner {
     this.api<{ directory: string }>("/project/clone", { url, parent }, AbortSignal.timeout(620_000)).then(result => result.directory)
   listProjectFolders = (hostId: string, directory: string) =>
     this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
-  async addProjectToDevice(projectId: string, hostId: string, destination: string, sourceDirectory?: string) {
+  async prepareDeviceCheckout(projectId: string, hostId: string, destination: string, sourceDirectory: string, allowCopy: boolean) {
     await this.queue
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
-    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
+    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory, prepare: allowCopy ? "clone-or-copy" : "clone" }, AbortSignal.timeout(190_000))
   }
   chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
   runSetup = (threadId: string) => this.api<void>("/worktrees/setup", { threadId, action: "Run" })
@@ -233,13 +254,15 @@ export class HubClient implements WorkspaceRunner {
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.projectFolder }
     if (worktree) return { ...target, directory: worktree.directory, projectDirectory: directory, projectFolder: worktree.checkout,
-      available: target.available && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false) }
-    if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false }
+      available: target.available && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false),
+      filesAvailable: (target.filesAvailable ?? target.available) && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false) }
+    if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false, filesAvailable: false }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
     const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
       projectFolder: folder || undefined,
-      available: target.available && !!folder && (target.folders?.includes(folder) ?? false) }
+      available: target.available && !!folder && (target.folders?.includes(folder) ?? false),
+      filesAvailable: (target.filesAvailable ?? target.available) && !!folder && (target.folders?.includes(folder) ?? false) }
   }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const child = this.delegations.views().find(task => task.child.id === threadId)

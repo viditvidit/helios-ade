@@ -1,10 +1,12 @@
 import { OpenUpdates } from "@/features/Settings"
 import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { ReloadIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, Copy01Icon, ReloadIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
@@ -21,6 +23,38 @@ import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
 const AcpSignInTerminal = lazy(() => import("./AcpSignInTerminal"))
+
+function SignInLink({ url, onError }: { url: string; onError: (message: string) => void }) {
+  const [state, setState] = useState<"done" | "failed">()
+  const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(reset.current), [])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setState("done")
+    } catch {
+      setState("failed")
+      onError("Select the sign-in link to copy it.")
+    } finally {
+      clearTimeout(reset.current)
+      reset.current = setTimeout(() => setState(undefined), 1800)
+    }
+  }
+
+  const label = state === "done" ? "Sign-in link copied" : state === "failed" ? "Couldn’t copy sign-in link" : "Copy sign-in link"
+  return <InputGroup className="h-9 bg-card dark:bg-card">
+    <InputGroupInput aria-label="Sign-in link" readOnly value={url} title="Click to copy sign-in link"
+      className="cursor-pointer pl-3" onFocus={event => event.currentTarget.select()} onClick={() => void copy()} />
+    <InputGroupAddon align="inline-end">
+      <IconButton label={label} title={label} size="icon-xs" data-copy-state={state}
+        className="cursor-pointer text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-accent" onClick={() => void copy()}>
+        <Icon icon={state === "done" ? Tick02Icon : state === "failed" ? AlertCircleIcon : Copy01Icon}
+          className={state === "done" ? "text-(--success)" : state === "failed" ? "text-destructive" : undefined} />
+      </IconButton>
+    </InputGroupAddon>
+  </InputGroup>
+}
 
 // RuntimeRequests reads the reconciliation error and provider from the turn.
 // Keep all run metadata (including routing and context usage) live for runner-backed controls.
@@ -139,12 +173,13 @@ export function useRuntimeControls(client?: HubClient) {
 
 export type Controls = ReturnType<typeof useRuntimeControls>
 
-export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
+export function RuntimeSettings({ client, controls, focusHost }: { client: HubClient; controls: Controls; focusHost?: { id: string; nonce: number } }) {
   const [loginCode, setLoginCode] = useState("")
   const [loginError, setLoginError] = useState("")
   const [loginEnded, setLoginEnded] = useState(false)
   const checkingLogin = useRef(false)
-  const [selected, setSelected] = useState("local")
+  const [selected, setSelected] = useState(focusHost?.id ?? "local")
+  useEffect(() => { if (focusHost?.id) setSelected(focusHost.id) }, [focusHost?.id, focusHost?.nonce])
   const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, removeAccount, renameAccount } = controls
   const hostId = client.hosts.hosts.some(host => host.id === selected) ? selected : "local"
   const local = hostId === "local"
@@ -281,22 +316,19 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
                 if (created.id) await beginLogin(created.id, "Antigravity")
               })}>Sign in</Button>
             </div>}
-          {activeLogin && <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm">
+          {activeLogin && <div className="flex min-w-0 flex-col gap-3 p-3 text-sm">
             <strong>Sign in to {activeLogin.accountName} on {activeLogin.hostName}</strong>
             {!activeLogin.terminal && <p className="text-muted-foreground">{activeLogin.needsCode ? "Paste the code from the Antigravity page below." : activeLogin.userCode ? "Enter the code shown here in your browser." : "Use your work browser profile or a private window if you need a different account."}</p>}
             {!loginEnded && activeLogin.terminal && <Suspense fallback={<Spinner />}><AcpSignInTerminal client={client} accountId={activeLogin.accountId} /></Suspense>}
             {!loginEnded && activeLogin.verificationUrl && <>
-              <Input aria-label="Sign-in link" readOnly value={activeLogin.verificationUrl ?? ""} onFocus={event => event.currentTarget.select()} />
+              <SignInLink key={activeLogin.verificationUrl} url={activeLogin.verificationUrl} onError={setLoginError} />
               {activeLogin.userCode && <code className="w-fit select-all rounded bg-muted px-3 py-2 text-base tracking-widest">{activeLogin.userCode}</code>}
               {activeLogin.needsCode && <Input aria-label="Antigravity sign-in code" type="password" autoComplete="off" value={loginCode} onChange={event => setLoginCode(event.target.value)} />}
             </>}
             {loginError && <p role="alert" className="text-destructive">{loginError}</p>}
             <div className="flex flex-wrap gap-2">
               {!loginEnded && <>
-                {activeLogin.verificationUrl && <>
-                  <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl!)}>Open in browser</Button>
-                  <Button size="sm" type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(activeLogin.verificationUrl!).catch(() => setLoginError("Select the sign-in link to copy it."))}>Copy link</Button>
-                </>}
+                {activeLogin.verificationUrl && <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl!)}>Open in browser</Button>}
                 {activeLogin.needsCode && <Button size="sm" type="button" disabled={busy || !loginCode.trim()} onClick={() => void action(async () => {
                   await client.api("/login", { id: activeLogin.accountId, code: loginCode }); setLoginCode(""); await checkLogin(activeLogin.accountId)
                 })}>Submit code</Button>}

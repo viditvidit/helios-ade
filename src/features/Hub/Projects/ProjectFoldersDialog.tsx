@@ -8,15 +8,15 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { repositoryName, validRepositoryAddress } from "@/shared/projectClone"
+import { projectCopyExclusions, repositoryName, validRepositoryAddress } from "@/shared/projectClone"
 import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
-import type { WorkspaceComputer } from "@/shared/hosts"
+import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceWorkspace } from "@/shared/devices"
 import { RemoteFolderPicker } from "../Devices/RemoteFolderPicker"
 import type { HubClient } from "../client"
 
-export type ProjectFolderClient = Pick<HubClient, "computers" | "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice" | "cloneProjectRepository">
+export type ProjectFolderClient = Pick<HubClient, "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "prepareDeviceCheckout" | "cloneProjectRepository">
 
 export function projectFolderGroups(project: Project, computers: WorkspaceComputer[]) {
   const groups = new Map<string, string[]>()
@@ -42,29 +42,31 @@ export function CreateProjectDialog(props: DialogProps & { projects: Project[]; 
   return <FolderDialog {...props} submit={props.save} />
 }
 
-export function ProjectFoldersDialog({ project, update, onCheckoutAdded, ...props }: DialogProps & {
+export function ProjectFoldersDialog({ project, update, ...props }: DialogProps & {
   project: Project
   editing?: ProjectFolder
+  initialHostId?: string
+  onGitSignIn?: (hostId: string) => void
   update: (folders: ProjectFolder[]) => void | Promise<void>
-  onCheckoutAdded?: (computers: WorkspaceComputer[]) => void
 }) {
-  return <FolderDialog {...props} project={project} onCheckoutAdded={onCheckoutAdded} submit={async folders => {
+  return <FolderDialog {...props} project={project} submit={async folders => {
     const current = (project.folders ?? []).filter(folder => !props.editing || !sameProjectFolder(folder, props.editing))
     if (current.length + folders.length > 64) throw new Error("A project can have up to 64 additional folders.")
     await update([...current, ...folders])
   }} />
 }
 
-function FolderDialog({ project, projects = [], editing, client, submit, close, returnFocus, onCheckoutAdded }: DialogProps & {
+function FolderDialog({ project, projects = [], editing, initialHostId, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
+  initialHostId?: string
+  onGitSignIn?: (hostId: string) => void
   submit: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void>
-  onCheckoutAdded?: (computers: WorkspaceComputer[]) => void
 }) {
   const id = project ? projectKey(project) : ""
   const [catalog, setCatalog] = useState<Awaited<ReturnType<ProjectFolderClient["folderCatalog"]>>>()
-  const [hostId, setHostId] = useState(editing?.hostId ?? "local")
+  const [hostId, setHostId] = useState(editing?.hostId ?? initialHostId ?? "local")
   const [folders, setFolders] = useState<ProjectFolder[]>([])
   const [remoteFolder, setRemoteFolder] = useState<ProjectFolder>()
   const [removedRemote, setRemovedRemote] = useState<ProjectFolder>()
@@ -72,7 +74,8 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [catalogError, setCatalogError] = useState("")
-  const [checkout, setCheckout] = useState(false)
+  const [setup, setSetup] = useState<boolean>()
+  const [allowCopy, setAllowCopy] = useState(false)
   const [sourceDirectory, setSourceDirectory] = useState<string>()
   const [destination, setDestination] = useState("")
   const [cloning, setCloning] = useState(false)
@@ -90,6 +93,10 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const computers = catalog?.computers ?? [{ id: "local", name: "This computer", directory: "", kind: "local" as const, available: true }]
   const computer = computers.find(row => row.id === hostId)
   const groups = project ? projectFolderGroups(project, computers) : undefined
+  const localFolders = groups?.get("local") ?? []
+  const source = localFolders.find(path => path === sourceDirectory) ?? localFolders[0]
+  const canSetup = Boolean(client && project && source && !folders.length && computer?.available && hostId !== "local")
+  const checkout = canSetup && (setup ?? (!editing && !groups?.get(hostId)?.length))
   const currentRemote = !checkout && remoteFolder && !sameProjectFolder(remoteFolder, removedRemote ?? { hostId: "", directory: "" }) &&
     !folders.some(folder => sameProjectFolder(folder, remoteFolder)) &&
     (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
@@ -100,10 +107,6 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const cloneActive = cloning && !project && !editing && hostId === "local" && Boolean(client)
   const suggested = cloneActive ? repositoryName(repository) : suggestedFolder ? projectName(suggestedFolder.directory).trim().slice(0, 120) : ""
   const projectLabel = existing ? projectName(existing) : name ?? suggested
-  const localFolders = [...groups?.get("local") ?? []].sort()
-  const source = localFolders.find(path => path === sourceDirectory) ?? localFolders[0]
-  const canClone = Boolean(client && project && source && !editing && !folders.length &&
-    computer?.available && hostId !== "local" && !groups?.get(hostId)?.length)
 
   function computerName(hostId: string) {
     return computers.find(row => row.id === hostId)?.name ?? hostId
@@ -159,9 +162,10 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     if (cloneActive && client) {
       const directory = await client.cloneProjectRepository(repository.trim(), cloneParent)
       await submit([{ hostId: "local", directory }], projectLabel.trim())
-    } else if (checkout && canClone && client) {
-      await client.addProjectToDevice(id, hostId, destination.trim(), source)
-      if (onCheckoutAdded) void client.computers(id).then(onCheckoutAdded).catch(() => {})
+    } else if (checkout && client) {
+      const { directory } = await client.prepareDeviceCheckout(id, hostId, destination.trim(), source, allowCopy)
+      if (groups?.get(hostId)?.includes(directory) && directory !== editing?.directory) throw new Error("This folder is already linked.")
+      await submit([{ hostId, directory }], projectLabel)
     } else {
       const verified = await Promise.all(selectedFolders.map(verify))
       if (verified.some((folder, index) => !sameProjectFolder(folder, selectedFolders[index]))) throw new Error("A folder moved. Select its new location before saving.")
@@ -176,7 +180,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
   const action = cloneActive ? "Clone and create project" : checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
     : existing ? "Open project" : "Create project"
-  const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+  const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? (!destination.trim() || destination.trim().startsWith("/"))
     : cloneActive ? validRepositoryAddress(repository) && Boolean(cloneParent && projectLabel.trim())
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
@@ -192,11 +196,11 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
         </div>}
         <div className="space-y-2">
           <Label htmlFor="project-folder-computer">Add a folder from</Label>
-          <Select value={hostId} disabled={busy} onValueChange={id => {
+          <Select value={computer ? hostId : ""} disabled={busy} onValueChange={id => {
             if (currentRemote) setFolders(current => editing ? [currentRemote] : [...current, currentRemote])
-            setRemoteFolder(undefined); setRemovedRemote(undefined); setHostId(id); setCheckout(false); setDestination(""); setError("")
+            setRemoteFolder(undefined); setRemovedRemote(undefined); setHostId(id); setSetup(undefined); setAllowCopy(false); setDestination(""); setError("")
           }}>
-            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue placeholder={!catalog && !catalogError ? "Loading computers…" : "Computer unavailable"} /></SelectTrigger>
             <SelectContent>
               {computers.map(row => <SelectItem key={row.id} value={row.id} disabled={!row.available}>
                 {row.name}{!row.available && " · Unavailable"}
@@ -219,19 +223,28 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
             </div>
             <p className="text-xs text-muted-foreground">Uses this computer's Git sign-in. The repository is cloned into a new folder named after it.</p>
           </div>}
-          {canClone && <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={checkout} disabled={busy} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout from a local folder
-          </label>}
-          {checkout && canClone ? <div className="space-y-2">
-            {localFolders.length > 1 && <>
-              <Label htmlFor="checkout-source">Source folder</Label>
-              <Select value={source} onValueChange={setSourceDirectory} disabled={busy}>
-                <SelectTrigger id="checkout-source" className="w-full border-border/50"><SelectValue /></SelectTrigger>
-                <SelectContent>{localFolders.map(path => <SelectItem key={path} value={path}>{path}</SelectItem>)}</SelectContent>
-              </Select>
-            </>}
-            <Label htmlFor="checkout-destination">Destination folder</Label>
-            <Input id="checkout-destination" className="border-border/50" value={destination} disabled={busy} placeholder="Default: Projects on the device" onChange={event => setDestination(event.target.value)} />
+          {canSetup && <div className="flex gap-2">
+            <Button type="button" size="sm" variant={checkout ? "secondary" : "outline"} aria-pressed={checkout} disabled={busy}
+              onClick={() => { setSetup(true); setRemoteFolder(undefined); setError("") }}>Set up checkout</Button>
+            <Button type="button" size="sm" variant={checkout ? "outline" : "secondary"} aria-pressed={!checkout} disabled={busy}
+              onClick={() => { setSetup(false); setAllowCopy(false); setError("") }}>Link existing folder</Button>
+          </div>}
+          {checkout ? <div className="space-y-2">
+            <Label htmlFor="checkout-source">Source folder</Label>
+            <Select value={source} onValueChange={path => { setSourceDirectory(path); setAllowCopy(false); setError("") }} disabled={busy || localFolders.length === 1}>
+              <SelectTrigger id="checkout-source" className="w-full border-border/50"><SelectValue /></SelectTrigger>
+              <SelectContent>{localFolders.map(path => <SelectItem key={path} value={path}>{path}</SelectItem>)}</SelectContent>
+            </Select>
+            <Label htmlFor="checkout-destination">Destination folder on {computer?.name}</Label>
+            <Input id="checkout-destination" className="border-border/50" value={destination} disabled={busy} placeholder={`~/Projects/${projectName(source)}`} onChange={event => setDestination(event.target.value)} />
+            {destination.trim() && !destination.trim().startsWith("/") && <p className="text-xs text-destructive">Enter an absolute path starting with / or leave blank for the default.</p>}
+            <p className="text-xs text-muted-foreground">Clones the Git origin using the device’s sign-in or links a matching checkout. A clone excludes local edits and unpushed commits.</p>
+            {editing && <p className="text-xs text-muted-foreground wrap-anywhere">Replaces the link to {editing.directory}. Its files stay in place.</p>}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={allowCopy} disabled={busy} onChange={event => setAllowCopy(event.target.checked)} />
+              Copy local files if the source has no Git origin
+            </label>
+            <p className="text-xs text-muted-foreground wrap-anywhere">A one-time copy has no Git history and excludes {projectCopyExclusions.join(", ")}.</p>
           </div> : hostId !== "local" && client && computer?.available &&
             <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
               busy={busy} onFolderChange={onRemoteFolderChange} />}
@@ -249,9 +262,11 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
           </li>)}
         </ul>}
         {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
+        {checkout && onGitSignIn && isGitAuthError(error) && <Button type="button" variant="outline" size="sm"
+          onClick={() => { close(); onGitSignIn(hostId) }}>Git sign-in on {computer?.name}</Button>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-          <Button type="submit" disabled={!canSave}>{busy ? "Working…" : action}</Button>
+          <Button type="submit" disabled={!canSave}>{busy ? checkout ? "Setting up checkout…" : "Working…" : action}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

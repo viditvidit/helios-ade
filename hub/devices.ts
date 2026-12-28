@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Store } from './store.ts'
+import { runtimeSshError } from '../src/shared/hosts.ts'
 import type { Hosts } from './hosts.ts'
 import { hubServiceFiles } from './remotePackage.ts'
 import { WorktreePreparationRejected } from './gitWorktree.ts'
@@ -92,7 +93,7 @@ export class Devices {
     try {
       const port = await this.hosts.tunnel(hostId, device.port)
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(timeout) })
-        .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
+        .catch(cause => { throw new Error(runtimeSshError, { cause }) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
       const data = await response.json() as T & { error?: string; code?: string }
       responded = true

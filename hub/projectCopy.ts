@@ -4,6 +4,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
+import { projectCopyExclusions } from '../src/shared/projectClone.ts'
 import type { Hosts } from './hosts.ts'
 
 const exec = promisify(execFile)
@@ -12,7 +13,7 @@ export async function copyProject(hosts: Hosts, hostId: string, local: string, i
   const temp = await mkdtemp(join(tmpdir(), 'helios-copy-'))
   try {
     const archive = join(temp, 'project.tar.gz')
-    const excluded = ['.git', '.helios', '.env', '.env.*', '.ssh', 'node_modules', '.venv', '__pycache__', '.DS_Store', basename(temp)]
+    const excluded = [...projectCopyExclusions, basename(temp)]
     await exec('tar', ['-czf', archive, ...excluded.map(name => '--exclude=' + name), '-C', local, '.'], {
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     })

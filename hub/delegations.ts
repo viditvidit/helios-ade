@@ -115,7 +115,8 @@ export class Delegations {
     runtime.delegationBarrier = (threadId, afterRunId) => {
       const tasks = this.rows(threadId, true)
       if (tasks.some(task => delegationWait(task) === "waiting")) return "waiting"
-      if (tasks.some(task => task.state === "uncertain")) return "held"
+      // A queued follow-up can wait for reconciliation. A new send must surface the blocker.
+      if (tasks.some(task => task.state === "uncertain")) return afterRunId ? "waiting" : "held"
       const held = tasks.filter(task => task.continuation === "held" || task.continuation === "stopped")
       if (afterRunId && held.length) {
         const roots = responseTurnRoots(runtime.recordedTurns(threadId), this.rows(threadId))
