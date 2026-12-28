@@ -61,6 +61,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
           <Button size="sm" variant="outline" disabled={busy||!password}>Save and connect</Button>
           {host.passwordSaved&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>{setChangingPassword(false);setPassword('')}}>Cancel</Button>}
         </form>}
+        {device?.autoStart === false && <p className="text-xs text-muted-foreground">The device service won’t start automatically after a restart. Use Check connection to start it again.</p>}
         {device && <DeviceTerminals client={client} device={device} busy={busy} onChange={onDevicesChange} />}
         <DeviceGithubSettings sharedSshFailure={sharedSshFailure} github={github} computerName={host.name} />
         <DeviceAgentSettings sharedSshFailure={sharedSshFailure} client={client} hostId={host.id} computerName={host.name} changed={changed} catalog={devices} onCatalogChange={onDevicesChange} />

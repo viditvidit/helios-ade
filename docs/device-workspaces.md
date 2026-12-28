@@ -28,6 +28,12 @@ To use either folder as its own project, choose **Open project** and select just
 
 New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
 
+## After a Linux restart
+
+Helios enables a systemd user service and login lingering for the SSH user where supported. The service starts at boot without a login. Update an existing device under **Settings → Updates** to migrate its detached runtime. If systemd or lingering is unavailable, the device card warns that the service will stay down after reboot. Use **Check connection** to start it again.
+
+A Linux restart ends terminal jobs and interrupts active turns. Inspect uncertain work before reconciling it. Helios does not resend those prompts. For service diagnostics, run `systemctl --user list-units 'helios-device-*' --all` and `journalctl --user -u <unit>` as the SSH user.
+
 ## Sign in to GitHub on a device
 
 In **Settings → Devices**, select an icon for **This computer** or expand a remote device to choose its icon. The sidebar and workspace use that choice on this desktop.

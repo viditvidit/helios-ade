@@ -1,6 +1,6 @@
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { createReadStream, writeFileSync, renameSync } from "node:fs"
+import { createReadStream, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
@@ -57,6 +57,12 @@ import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
 const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
+const autoStart = process.env.HELIOS_DEVICE_SYSTEMD === "1"
+if (autoStart) {
+  const connection = JSON.parse(readFileSync(process.env.HELIOS_DEVICE_CONNECTION!, "utf8"))
+  process.env.HELIOS_HUB_TOKEN = connection.token
+  process.env.HELIOS_HUB_PORT = String(connection.port)
+}
 const token = process.env.HELIOS_HUB_TOKEN
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
@@ -257,7 +263,7 @@ const server = createServer(async (request, response) => {
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") {
       const update = deviceUpdateBlockers()
-      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
+      result = { ...update, autoStart, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
