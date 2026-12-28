@@ -99,7 +99,7 @@ Ask the current agent to inspect or edit both folders in one turn. Codex Build u
 
 Open **Settings → Updates** to check each computer for a device runtime update, a Codex release on this computer or a device, or a managed Antigravity release. Worktrees and Updates keep their results when you switch sections. Use **Refresh worktrees** or **Check for updates** for a fresh scan. Local Codex updates install a separate copy for Helios. Restart Helios to use it. An explicit `HELIOS_CODEX_BIN` stays under your control. The affected device card lists blocking terminal folders, links to matching saved chat tabs, and shows any permission failure. When terminal jobs or agent runs block an update, save your work and choose **Stop processes and update…** on the device. Review the computer name and confirm. Helios checks again before installing. Uncertain workspace operations require reconciliation. If a paired device is reachable over SSH but its Helios service is down, choose **Recover runtime**. The desktop and bundled hub update through the local build.
 
-Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
+Expand a device in **Settings → Devices** to see its active GitHub CLI account. Choose **Edit** to replace or forget its saved SSH password. Manage detected agents in **Settings → Agents**. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
 | To run with | Choose | Where the work happens |
 | --- | --- | --- |
