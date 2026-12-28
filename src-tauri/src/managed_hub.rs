@@ -56,25 +56,6 @@ impl RunningHub {
 }
 
 impl ManagedHub {
-    /// The port and token of the hub this desktop talks to: the bundled one, or the dev hub.
-    pub fn endpoint(&self, app: &tauri::AppHandle) -> Option<(u16, String)> {
-        use tauri::Manager;
-        #[cfg(target_os = "macos")]
-        if let HubState::Running(ref running) = self.inner.lock().ok()?.state {
-            return Some((MANAGED_HUB_PORT.parse().ok()?, running.token.clone()));
-        }
-        if !tauri::is_dev() {
-            return None;
-        }
-        let home = app.path().home_dir().ok()?;
-        let token = std::fs::read_to_string(home.join(".helios/hub-dev/.env.helios-dev")).ok()?;
-        let port = std::env::var("HELIOS_HUB_PORT")
-            .ok()
-            .and_then(|port| port.parse().ok())
-            .unwrap_or(1421);
-        Some((port, token.trim().to_owned()))
-    }
-
     #[cfg(target_os = "macos")]
     pub fn prestart(&self, app: tauri::AppHandle) {
         use tauri::Manager;

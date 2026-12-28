@@ -3,7 +3,7 @@ import type { ScratchpadImage } from './scratchpads.js'
 
 export type DeviceKind = 'laptop' | 'computer' | 'server'
 export const DEVICE_PROTOCOL = 1
-export type OpenDeviceTerminal = { sessionId?: string; directory: string }
+export type OpenDeviceTerminal = { sessionId?: string; owner?: number; directory: string }
 export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[]; catalogVersion?: number; runtimeUpdate?: 'available' | 'current' | 'newer'; canStopForUpdate?: boolean; updateBlockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
 export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; canStopForUpdate?: boolean; blockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
 export const isTerminalUpdateBlocker = (message: string) => /^Close \d+ open Helios terminals? on this device\.$/.test(message)
