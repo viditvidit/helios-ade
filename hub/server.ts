@@ -357,6 +357,8 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable" })
       await pipeline(createReadStream(file), response).catch(() => response.destroy())
       return
+    } else if (devicePost && url.pathname.startsWith("/device/moves/")) {
+      result = await deviceService.moves.receive(url.pathname.slice("/device/moves/".length), Number(request.headers["content-length"]), request)
     } else if (request.method === "GET" && url.pathname.startsWith("/device/moves/")) {
       const file = deviceService.moves.bundle(url.pathname.slice("/device/moves/".length))
       const { size } = await stat(file)

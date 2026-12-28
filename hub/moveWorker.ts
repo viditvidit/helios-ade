@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, rmSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import { open, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { moveId, type SourceReview } from "../src/shared/chatMove.ts"
+import { moveId, moveLimit, type SourceReview } from "../src/shared/chatMove.ts"
 import { captureSource, inspectUnpacked, knownCommits, reviewSource, unpackBundle, type Bundle, type Unpacked } from "./chatTransfer.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import type { Runtime } from "./runtime.ts"
@@ -38,9 +38,28 @@ export class MoveWorker {
     mkdirSync(this.bundles, { recursive: true, mode: 0o700 })
     return join(this.bundles, id + ".bundle")
   }
+  /** Stage once. Unpack checks the digest before importing any objects into Git. */
+  async receive(id: string, size: number, stream: AsyncIterable<Uint8Array>) {
+    if (!Number.isSafeInteger(size) || size <= 0 || size > moveLimit) throw new Error("Invalid transfer size")
+    const path = this.bundle(id)
+    const file = await open(path, "wx", 0o600)
+    let received = 0
+    try {
+      for await (const chunk of stream) {
+        received += chunk.length
+        if (received > size) throw new Error("The transfer was larger than expected.")
+        await file.writeFile(chunk)
+      }
+      if (received !== size) throw new Error("The transfer was interrupted.")
+      return { size }
+    } catch (error) {
+      await rm(path, { force: true })
+      throw error
+    } finally { await file.close() }
+  }
   async run(input: MoveCommand, directory: string): Promise<unknown> {
     switch (input.command) {
-      case "moveKnown": return { commits: await knownCommits(directory) }
+      case "moveKnown": return { commits: await knownCommits(directory), upload: true }
       case "moveReview": return reviewSource(directory, input.known)
       case "moveCapture": {
         if (this.runtime.workspaceActive(directory, false, "local")) throw new Error("Wait for other work in the source folder to finish.")

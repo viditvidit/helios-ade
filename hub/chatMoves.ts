@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { open, rm } from "node:fs/promises"
+import * as fs from "node:fs"
+import { rm } from "node:fs/promises"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { moveLimit, moveRunning, moveSize, type ChatMoveReview, type ChatMoveView, type MoveNeedsCheckout, type SourceReview } from "../src/shared/chatMove.ts"
 import { activeRun } from "../src/shared/runtime.ts"
@@ -17,7 +17,7 @@ import type { Store } from "./store.ts"
 type Place = { computerId: string; directory: string }
 /** `workerId` names the new worktree. Each transfer gets its own, so no attempt can meet an earlier one's folder. */
 export type Transfer = { id: string; workerId: string; source: Place; destination: Place }
-type Reviewed = Transfer & { threadId: string; known: string[]; review: SourceReview }
+type Reviewed = Transfer & { projectId: string; threadId: string; upload?: boolean; known: string[]; review: SourceReview }
 type Move = ChatMoveView & Transfer & { bundle?: Bundle }
 
 const transferTimeout = 600_000
@@ -118,24 +118,27 @@ export class ChatMoves {
     }
     const folders = this.store.projectFolders(projectId, destinationId)
     if (!folders.length) return { needsCheckout: true, reason: `This project has no folder on ${this.name(destinationId)} yet.` }
-    // A source without Git fails here instead of asking for a checkout that cannot help.
-    await this.at(source, { command: "moveKnown" })
     for (const directory of folders) {
       const destination = { computerId: destinationId, directory }
       // A project can also register folders that are not Git repositories or have no commits.
-      const known = await this.at<{ commits: string[] }>(destination, { command: "moveKnown" }).then(result => result.commits, error => {
+      const history = await this.at<{ commits: string[]; upload?: boolean }>(destination, { command: "moveKnown" }).catch(error => {
         if (/not a Git repository|no commits yet/.test(message(error))) return undefined
         throw error
       })
-      if (!known) continue
-      const review = await this.at<SourceReview>(source, { command: "moveReview", known }, transferTimeout)
+      if (!history) continue
+      const { commits: known, upload } = history
+      const [review, names, present] = await Promise.all([
+        this.at<SourceReview>(source, { command: "moveReview", known }, transferTimeout),
+        this.environmentNames(source), this.environmentNames(destination),
+      ])
       if (!review.shared) continue
-      const [names, present] = await Promise.all([this.environmentNames(source), this.environmentNames(destination)])
       const id = `move-${randomUUID()}`
       const workerId = `chat-${createHash("sha256").update(id).digest("hex").slice(0, 10)}`
       // A slower review for another destination can finish later, so keep recent ones instead of one per chat.
       if (this.reviews.size >= 20) this.reviews.delete(this.reviews.keys().next().value!)
-      this.reviews.set(id, { id, threadId, workerId, source, destination, known, review })
+      // When the destination has HEAD, capture only needs that boundary, not thousands of commit IDs.
+      const boundary = known.includes(review.base) ? [review.base] : known
+      this.reviews.set(id, { id, projectId, threadId, workerId, source, destination, known: boundary, review, upload })
       return { id, threadId, source: { ...source, branch: review.branch }, destination: { ...destination, branch: `helios/${workerId}` }, review,
         otherFolders: this.runtime.chatWorktree(threadId) ? [] : this.store.projectFolders(projectId, source.computerId).filter(folder => folder !== source.directory),
         missingEnvironment: names.filter(name => !present.includes(name)) }
@@ -143,29 +146,33 @@ export class ChatMoves {
     return { needsCheckout: true, reason: `No folder of this project on ${this.name(destinationId)} shares Git history with ${source.directory}.` }
   }
 
-  /** The user confirmed a review. The transfer continues in the background and reports through the runtime view. */
+  /** The desktop starts the transfer after checking the selected destination. */
   start(id: string, modelId: string, untracked: string[]) {
     const reviewed = this.reviews.get(id)
     if (!reviewed) {
       if (this.store.db.prepare("SELECT 1 FROM chat_moves WHERE id=?").get(String(id))) return
-      throw new Error("Review the move again.")
+      throw new Error("Choose the computer again.")
     }
     const { threadId, source, destination, review } = reviewed
     if (!Array.isArray(untracked) || untracked.some(path => !review.untracked.some(file => file.path === path))) throw new Error("Choose untracked files from the review.")
     if (review.refusal) throw new Error(review.refusal)
-    if (moveSize(review, untracked) > moveLimit) throw new Error(`Choose fewer files. A move can carry up to ${moveLimit / 1024 / 1024} MB.`)
+    if (moveSize(review, untracked) > moveLimit) throw new Error(`The move exceeds ${moveLimit / 1024 / 1024} MB. Ignore large untracked files or push and fetch commits first.`)
     const account = [...this.runtime.accounts(), ...this.devices.accounts()].find(account => account.id === String(modelId).split("/")[0])
     if (!account || account.error || account.authRequired || !modelRunsOn(modelId, destination.computerId)) throw new Error("Choose a signed-in account and model on the destination computer.")
     this.requireIdle(threadId)
+    // A folder can be unlinked while the computers compare their Git histories.
+    this.store.threadFolder(threadId, destination.computerId, destination.directory)
+    const current = this.source(threadId, reviewed.projectId)
+    if (current.computerId !== source.computerId || current.directory !== source.directory) throw new Error("This chat changed checkouts. Choose the computer again.")
     this.reviews.delete(id)
     this.store.db.prepare("DELETE FROM chat_moves WHERE thread_id=?").run(threadId)
     const move = this.save({ id, threadId, modelId, workerId: reviewed.workerId, source, destination, sourceId: source.computerId, destinationId: destination.computerId, state: "capturing", startedAt: Date.now() })
     void this.run(move, reviewed, untracked)
   }
 
-  private async run(move: Move, { review, known }: Reviewed, untracked: string[]) {
+  private async run(move: Move, reviewed: Reviewed, untracked: string[]) {
     try {
-      const bundle = await this.capture(move, review, known, untracked, state => { move = this.save({ ...move, state }) })
+      const bundle = await this.capture(reviewed, untracked, state => { move = this.save({ ...move, state }) })
       move = this.save({ ...move, state: "unpacking", bundle })
       this.switch(move, await this.unpack(move, bundle))
     } catch (error) {
@@ -177,25 +184,20 @@ export class ChatMoves {
   }
 
   /** Captures the source and stages the bundle on the destination. Nothing exists there yet, so a failure needs no cleanup by the user. */
-  async capture(transfer: Transfer, review: SourceReview, known: string[], untracked: string[], progress: (state: "sending") => void = () => {}): Promise<Bundle> {
-    const { id, source, destination } = transfer
+  private async capture(transfer: Reviewed, untracked: string[], progress: (state: "sending") => void): Promise<Bundle> {
+    const { id, source, destination, review, known, upload } = transfer
     const staged = this.service.moves.bundle(id)
     try {
       const bundle = await this.at<Bundle>(source, { command: "moveCapture", id, review, known, untracked }, transferTimeout)
       progress("sending")
       if (source.computerId !== "local") {
-        const file = await open(staged, "wx", 0o600)
-        try {
-          let received = 0
-          for await (const chunk of await this.devices.download(source.computerId, `/device/moves/${id}`)) {
-            received += chunk.length
-            if (received > bundle.size) throw new Error("The transfer was larger than expected.")
-            await file.writeFile(chunk)
-          }
-        } finally { await file.close() }
+        const stream = await this.devices.download(source.computerId, `/device/moves/${id}`)
+        await this.service.moves.receive(id, bundle.size, stream)
       }
       if (destination.computerId !== "local") {
-        await this.hosts.call(destination.computerId, { command: "receiveMove", coordinatorId: this.store.hubId, id, size: bundle.size, sha256: bundle.sha256 }, createReadStream(staged))
+        if (upload) await this.devices.call(destination.computerId, `/device/moves/${id}`, await fs.openAsBlob(staged), transferTimeout)
+        // Older devices support downloads only. Select the transport before sending anything.
+        else await this.hosts.call(destination.computerId, { command: "receiveMove", coordinatorId: this.store.hubId, id, size: bundle.size, sha256: bundle.sha256 }, fs.createReadStream(staged))
         await rm(staged, { force: true })
       }
       return bundle

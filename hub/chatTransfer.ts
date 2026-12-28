@@ -71,33 +71,44 @@ async function file(root: string, path: string): Promise<MoveFile> {
 
 /** Commits reachable from `base` that the destination lacks, and the shared commits they build on. */
 async function missingCommits(root: string, base: string, known: string[]) {
+  if (known.includes(base)) return { commits: [], shared: [base] }
   // Never ask a partial clone's remote for commits that only the destination has.
   const checked = await git(root, ["cat-file", "--batch-check=%(objecttype) %(objectname)"], { input: known.join("\n") + "\n", env: { GIT_NO_LAZY_FETCH: "1" } })
   const held = lines(checked).flatMap(line => line.startsWith("commit ") ? [line.slice(7)] : [])
-  if (held.includes(base)) return { commits: [], shared: [base] }
   const output = lines(await git(root, ["rev-list", "--boundary", "--stdin"], { input: [base, ...held.map(hash => "^" + hash)].join("\n") + "\n" }))
   return { commits: output.filter(hash => !hash.startsWith("-")), shared: output.flatMap(hash => hash.startsWith("-") ? [hash.slice(1)] : []) }
 }
 
 async function changesAgainst(root: string, base: string) {
-  const fields = (await git(root, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-status", "-z", base, "--"])).split("\0")
+  const [diff, others] = await Promise.all([
+    git(root, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-status", "-z", base, "--"]),
+    git(root, ["ls-files", "--others", "--exclude-standard", "-z"]),
+  ])
+  const fields = diff.split("\0")
   const changes: { path: string; status: string }[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) changes.push({ status: fields[i], path: fields[i + 1] })
-  return { changes, untracked: list(await git(root, ["ls-files", "--others", "--exclude-standard", "-z"])) }
+  return { changes, untracked: list(others) }
 }
 
 /** Reads what a move would carry. Nothing in the repository changes. */
 export async function reviewSource(directory: string, known: string[]): Promise<SourceReview> {
+  return (await inspectSource(directory, known)).review
+}
+
+async function inspectSource(directory: string, known: string[], filesOnly = false) {
   if (!Array.isArray(known) || known.length > knownLimit * 2 || known.some(hash => !commitId.test(hash))) throw new Error("Invalid destination history")
   const root = await checkoutRoot(directory)
-  const base = await currentCommit(root)
-  const branch = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim() || undefined
-  const [{ commits, shared }, { changes, untracked }, index, head, markers, trackedIgnored] = await Promise.all([
-    missingCommits(root, base, known), changesAgainst(root, base),
+  const [base, branch] = await Promise.all([
+    currentCommit(root),
+    git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).then(name => name.trim() || undefined, () => undefined),
+  ])
+  const [history, { changes, untracked }, index, head, markers, trackedIgnored] = await Promise.all([
+    filesOnly ? undefined : missingCommits(root, base, known), changesAgainst(root, base),
     git(root, ["ls-files", "-s", "-z"]), git(root, ["ls-tree", "-r", "-z", "--full-tree", base]),
     git(root, ["rev-parse", ...["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"].flatMap(name => ["--git-path", name])]),
     git(root, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"]),
   ])
+  const { commits = [], shared = [] } = history ?? {}
   const refusals: string[] = []
   const entries = list(index)
   if (entries.some(entry => /^\d+ [a-f0-9]+ [1-3]\t/.test(entry))) refusals.push("Resolve the merge conflicts in this checkout first.")
@@ -144,17 +155,18 @@ export async function reviewSource(directory: string, known: string[]): Promise<
   }
   if (!refusals.length && moveSize(result, []) > moveLimit) refusals.push(overLimit)
   if (refusals.length) result.refusal = refusals[0]
-  return result
+  return { review: result, shared }
 }
 const overLimit = `The commits and changed files are over the ${moveLimit / 1024 / 1024} MB limit for a move.`
 
 function requireUnchanged(before: SourceReview, now: SourceReview, selected: Set<string>) {
   const listed = (review: SourceReview) => JSON.stringify([review.base, review.branch, review.changed, review.untracked.map(({ path, stamp }) => selected.has(path) ? [path, stamp] : path), review.stays])
-  if (listed(before) !== listed(now)) throw new Error("The source checkout changed after the review. Review the move again.")
+  if (listed(before) !== listed(now)) throw new Error("The source checkout changed during the move. Choose the computer again.")
 }
 
 /** Writes `base` plus these working files as a tree through a temporary index. The checkout's own index is not touched. */
 async function treeWith(root: string, base: string, { present, deleted }: Changes) {
+  if (!present.length && !deleted.length) return (await git(root, ["rev-parse", base + "^{tree}"])).trim()
   const temporary = await mkdtemp(join(tmpdir(), "helios-move-"))
   try {
     const env = { GIT_INDEX_FILE: join(temporary, "index") }
@@ -177,7 +189,7 @@ export async function captureSource(id: string, before: SourceReview, known: str
   const selected = new Set(untracked)
   if (untracked.some(path => !before.untracked.some(file => file.path === path))) throw new Error("Choose untracked files from the review.")
   const { directory: root, base } = before
-  const review = await reviewSource(root, known)
+  const { review, shared } = await inspectSource(root, known)
   requireUnchanged(before, review, selected)
   if (review.refusal) throw new Error(review.refusal)
   if (!review.shared) throw new Error("The destination folder does not share Git history with this checkout.")
@@ -187,12 +199,13 @@ export async function captureSource(id: string, before: SourceReview, known: str
     deleted: review.changed.filter(file => file.status === "deleted").map(file => file.path),
   })
   // An edit that landed while files were being read would otherwise travel half-finished.
-  requireUnchanged(before, await reviewSource(root, known), selected)
+  const after = (await inspectSource(root, known, true)).review
+  requireUnchanged(before, after, selected)
+  if (after.refusal) throw new Error(after.refusal)
   const identity = { GIT_AUTHOR_NAME: "Helios", GIT_AUTHOR_EMAIL: "helios@localhost", GIT_COMMITTER_NAME: "Helios", GIT_COMMITTER_EMAIL: "helios@localhost" }
   const snapshot = (await git(root, ["commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", "Helios move snapshot"], { env: identity })).trim()
   // A bundle needs a named ref. This one exists only while Git writes the file.
   const ref = `refs/helios/moves/${id}`
-  const { shared } = await missingCommits(root, base, known)
   await git(root, ["update-ref", ref, snapshot])
   try { await git(root, ["bundle", "create", bundle, ref, "--not", ...shared], { timeout: 10 * minutes }) }
   finally { await git(root, ["update-ref", "-d", ref]) }
