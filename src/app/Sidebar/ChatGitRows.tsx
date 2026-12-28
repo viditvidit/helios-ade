@@ -4,7 +4,7 @@ import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { WebLink } from "@/components/WebLink"
 import { prColor, prIcons } from "@/features/Workbench"
-import { pullRequestsForQuery, useChatGitStatus, type GitQuery } from "./useChatGitStatus"
+import { pullRequestsForQuery, pullRequestState, useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
 export type OpenPullRequest = (url: string, root: { computerId: string; directory: string }) => void
 
@@ -30,26 +30,29 @@ function PullRequestRow({ query, url, state, openPullRequest }: { query: GitQuer
   </div>
 }
 
-/** `known` lists pull request links shown elsewhere, so a branch's own pull requests do not repeat them. */
-export function ChatGitRows({ query, visible, iconOnly, openPullRequest, known }: { query: GitQuery; visible: boolean; iconOnly?: boolean; openPullRequest?: OpenPullRequest; known?: ReadonlySet<string> }) {
+export function PullRequestIcon({ path, state }: { path: string; state: keyof typeof prIcons }) {
+  const label = `${path} · ${state} pull request`
+  return <span role="img" title={label} aria-label={label} className="inline-flex shrink-0">
+    <Icon icon={prIcons[state]} size={14} className={`size-3.5 ${prColor(state)}`} />
+  </span>
+}
+
+/**
+ * `known` lists pull request links shown elsewhere, so a branch's own pull requests do not repeat them.
+ * `showBranch` names a branch without a pull request.
+ */
+export function ChatGitRows({ query, visible, openPullRequest, known, showBranch }: { query: GitQuery; visible: boolean; openPullRequest?: OpenPullRequest; known: ReadonlySet<string>; showBranch: boolean }) {
   const status = useChatGitStatus(query)
   if (!visible || (status && status.data === undefined && status.nextRead === 0)) return null
   const { path } = query
   const data = status?.data
   const explicit = path.startsWith("https://github.com/")
-  const prs = pullRequestsForQuery(path, data)
-  const state = (prs.find(row => row.state === "open" || row.state === "draft") ?? prs[0])?.state
-  if (iconOnly) {
-    if (!state) return null
-    const label = `${path} · ${state} pull request`
-    return <span role="img" title={label} aria-label={label} className="inline-flex shrink-0">
-      <Icon icon={prIcons[state]} size={14} className={`size-3.5 ${prColor(state)}`} />
-    </span>
-  }
+  const state = pullRequestState(path, data)
   if (explicit) return <PullRequestRow query={query} url={path} state={state} openPullRequest={openPullRequest} />
   // A branch's own pull requests, which the chat may not have mentioned, replace the plain branch row when this card lists links.
-  const own = known && prs.filter(row => !known.has(row.url))
-  if (own?.length) return <>{own.map(row => <PullRequestRow key={row.url} query={query} url={row.url} state={row.state} openPullRequest={openPullRequest} />)}</>
+  const own = pullRequestsForQuery(path, data).filter(row => !known.has(row.url))
+  if (own.length) return <>{own.map(row => <PullRequestRow key={row.url} query={query} url={row.url} state={row.state} openPullRequest={openPullRequest} />)}</>
+  if (!showBranch) return null
   return <div className="flex min-w-0 items-center gap-2" title={state ? `${path} · ${state} PR` : path}>
     {state ? <Icon icon={prIcons[state]} className={`shrink-0 ${prColor(state)}`} /> : <WorkspaceBranch branch="" />}
     <span className="truncate">{path}</span>

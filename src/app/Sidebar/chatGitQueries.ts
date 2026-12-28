@@ -1,6 +1,7 @@
 import { localWorkspaceAccess } from "@/features/Hub"
 import type { Project, Session } from "@/features/Sessions"
-import { projectKey, sideChatParent, summaryOf } from "@/features/Sessions"
+import { projectKey, registeredProjectFolders, sideChatParent, summaryOf } from "@/features/Sessions"
+import type { GitChanges } from "@/features/Workbench"
 import type { ChatGitWork } from "@/shared/PreferencesProvider"
 import type { DelegationView } from "@/shared/delegation"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -18,10 +19,10 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
     (recordedHost === savedWork.computerId && recordedDirectory === savedWork.directory && recordedBranch === savedWork.branch)) ? savedWork : undefined
   const directory = work?.directory ?? recordedDirectory
   const host = work?.computerId ?? recordedHost
-  const access = host === recordedHost && directory === recordedDirectory && receipt?.access ? receipt.access :
-    host === "local" ? localWorkspaceAccess :
-    workspaceFor?.(chat.id, undefined, undefined, { id: host, name: host, directory, projectFolder: directory,
+  const accessFor = (threadId: string, folder: string) => host === "local" ? localWorkspaceAccess :
+    workspaceFor?.(threadId, undefined, undefined, { id: host, name: host, directory: folder, projectFolder: folder,
       projectDirectory: project.directory, projectId: projectKey(project), kind: "device", available: true })
+  const access = host === recordedHost && directory === recordedDirectory && receipt?.access ? receipt.access : accessFor(chat.id, directory)
   const pullRequests = work?.url ? [work.url] : !work || work.branch === recordedBranch ? summary.pullRequests : []
   const branch = work?.branch ?? recordedBranch
   const queries = new Map<string, GitQuery>()
@@ -36,14 +37,51 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
     queries.set(url, pullRequestQuery)
   }
   // A linked pull request is the more specific status for the row's own icon.
-  return { queries, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery }
+  // Turns name files in other project folders by absolute path; read those checkouts too.
+  // A remote chat's own access always reads its own checkout, so route the others by folder alone.
+  const paths = summary.changedPaths ?? []
+  const others = [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
+    .filter(folder => paths.some(path => path.startsWith(folder + "/") && !path.startsWith(directory + "/")))
+  const changes: GitQuery[] = paths.length ? [directory, ...others].map(root => ({ path: "", directory: root, access: root === directory ? access : accessFor("", root), computerId: host, changes: true })) : []
+  return { queries, changes, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery, branch: branch && branch !== "HEAD" ? branch : undefined }
+}
+
+/** Uncommitted lines in the files a chat changed. A partly staged file adds its staged and unstaged edits. */
+export function liveChatDiff(paths: readonly string[], checkouts: readonly { directory: string; changes?: GitChanges }[]) {
+  let files = 0, additions = 0, deletions = 0
+  checkouts.forEach(({ directory, changes }, index) => {
+    // Relative paths belong to the chat's own checkout, which comes first.
+    const own = new Set(paths.flatMap(path => path.startsWith(directory + "/") ? [path.slice(directory.length + 1)] : index === 0 ? [path] : []))
+    for (const entry of changes?.entries ?? []) {
+      if (!own.has(entry.path) && !(entry.previous_path && own.has(entry.previous_path))) continue
+      files++
+      for (const counts of [entry.staged_counts, entry.unstaged_counts]) {
+        additions += counts?.additions ?? 0
+        deletions += counts?.deletions ?? 0
+      }
+    }
+  })
+  return files ? { files, additions, deletions } : undefined
+}
+
+const sideChats = new WeakMap<Session[], Map<string, Session[]>>()
+function sideChatsOf(project: Project, parentId: string) {
+  let children = sideChats.get(project.sessions)
+  if (!children) {
+    sideChats.set(project.sessions, children = new Map())
+    for (const chat of project.sessions) {
+      const parent = sideChatParent(project, chat)
+      if (parent) children.set(parent.id, [...children.get(parent.id) ?? [], chat])
+    }
+  }
+  return children.get(parentId) ?? []
 }
 
 /** The chat, its side chats, and its delegated chats, parent first. */
 export function chatFamily(project: Project, root: Session, delegations: readonly DelegationView[] = []) {
   const chats = new Set([root])
   for (const parent of chats) {
-    for (const child of project.sessions) if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
+    for (const child of sideChatsOf(project, parent.id)) chats.add(child)
     for (const task of delegations) if (task.parentThreadId === parent.id) {
       const child = project.sessions.find(chat => chat.id === task.child.id)
       if (child) chats.add(child)
@@ -62,4 +100,15 @@ export function chatHoverGitQueries(project: Project, session: Session, lastChat
     }
   }
   return queries
+}
+
+/** Worktrees made for a chat, its side chats, or the tasks they delegated. */
+export function chatWorktreeCount(project: Project, session: Session, delegations: readonly DelegationView[], chatWorktree: WorkspaceRunner["chatWorktree"]) {
+  const family = new Set([...chatFamily(project, session, delegations)].map(chat => chat.id))
+  const trees = [
+    ...[...family].flatMap(id => chatWorktree?.(id) ?? []).filter(tree => tree.state === "ready"),
+    // Until its worktree exists, a task names its source checkout and has no base commit.
+    ...delegations.filter(task => task.worktree && task.base && family.has(task.parentThreadId)),
+  ]
+  return new Set(trees.flatMap(tree => tree.directory ? [`${tree.computerId}:${tree.directory}`] : [])).size
 }

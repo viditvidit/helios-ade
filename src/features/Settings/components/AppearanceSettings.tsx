@@ -9,6 +9,7 @@ import { isMacDesktop } from "@/shared/useMacPreference"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { colorThemes, type ColorTheme, type ColorThemeId } from "@/shared/colorThemes"
 import { selectedColorTheme, usePreferences, type Preferences } from "@/shared/PreferencesProvider"
+import { SidebarCustomizer, type SidebarSample } from "@/app/Sidebar/SidebarCustomizer"
 import { SettingRow } from "./SettingRow"
 
 const modes = [
@@ -120,7 +121,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
   </section>
 }
 
-export function AppearanceSettings() {
+export function AppearanceSettings({ sidebarSample }: { sidebarSample: SidebarSample }) {
   const { preferences, update, highRefreshRateError } = usePreferences()
   return <>
     <ThemePicker />
@@ -163,6 +164,9 @@ export function AppearanceSettings() {
           <Choice id="appearance-reply-media" setting="replyMediaOpenIn" options={[["dialog", "Dialog"], ["sidebar", "Right sidebar"]]} />
         </SettingRow>
       </FieldGroup>
+    </Section>
+    <Section id="settings-sidebar" title="Sidebar">
+      <SidebarCustomizer sample={sidebarSample} />
     </Section>
   </>
 }

@@ -1,7 +1,7 @@
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
-import { summarizeThread, type ChatSummary } from "@/shared/chatSummary"
+import { maxChangedPaths, summarizeThread, type ChatSummary } from "@/shared/chatSummary"
 import { isHeliosContextTitle, promptTitle } from "@/shared/previewText"
 export { promptTitle }
 
@@ -121,6 +121,7 @@ export function summaryOf(session: Session): ChatSummary {
       const loaded = new Set(session.turns.map(turn => turn.id))
       summary = { ...summary, hasHistory: summary.hasHistory || previous.hasHistory,
         hasFileChanges: summary.hasFileChanges || previous.hasFileChanges || (previous.lastTurn?.changedFiles ? true : undefined),
+        changedPaths: [...new Set([...summary.changedPaths ?? [], ...previous.changedPaths ?? []])].slice(0, maxChangedPaths),
         lastAcceptedPromptAt: Math.max(summary.lastAcceptedPromptAt ?? 0, previous.lastAcceptedPromptAt ?? 0) || undefined,
         ancestry: [...previous.ancestry.filter(turn => !loaded.has(turn.id)), ...summary.ancestry],
         githubRefs: [...summary.githubRefs, ...previous.githubRefs.filter(ref => !loaded.has(ref.runId))],

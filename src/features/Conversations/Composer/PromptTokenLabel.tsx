@@ -54,7 +54,7 @@ function ModelLabel({ raw }: { raw: string }) {
   return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="model" title={model ? [model.name, effortText, model.provider ?? model.providerKind].filter(Boolean).join(" · ") : raw}>
     {model && <span className="me-1 inline-block align-[-0.15em]"><AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} /></span>}
     {model?.name ?? id.split("/").at(-1)}
-    {effortText && <span className="ms-1 font-normal text-muted-foreground">{effortText}</span>}
+    {effortText && <>{" "}<span className="font-normal text-muted-foreground">{effortText}</span></>}
   </span>
 }
 

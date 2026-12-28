@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core"
+import type { SidebarSample } from "@/app/Sidebar/SidebarCustomizer"
 import { AppearanceSettings } from "./components/AppearanceSettings"
 import { DesktopNotifications } from "./components/DesktopNotifications"
 import { UsageAlerts } from "./components/UsageAlerts"
@@ -98,12 +99,14 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ active, runner, panels, activeSection, selectSection, sidebarHeader, header }: {
+export function SettingsPage({ active, runner, panels, activeSection, selectSection, sidebarHeader, header, sidebarSample }: {
   active: boolean; runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
   /** Top row of the sections sidebar, such as the window controls band and Back/Forward. */
   sidebarHeader?: ReactNode
   /** Top row above the section content, such as notices. */
   header?: ReactNode
+  /** What the sidebar row preview shows in Appearance. */
+  sidebarSample: SidebarSample
 }) {
   const { preferences: prefs, update, reset, storageError, keepAwakeError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
@@ -197,7 +200,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                     usage={runner.usage} onRefresh={runner.refreshModels} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
               </FieldGroup>}
-              {id === "appearance" && <AppearanceSettings />}
+              {id === "appearance" && <AppearanceSettings sidebarSample={sidebarSample} />}
               {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "worktrees" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-pull-requests">
                 <h3 id="settings-pull-requests" className="font-medium">Pull requests</h3>

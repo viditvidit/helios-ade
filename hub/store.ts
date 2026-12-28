@@ -170,7 +170,7 @@ export class Store {
     const imports = new Map(this.db.prepare(`SELECT thread_id,native_id,parent_native_id,host,home,archive,provider,source_directory,shown
       FROM imports WHERE thread_id IN (SELECT id FROM threads)`).all().map(row => [row.thread_id, row]))
     // Only reuse summaries from the same transcript projection and summary format.
-    const summaryVersion = 1
+    const summaryVersion = 3
     const cached = new Map(history || summaries ? this.db.prepare(`
       SELECT t.id, s.data, s.event_id, COALESCE((SELECT event_id FROM orchestration_events
         WHERE thread_id=t.id ORDER BY sequence DESC LIMIT 1),'') AS latest,

@@ -6,6 +6,7 @@ import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
 import type { GitHubMergeMethod } from "./github"
 import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
+import { defaultSidebarLayout, normalizeSidebarLayout, type SidebarRowLayout, type SidebarView } from "./sidebarLayout"
 import { saveShared, watchShared } from "./sharedStorage"
 import { useMacPreference } from "./useMacPreference"
 
@@ -38,7 +39,8 @@ export type Preferences = {
   liveWork: "verbose" | "summary" | "status"
   /** Where selecting an image or video in chat opens it. */
   replyMediaOpenIn: "dialog" | "sidebar"
-  sidebarView: "project" | "activity"
+  sidebarView: SidebarView
+  sidebarLayout: SidebarRowLayout
   deviceIcons: Record<string, DeviceKind>
   reviewStartedAt: number
   readReplies: Record<string, number>
@@ -113,6 +115,7 @@ const defaults: Preferences = {
   liveWork: "summary",
   replyMediaOpenIn: "dialog",
   sidebarView: "project",
+  sidebarLayout: defaultSidebarLayout,
   deviceIcons: {},
   reviewStartedAt: Date.now(),
   readReplies: {},
@@ -186,7 +189,7 @@ function readPreferences(): Preferences {
       if (Array.isArray(groups) && groups.includes("Needs Input")) {
         preferences.collapsedActivityGroups = groups.map(group => group === "Needs Input" ? "Needs Attention" : group)
       }
-      return { ...defaults, ...preferences }
+      return { ...defaults, ...preferences, sidebarLayout: normalizeSidebarLayout(preferences.sidebarLayout, preferences.sidebarView === "activity" ? "activity" : "project") }
     }
   } catch {
     // The workspace still opens if preference storage is unavailable.

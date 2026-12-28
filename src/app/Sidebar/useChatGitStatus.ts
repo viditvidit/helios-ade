@@ -1,7 +1,9 @@
-import { useEffect, useEffectEvent, useReducer } from "react"
+import { startTransition, useEffect, useEffectEvent, useReducer } from "react"
+import type { GitChanges } from "@/features/Workbench"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
-export type GitQuery = { directory: string; access?: WorkspaceAccess; path: string; computerId?: string }
+/** `changes` reads the checkout's uncommitted files instead of a branch or pull request. */
+export type GitQuery = { changes?: true; directory: string; access?: WorkspaceAccess; path: string; computerId?: string }
 export type PullRequestState = "open" | "draft" | "closed" | "merged"
 
 export function pullRequestsForQuery(path: string, data?: string) {
@@ -13,39 +15,50 @@ export function pullRequestsForQuery(path: string, data?: string) {
     return [{ url, state }]
   })
 }
+
+/** The state a chat shows for its branch or link: an open pull request before a finished one. */
+export function pullRequestState(path: string, data?: string) {
+  const rows = pullRequestsForQuery(path, data)
+  return (rows.find(row => row.state === "open" || row.state === "draft") ?? rows[0])?.state
+}
+
 type Read = { query: GitQuery; after?: number }
 type Entry = {
   id: number
   data?: string
+  changes?: GitChanges
   nextRead: number
   checkedAt: number
   pending?: boolean
   listeners: Set<() => void>
 }
 
-const cache = new WeakMap<WorkspaceAccess, Map<string, Entry>>()
+// Keyed by computer and checkout: each remote chat has its own access object, even for a checkout they share.
+const cache = new Map<string, Entry>()
 const interval = 60_000
-const waiting: (() => Promise<void>)[] = []
-let active = 0
+const changesInterval = 15_000
+type Lane = { active: number; waiting: (() => Promise<void>)[] }
+// Separate lanes keep a slow computer or GitHub from holding up local line counts.
+const lanes: Record<"local" | "github" | "remote", Lane> = {
+  local: { active: 0, waiting: [] }, github: { active: 0, waiting: [] }, remote: { active: 0, waiting: [] },
+}
 let nextId = 0
 
-export function chatGitStatus({ access, directory, path }: GitQuery) {
+export function chatGitStatus({ access, computerId, directory, path, changes }: GitQuery) {
   if (!access) return
-  let entries = cache.get(access)
-  if (!entries) cache.set(access, entries = new Map())
-  const key = JSON.stringify([directory, path])
-  let entry = entries.get(key)
-  if (!entry) entries.set(key, entry = { id: nextId++, nextRead: 0, checkedAt: 0, listeners: new Set() })
+  const key = JSON.stringify([computerId ?? access.id ?? "local", directory, path, changes])
+  let entry = cache.get(key)
+  if (!entry) cache.set(key, entry = { id: nextId++, nextRead: 0, checkedAt: 0, listeners: new Set() })
   return entry
 }
 
-function drain() {
-  while (active < 2 && waiting.length) {
-    const run = waiting.shift()!
-    active++
+function drain(lane: Lane) {
+  while (lane.active < 2 && lane.waiting.length) {
+    const run = lane.waiting.shift()!
+    lane.active++
     void run().finally(() => {
-      active--
-      drain()
+      lane.active--
+      drain(lane)
     })
   }
 }
@@ -54,26 +67,31 @@ function refresh({ query, after = 0 }: Read, entry: Entry) {
   const { access, directory, path } = query
   if (!access || entry.pending || (Date.now() < entry.nextRead && entry.checkedAt >= after)) return
   const explicit = path.startsWith("https://github.com/")
+  const lane = lanes[access.remote(directory) ? "remote" : query.changes ? "local" : "github"]
   entry.pending = true
-  waiting.push(async () => {
+  lane.waiting.push(async () => {
     if (!entry.listeners.size || document.hidden) {
       entry.pending = false
       return
     }
     const checkedAt = Date.now()
     let data: string | undefined
+    let changes: GitChanges | undefined
     try {
-      data = await access.invoke<string>("project_branch_prs", { directory, path, mergeStatus: !explicit })
+      if (query.changes) changes = await access.invoke<GitChanges>("project_changes", { directory })
+      else data = await access.invoke<string>("project_branch_prs", { directory, path, mergeStatus: !explicit })
     } catch {
       // Leave the status unknown until the owning computer can answer.
     }
+    const same = entry.checkedAt > 0 && data === entry.data && JSON.stringify(changes) === JSON.stringify(entry.changes)
     entry.data = data
+    entry.changes = changes
     entry.checkedAt = checkedAt
-    entry.nextRead = explicit && data?.split("\t")[1] === "merged" ? Infinity : checkedAt + interval
+    entry.nextRead = explicit && data?.split("\t")[1] === "merged" ? Infinity : checkedAt + (query.changes && !access.remote(directory) ? changesInterval : interval)
     entry.pending = false
-    for (const notify of entry.listeners) notify()
+    if (!same) for (const notify of entry.listeners) notify()
   })
-  drain()
+  drain(lane)
 }
 
 export function useChatGitReads(reads: Read[]) {
@@ -87,13 +105,13 @@ export function useChatGitReads(reads: Read[]) {
   const observe = useEffectEvent(() => {
     if (!entries.size) return
     let redrawTimer: number | undefined
-    const notify = () => { redrawTimer ??= window.setTimeout(() => { redrawTimer = undefined; redraw() }, 50) }
+    const notify = () => { redrawTimer ??= window.setTimeout(() => { redrawTimer = undefined; startTransition(redraw) }, 50) }
     const poll = () => {
       if (!document.hidden) for (const [entry, read] of entries) refresh(read, entry)
     }
     for (const entry of entries.keys()) entry.listeners.add(notify)
     poll()
-    const timer = window.setInterval(poll, interval)
+    const timer = window.setInterval(poll, [...entries.values()].some(read => read.query.changes) ? changesInterval : interval)
     document.addEventListener("visibilitychange", poll)
     return () => {
       window.clearTimeout(redrawTimer)
