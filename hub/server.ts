@@ -286,6 +286,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
+    else if (request.method === "GET" && url.pathname === "/devices/health") result = devices.health()
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)

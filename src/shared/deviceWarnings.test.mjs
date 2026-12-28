@@ -12,7 +12,7 @@ import {
 import {
   parseCgroupPaths,
   parseCgroupStat,
-  parseLoadavg,
+  processTrees,
   parseMeminfo,
   parseMountPoints,
   parseProcStat,
@@ -170,7 +170,6 @@ test("Linux /proc, cgroup, mountinfo, and process-tree memory parsers", () => {
   assert.deepEqual(parseCgroupPaths("0::/user.slice/helios.service\n"), { v2: "/user.slice/helios.service", v1Memory: undefined })
   assert.deepEqual(parseCgroupPaths("4:memory:/docker/abc\n2:cpu:/docker/abc\n"), { v2: undefined, v1Memory: "/docker/abc" })
   assert.equal(parseCgroupStat("anon 100\ninactive_file 4096\n", ["inactive_file"]), 4096)
-  assert.deepEqual(parseLoadavg("3.25 2.10 1.50 2/312 9999"), [3.25, 2.1, 1.5])
   assert.deepEqual(parseMountPoints("22 1 8:1 / / rw - ext4 /dev/sda1 rw\n23 22 8:2 / /mnt/my\\040work rw - ext4 /dev/sdb1 rw\n"), ["/mnt/my work", "/"])
   assert.deepEqual(parseProcStat("42 (node (worker)) S 10 42 42 0 -1"), { state: "S", ppid: 10, sid: 42 })
   assert.equal(parseProcStatusRss("Name:\tnode\nVmRSS:\t  51200 kB\n"), 51200 * 1024)
@@ -184,12 +183,12 @@ test("Linux /proc, cgroup, mountinfo, and process-tree memory parsers", () => {
     { pid: 301, ppid: 300, sid: 300, rssBytes: 100 * MIB }, // tool child
     { pid: 400, ppid: 100, sid: 400, rssBytes: 600 * MIB }, // ACP agent
   ]
-  const summed = sumProcessTreeMemory(entries, [
+  const summed = sumProcessTreeMemory(processTrees(entries, [
     { kind: "terminal", id: "term-1", pid: 200, directory: "/work/a" },
     { kind: "run", id: "run-a", pid: 300, directory: "/work/a" },
     { kind: "run", id: "run-b", pid: 300, directory: "/work/b" },
     { kind: "run", id: "run-acp", pid: 400, directory: "/work/c" },
-  ], 100)
+  ], 100))
 
   assert.deepEqual(summed, [
     { kind: "run", id: "run-acp", directory: "/work/c", rssBytes: 600 * MIB },

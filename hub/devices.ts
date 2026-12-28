@@ -82,19 +82,23 @@ export class Devices {
     const dirs = this.registeredDirectories(hostId)
     return dirs.length ? `/device/health?${new URLSearchParams(dirs.map(directory => ['path', directory])).toString()}` : '/device/health'
   }
-  private enrichResources(resources?: DeviceResources): DeviceResources | undefined {
+  health() {
+    const now = Date.now()
+    return Object.fromEntries([...this.healthTrackers].map(([id, tracker]) => [id, evaluateDeviceHealth(tracker, now)]))
+  }
+  private enrichResources({ resources, openTerminals }: DeviceHealth): DeviceResources | undefined {
     if (!resources) return undefined
-    if (!resources.processes?.length || !this.resolveRunThread) return resources
+    if (!resources.processes?.length) return resources
     return {
       ...resources,
       processes: resources.processes.map(item => item.kind === 'run'
         ? { ...item, threadId: item.threadId ?? this.resolveRunThread?.(item.id) }
-        : item),
+        : { ...item, owner: openTerminals?.find(shell => shell.sessionId === item.id && shell.directory === item.directory)?.owner }),
     }
   }
   /** Background health check that never marks a device unavailable, so warnings cannot block work. */
   private async probeHealth(hostId: string) {
-    const device = this.connections().find(d => d.hostId === hostId)
+    const device = this.findConnection(hostId)
     if (!device || device.status !== 'connected') return
     const port = await this.hosts.tunnel(hostId, device.port)
     const response = await fetch(`http://127.0.0.1:${port}${this.healthPath(hostId)}`, {
@@ -104,7 +108,7 @@ export class Devices {
     if (!response.ok || response.headers.get('X-Helios-Device') !== device.deviceId) return
     const health = await response.json() as DeviceHealth
     const receivedAt = Date.now()
-    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health.resources), receivedAt))
+    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), receivedAt))
   }
   startHealthPolling() {
     if (this.healthTimer) return
@@ -261,13 +265,13 @@ export class Devices {
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
-    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health.resources), Date.now()))
+    this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), Date.now()))
     this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, deviceQueue: health.deviceQueue === true, autoStart: health.autoStart === true, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
   private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {
     const host = this.hosts.host(hostId)
-    const old = this.connections().find(device => device.hostId === hostId)
+    const old = this.findConnection(hostId)
     if (!detectOnly && (old?.catalog?.version ?? 0) > CATALOG_VERSION) throw new Error('Update the desktop build to match the newer device runtime.')
     const { files, release } = this.bundle ??= packageDevice()
     const ssh = this.hosts.ssh(host)

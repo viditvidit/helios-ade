@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat, statfs } from "node:fs/promises"
 import { availableParallelism, cpus, loadavg } from "node:os"
 import { posix } from "node:path"
+import { isMemoryLow, areDisksAlmostFull, isLoadOverloaded } from "../src/shared/deviceWarnings.ts"
 import type {
   DeviceDiskReading,
   DeviceLoadReading,
@@ -209,16 +210,9 @@ async function readDisks(checkoutPaths: readonly string[], dataDirectory: string
   return byDev.size ? [...byDev.values()] : undefined
 }
 
-export function parseLoadavg(text: string): [number, number, number] | undefined {
-  const parts = text.trim().split(/\s+/)
-  if (parts.length < 3) return undefined
-  const values = parts.slice(0, 3).map(Number)
-  return values.every(Number.isFinite) ? [values[0], values[1], values[2]] : undefined
-}
-
-async function readLoad(): Promise<DeviceLoadReading | undefined> {
+function readLoad(): DeviceLoadReading | undefined {
   if (process.platform !== "linux") return undefined
-  const parsed = parseLoadavg((await readText("/proc/loadavg")) ?? "") ?? loadavg()
+  const parsed = loadavg()
   const count = typeof availableParallelism === "function" ? availableParallelism() : cpus().length
   if (!count || count <= 0 || !parsed.every(Number.isFinite)) return undefined
   return { load1: parsed[0], load5: parsed[1], load15: parsed[2], cpus: count }
@@ -240,11 +234,11 @@ export function parseProcStatusRss(text: string): number {
   return match ? Number(match[1]) * 1024 : 0
 }
 
-export function sumProcessTreeMemory(
+export function processTrees(
   entries: readonly ProcEntry[],
   owners: readonly ProcessOwner[],
   servicePid?: number,
-): DeviceProcessMemory[] {
+) {
   const byPid = new Map<number, ProcEntry>()
   const children = new Map<number, number[]>()
   const bySession = new Map<number, number[]>()
@@ -264,13 +258,13 @@ export function sumProcessTreeMemory(
   }
 
   const serviceSid = servicePid !== undefined ? byPid.get(servicePid)?.sid : undefined
-  const results: DeviceProcessMemory[] = []
+  const results = []
   for (const owner of owners) {
     if (!byPid.has(owner.pid)) continue
     const visited = new Set<number>([owner.pid])
     const queue = [owner.pid]
     while (queue.length) {
-      const current = queue.shift()!
+      const current = queue.pop()!
       const info = byPid.get(current)
       for (const child of children.get(current) ?? []) {
         if (!visited.has(child)) { visited.add(child); queue.push(child) }
@@ -282,17 +276,21 @@ export function sumProcessTreeMemory(
         }
       }
     }
-    let rssBytes = 0
-    for (const pid of visited) rssBytes += byPid.get(pid)?.rssBytes ?? 0
     results.push({
       kind: owner.kind,
       id: owner.id,
       directory: owner.directory,
-      rssBytes,
+      members: [...visited].map(pid => byPid.get(pid)!),
       ...(owner.kind === "run" && (runPidCounts.get(owner.pid) ?? 0) > 1 ? { shared: true } : {}),
     })
   }
-  return results.sort((a, b) => b.rssBytes - a.rssBytes).slice(0, MAX_PROCESS_CONSUMERS)
+  return results
+}
+
+export function sumProcessTreeMemory(trees: ReturnType<typeof processTrees>): DeviceProcessMemory[] {
+  return trees.map(({ members, ...owner }) => ({
+    ...owner, rssBytes: members.reduce((sum, entry) => sum + entry.rssBytes, 0),
+  })).sort((a, b) => b.rssBytes - a.rssBytes).slice(0, MAX_PROCESS_CONSUMERS)
 }
 
 async function readProcessMemory(owners: readonly ProcessOwner[]): Promise<DeviceProcessMemory[] | undefined> {
@@ -306,18 +304,22 @@ async function readProcessMemory(owners: readonly ProcessOwner[]): Promise<Devic
   for (let i = 0; i < pids.length; i += PROC_BATCH) {
     const batch = pids.slice(i, i + PROC_BATCH)
     const rows = await Promise.all(batch.map(async pid => {
-      const [statText, statusText] = await Promise.all([
-        readText(`/proc/${pid}/stat`),
-        readText(`/proc/${pid}/status`),
-      ])
+      const statText = await readText(`/proc/${pid}/stat`)
       if (!statText) return undefined
       const parsed = parseProcStat(statText)
       if (!parsed || parsed.state === "Z") return undefined
-      return { pid, ppid: parsed.ppid, sid: parsed.sid, rssBytes: statusText ? parseProcStatusRss(statusText) : 0 }
+      return { pid, ppid: parsed.ppid, sid: parsed.sid, rssBytes: 0 }
     }))
     for (const row of rows) if (row) entries.push(row)
   }
-  return sumProcessTreeMemory(entries, owners, process.pid)
+  const trees = processTrees(entries, owners, process.pid)
+  const members = [...new Set(trees.flatMap(tree => tree.members))]
+  for (let i = 0; i < members.length; i += PROC_BATCH) {
+    await Promise.all(members.slice(i, i + PROC_BATCH).map(async entry => {
+      entry.rssBytes = parseProcStatusRss(await readText(`/proc/${entry.pid}/status`) ?? "")
+    }))
+  }
+  return sumProcessTreeMemory(trees)
 }
 
 export async function collectDeviceResources(options: {
@@ -325,12 +327,13 @@ export async function collectDeviceResources(options: {
   dataDirectory: string
   owners: readonly ProcessOwner[]
 }): Promise<DeviceResources> {
-  const [memory, disks, load, processes] = await Promise.all([
+  const [memory, disks, load] = await Promise.all([
     readMemory(),
     readDisks(options.checkoutPaths, options.dataDirectory),
     readLoad(),
-    readProcessMemory(options.owners),
   ])
+  const processes = isMemoryLow(memory) || areDisksAlmostFull(disks) || isLoadOverloaded(load)
+    ? await readProcessMemory(options.owners) : undefined
   return {
     sampledAt: Date.now(),
     ...(memory ? { memory } : {}),

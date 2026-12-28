@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
 import { projectName } from "@/features/Sessions"
+import type { HubClient } from "../client"
 import type { DeviceCatalog } from "@/shared/devices"
 import {
   DEVICE_HEALTH_POLL_MS,
@@ -37,7 +38,6 @@ export type WarningTerminalTarget = {
 }
 
 type DeviceWarningsContextValue = {
-  healthFor: (hostId: string) => DeviceHealthSnapshot
   visibleWarningsFor: (hostId: string) => DeviceWarning[]
   openWarning: (hostId: string, name?: string) => void
 }
@@ -60,9 +60,14 @@ function readHidden(): HiddenDeviceWarnings {
   }
 }
 
+type Readings = Record<string, DeviceHealthSnapshot>
+function catalogReadings(catalog?: DeviceCatalog): Readings {
+  return Object.fromEntries(catalog?.devices.flatMap(device => device.health ? [[device.hostId, device.health]] : []) ?? [])
+}
+
 export function DeviceWarningsProvider({
   devices,
-  refreshDevices,
+  client,
   computerName,
   resolveChat,
   resolveTerminal,
@@ -70,7 +75,7 @@ export function DeviceWarningsProvider({
   children,
 }: {
   devices?: DeviceCatalog
-  refreshDevices?: () => Promise<void>
+  client?: Pick<HubClient, "api">
   computerName: (hostId: string) => string
   resolveChat: (threadId: string) => WarningChatTarget | undefined
   resolveTerminal: (sessionId: string) => WarningTerminalTarget | undefined
@@ -79,7 +84,9 @@ export function DeviceWarningsProvider({
 }) {
   const [hidden, setHidden] = useState<HiddenDeviceWarnings>(readHidden)
   const savedHidden = useRef<HiddenDeviceWarnings | undefined>(undefined)
-  const [now, setNow] = useState(() => Date.now())
+  const initial = useMemo(() => ({ health: catalogReadings(devices), now: Date.now() }), [devices])
+  const [sample, setSample] = useState<{ source: DeviceCatalog; health: Readings; now: number }>()
+  const latest = useRef<{ source: DeviceCatalog; health: Readings } | undefined>(undefined)
   const [opened, setOpened] = useState<{ hostId: string; name?: string }>()
   const [stopping, setStopping] = useState<string>()
   const [actionError, setActionError] = useState("")
@@ -97,22 +104,40 @@ export function DeviceWarningsProvider({
     setHidden(savedHidden.current)
   }), [])
 
-  const hasDevices = Boolean(devices?.devices.length)
   useEffect(() => {
-    if (!hasDevices && !opened) return
-    const interval = opened ? 15_000 : DEVICE_HEALTH_POLL_MS
-    const tick = () => {
-      setNow(Date.now())
-      if (hasDevices) void refreshDevices?.().catch(() => {})
+    if (!devices?.devices.length || !client) return
+    let cancelled = false, pending = false
+    const tick = async () => {
+      if (document.hidden || pending) return
+      pending = true
+      const fresh = await client.api<Readings>("/devices/health").catch(() => undefined)
+      pending = false
+      if (cancelled || document.hidden) return
+      const now = Date.now()
+      if (fresh) latest.current = { source: devices, health: fresh }
+      const health = latest.current?.source === devices ? latest.current.health : initial.health
+      setSample(previous => {
+        const last = previous?.source === devices ? previous : initial
+        if (!opened && devices.devices.every(({ hostId }) => {
+          const before = evaluateHealthSnapshot(last.health[hostId], last.now).warnings
+          const after = evaluateHealthSnapshot(health[hostId], now).warnings
+          return JSON.stringify(before) === JSON.stringify(after)
+        })) return previous
+        return { source: devices, health, now }
+      })
     }
-    const timer = setInterval(tick, interval)
-    return () => clearInterval(timer)
-  }, [hasDevices, opened, refreshDevices])
+    if (opened) void tick()
+    const timer = setInterval(tick, DEVICE_HEALTH_POLL_MS)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", tick)
+    }
+  }, [devices, client, opened, initial])
 
-  const healthFor = useCallback((hostId: string): DeviceHealthSnapshot => {
-    const device = devices?.devices.find(item => item.hostId === hostId)
-    return evaluateHealthSnapshot(device?.health, now)
-  }, [devices, now])
+  const { now, health } = sample && sample.source === devices ? sample : initial
+  const healthFor = useCallback((hostId: string) => evaluateHealthSnapshot(health[hostId], now), [health, now])
 
   const visibleWarningsFor = useCallback((hostId: string): DeviceWarning[] => {
     if (hostId === "local") return []
@@ -120,11 +145,9 @@ export function DeviceWarningsProvider({
   }, [healthFor, hidden])
 
   const openWarning = useCallback((hostId: string, name?: string) => {
-    setNow(Date.now())
     setActionError("")
     setOpened({ hostId, name })
-    void refreshDevices?.().catch(() => {})
-  }, [refreshDevices])
+  }, [])
 
   const hideWarning = useCallback((hostId: string, warning: DeviceWarning) => {
     const next = { ...hidden, [hiddenWarningKey(hostId, warning.kind)]: warning.since }
@@ -134,12 +157,12 @@ export function DeviceWarningsProvider({
   }, [healthFor, hidden])
 
   const value = useMemo<DeviceWarningsContextValue>(() => ({
-    healthFor,
     visibleWarningsFor,
     openWarning,
-  }), [healthFor, visibleWarningsFor, openWarning])
+  }), [visibleWarningsFor, openWarning])
 
   const activeHostId = opened?.hostId
+  const activeDevice = devices?.devices.find(device => device.hostId === activeHostId)
   const activeName = activeHostId ? (opened?.name || computerName(activeHostId)) : ""
   const activeHealth = activeHostId ? healthFor(activeHostId) : undefined
   const activeWarnings = activeHostId ? visibleWarningsFor(activeHostId) : []
@@ -162,7 +185,12 @@ export function DeviceWarningsProvider({
     <Dialog open={Boolean(activeHostId)} onOpenChange={open => { if (!open) { setOpened(undefined); setActionError("") } }}>
       <DialogContent className="max-w-lg">
         {activeHostId && activeHealth && <DeviceWarningDetails
-          hostId={activeHostId}
+          stopShell={client && devices && activeDevice?.status === "connected" ? async (sessionId, owner) => {
+            const catalog = await client.api<DeviceCatalog>("/devices/terminal/stop", { hostId: activeHostId, sessionId, owner })
+            const health = catalogReadings(catalog)
+            latest.current = { source: devices, health }
+            setSample({ source: devices, health, now: Date.now() })
+          } : undefined}
           name={activeName}
           health={activeHealth}
           warnings={activeWarnings}
@@ -182,6 +210,7 @@ export function DeviceWarningsProvider({
 }
 
 function DeviceWarningDetails({
+  stopShell,
   name,
   health,
   warnings,
@@ -195,7 +224,7 @@ function DeviceWarningDetails({
   resolveTerminal,
   openWorktrees,
 }: {
-  hostId: string
+  stopShell?: (sessionId: string, owner: number) => Promise<void>
   name: string
   health: DeviceHealthSnapshot
   warnings: DeviceWarning[]
@@ -307,6 +336,8 @@ function DeviceWarningDetails({
               const key = `${item.kind}:${item.id}`
               const chat = item.kind === "run" && item.threadId ? resolveChat(item.threadId) : undefined
               const terminal = item.kind === "terminal" ? resolveTerminal(item.id) : undefined
+              const stop = terminal?.stop ?? (item.kind === "terminal" && item.owner !== undefined && !stale && stopShell
+                ? () => stopShell(item.id, item.owner!) : undefined)
               const title = item.kind === "run"
                 ? (chat?.title || projectName(item.directory))
                 : (terminal?.label || projectName(item.directory))
@@ -327,8 +358,8 @@ function DeviceWarningDetails({
                     aria-label={`Stop chat ${title}`} onClick={() => void onStop(key, chat.stop)}>{busy ? "Stopping…" : "Stop"}</Button>}
                   {terminal && <Button type="button" size="xs" variant="outline" aria-label={`Open terminal ${title}`}
                     onClick={() => { onClose(); terminal.open() }}>Open</Button>}
-                  {terminal && <Button type="button" size="xs" variant="ghost" disabled={Boolean(stopping)}
-                    aria-label={`Stop terminal ${title}`} onClick={() => void onStop(key, terminal.stop)}>{busy ? "Stopping…" : "Stop"}</Button>}
+                  {stop && <Button type="button" size="xs" variant="ghost" disabled={Boolean(stopping)}
+                    aria-label={`Stop terminal ${title}`} onClick={() => void onStop(key, stop)}>{busy ? "Stopping…" : "Stop"}</Button>}
                 </div>
               </li>
             })}

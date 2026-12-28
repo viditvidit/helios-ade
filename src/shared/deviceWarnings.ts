@@ -27,6 +27,8 @@ export type DeviceProcessMemory = {
   id: string
   /** Coordinator chat ID resolved from `id` for `run` entries. */
   threadId?: string
+  /** Only interactive shells have a stop-capable owner. */
+  owner?: number
   directory: string
   rssBytes: number
   /** True when multiple active runs share one provider process (e.g. Codex app-server). */
