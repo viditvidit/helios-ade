@@ -32,7 +32,7 @@ export class DeviceService {
     }
   }
   busy() { return this.locks.size > 0 || Boolean(this.store.db.prepare("SELECT 1 FROM device_operations WHERE result IS NULL").get()) }
-  owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
+  owns(runId: string) { return this.runtime.deviceQueue?.owns(runId) || Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
@@ -107,6 +107,7 @@ export class DeviceService {
     return { runtime: this.runtime.view(after), requests: this.store.db.prepare('SELECT id,run_id AS runId,path,input,expires FROM device_context WHERE response IS NULL AND expires>? LIMIT 32').all(Date.now()).map(r => ({ id: String(r.id), runId: String(r.runId), remainingMs: Math.max(0, Number(r.expires) - Date.now()), path: r.path as 'read' | 'team', input: JSON.parse(String(r.input)) })) }
   }
   async context(runId: string, path: 'read' | 'team', input: unknown) {
+    if (path === "team" && (input as { tool?: string })?.tool === "helios_delegate_task") this.runtime.deviceQueue?.waitForResults(runId)
     const id = randomUUID(), expires = Date.now() + 25_000
     this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
     // The coordinating hub is told at once and answers through reply(), which settles this wait.

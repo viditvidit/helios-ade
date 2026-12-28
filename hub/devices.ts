@@ -177,7 +177,7 @@ export class Devices {
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
-    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, autoStart: health.autoStart === true, canStopForUpdate: health.canStopForUpdate })
+    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, deviceQueue: health.deviceQueue === true, autoStart: health.autoStart === true, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
   private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {

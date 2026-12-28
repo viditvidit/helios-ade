@@ -66,6 +66,12 @@ Suppose you diagnosed a login bug in a Cursor turn on your Mac and want to fix i
 
 If the original turn edited an untracked file on the Mac, that file belongs to the Mac checkout. Bring the required changes to Linux before asking Codex to use them. Your local terminal and Linux terminal each show their own state. Returning to the Mac account in the same chat lets you continue its original native session. [Switching and handoffs](user/agents-and-chats.md#switch-agents-in-the-same-chat)
 
+## Quit while a device works
+
+Queue a follow-up in the same chat on the same Linux account and checkout. Wait for **Queued on device** before quitting the Mac app. Linux sends the message once the preceding turn succeeds, with the model, permissions and attachments you selected. **Confirming device handover** means the Mac is still checking ownership. Reconnect to confirm the outcome without sending another copy.
+
+Stop or failure holds the next message for **Resume**. An uncertain outcome waits for verification. Edit, Delete and Steer first withdraw the message from Linux and are unavailable while disconnected. The Mac still handles approvals, delegated results, shared project references and PR watches. Keep it open for messages labeled **Waiting on Mac** and for devices without the queue update.
+
 ## When a device goes offline
 
 | When the connection drops | What to do |
@@ -89,7 +95,7 @@ Before checking execution, create a project from a single SSH folder and a separ
 4. **Verify worker isolation.** Give a worker a small edit, then use **Follow active agent** to inspect its worktree. The mapped main checkout should stay unchanged until you review and integrate the result. Integration requires a clean, compatible base; a divergent checkout should be rejected rather than overwritten.
 5. **Verify reconnect.** During a harmless remote task, temporarily disconnect the network and restore it. Expect a disconnected/uncertain state followed by reconciliation of the original run. Do not resubmit the prompt to recover it. The terminal may report a gap if older output is unavailable; input must not be replayed. Confirm there is only one run/result for the original submission.
 6. **Verify unavailable-device behavior.** Select a mapped device that becomes unreachable and refresh Files/Changes. Expect an error for that device, never local files presented under its name. The selector should continue to identify the selected computer.
-7. **Verify queued work.** During a long Linux turn, queue “Report the working directory once.” Disconnect until the device shows unavailable. Reconnect without resending. After the device confirms success, expect one follow-up on its saved route. Repeat with **Stop** and confirm the follow-up stays held.
+7. **Verify queued work.** During a long Linux turn, queue “Report the working directory once.” Wait for **Queued on device**, quit Helios and let the Linux turn finish. Reopen without resending. After the device confirms success, expect one follow-up on its saved route. Repeat with **Stop** and confirm the follow-up stays held.
 8. **Verify device setup.** Choose a new device under **Add computer or folder**. Confirm the default checkout and verify the linked folder is the repository root. Try editing the link to a destination containing an unrelated repository. Expect an error and the original link to remain. Compare the selector with `git status -sb` in each checkout. An unchanged, up-to-date branch shows only its name and folder.
 9. **Verify persistence.** Restart Helios. The chat and folders should remain. An SSH-only project should reopen on its registered computer, and an offline device should be shown as unavailable.
 

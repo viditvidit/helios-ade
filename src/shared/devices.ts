@@ -4,8 +4,8 @@ import type { ScratchpadImage } from './scratchpads.js'
 export type DeviceKind = 'laptop' | 'computer' | 'server'
 export const DEVICE_PROTOCOL = 1
 export type OpenDeviceTerminal = { sessionId?: string; owner?: number; directory: string }
-export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[]; catalogVersion?: number; runtimeUpdate?: 'available' | 'current' | 'newer'; autoStart?: boolean; canStopForUpdate?: boolean; updateBlockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
-export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; autoStart?: boolean; canStopForUpdate?: boolean; blockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
+export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[]; catalogVersion?: number; runtimeUpdate?: 'available' | 'current' | 'newer'; deviceQueue?: boolean; autoStart?: boolean; canStopForUpdate?: boolean; updateBlockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
+export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; deviceQueue?: boolean; autoStart?: boolean; canStopForUpdate?: boolean; blockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
 export const isTerminalUpdateBlocker = (message: string) => /^Close \d+ open Helios terminals? on this device\.$/.test(message)
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type LocalCodex = { binary?: string; codexVersion?: string; codexUpdate?: string; overridden?: boolean; error?: string }
