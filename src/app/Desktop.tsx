@@ -53,6 +53,8 @@ import { chatHoverGitQueries } from "./Sidebar/chatGitQueries"
 import { useShortcutPullRequests } from "./useShortcutPullRequests"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
+import { ContinueOnDialog, moveStatus } from "./ContinueOnDialog"
+import { moveRunning, type ChatMoveView } from "@/shared/chatMove"
 import { SplitChatTab } from "./SplitChatHeader"
 import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane, type SplitSide } from "./useSplitView"
 import { useSplitChatDrag } from "./useSplitChatDrag"
@@ -94,6 +96,7 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon, splitView: LayoutRightIcon, focusPrimaryPane: BubbleChatIcon, focusSecondaryPane: BubbleChatIcon, navigateBack: ArrowLeft01Icon, navigateForward: ArrowRight01Icon }
 
 const emptyDelegations: readonly DelegationView[] = []
+const emptyMoves: readonly ChatMoveView[] = []
 const noModels: readonly Model[] = []
 
 const appearanceModes = [
@@ -411,6 +414,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [followingComputer, setFollowingComputer] = useState<{ key: string; target?: WorkspaceComputer; error?: string }>()
   const registeredProjects = useMemo(() => desktop.projects.filter(projectVisible), [desktop.projects])
   const dialogProject = registeredProjects.find(p => projectKey(p) === projectDialog?.projectId)
+  const continueProject = registeredProjects.find(item => projectKey(item) === continueOn?.projectId)
+  const continueChat = continueProject?.sessions.find(chat => chat.id === continueOn?.id)
   const projectHasDetachedChat = dialogProject?.sessions.some(chat => chatWindows.moved.has(chat.id))
   const project = registeredProjects.find(item => projectKey(item) === desktop.projectId)
   const chatProject = useMemo(() => project && {
@@ -427,6 +432,36 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const activeSelection = selection?.projectId === projectId ? selection : undefined
   const chosen = activeSelection?.computer
   const delegations = runner?.delegations?.views() ?? emptyDelegations
+  const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
+  const [continueOn, setContinueOn] = useState<{ projectId: string; id: string; destinationId?: string; trigger: HTMLElement }>()
+  const chatMoves = runner?.chatMoves
+  // Each move belongs to the window that shows its chat.
+  const moves = (chatMoves?.views() ?? emptyMoves).filter(move => ownChatWindow ? move.threadId === ownChatWindow : !chatWindows.moved.has(move.threadId))
+  const appliedMoves = useRef(new Set<string>())
+  const applyMoves = useEffectEvent(() => {
+    for (const move of moves) {
+      if (move.state !== "done" || appliedMoves.current.has(move.id)) continue
+      const owner = desktopRef.current.projects.find(item => item.sessions.some(chat => chat.id === move.threadId))
+      if (!owner) continue
+      appliedMoves.current.add(move.id)
+      const ownerId = projectKey(owner)
+      updateSession(ownerId, move.threadId, chat => ({ ...chat, modelId: move.modelId, participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined }))
+      // Follow the chat's new worktree instead of an earlier manual computer choice.
+      if (owner.active === move.threadId) setSelection(current => current?.projectId === ownerId ? { projectId: ownerId, computer: undefined } : current)
+      setContinueOn(current => current?.id === move.threadId ? undefined : current)
+      void chatMoves?.dismiss(move.id).catch(() => { /* The hub drops it with the chat's next move. */ })
+    }
+  })
+  const finishedMoves = moves.filter(move => move.state === "done").map(move => move.id).join()
+  useEffect(() => { if (finishedMoves && !connecting) applyMoves() }, [finishedMoves, connecting])
+  usePublishNotices("chat-moves", moves.filter(move => move.state !== "done" && move.threadId !== continueOn?.id).map(move => {
+    const title = desktop.projects.flatMap(item => item.sessions).find(chat => chat.id === move.threadId)?.title ?? "Chat"
+    const settle = (action: (id: string) => Promise<void>) => () => void action(move.id).catch(error => setStorageError(error instanceof Error ? error.message : String(error)))
+    return { id: `move-${move.id}`, tone: moveRunning(move.state) ? "info" as const : move.state === "uncertain" ? "warning" as const : "error" as const,
+      text: `“${title}”: ${moveStatus(move, computerName(move.destinationId))}`,
+      action: move.state === "uncertain" && chatMoves ? { label: "Check", run: settle(chatMoves.check) } : undefined,
+      dismiss: move.state === "failed" && chatMoves ? settle(chatMoves.dismiss) : undefined }
+  }))
   const activeChat = chatProject?.sessions.find(chat => chat.id === project?.active && !chatWindows.moved.has(chat.id))
   const visibleSelection = workbenchParent(chatProject, activeChat, delegations) ?? activeChat
   const drafting = Boolean(chatProject && (desktop.draftProjectId === projectId || !chatProject.sessions.length ||
@@ -1641,10 +1676,11 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (kind === "split") return void openSplit(id, owner)
     if (kind === "window") return moveToWindow(id)
     // A moved chat is edited in its own window.
-    if (!ownChatWindow && (kind === "rename" || kind === "delete") && chatWindows.isMoved(id)) {
+    if (!ownChatWindow && (kind === "rename" || kind === "delete" || kind === "continue") && chatWindows.isMoved(id)) {
       chatWindows.focus(id)
       return
     }
+    if (kind === "continue") return setContinueOn({ projectId: projectKey(owner), id, trigger })
     if (kind === "archive") {
       const archived = preferences.archivedChats
       updatePreferences({ archivedChats: archived.includes(id) ? archived.filter(chat => chat !== id) : [...archived, id] })
@@ -2061,7 +2097,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   }
 
   const listComputers = runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])
-  const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
   const checkConnection = runner?.probeHost && (async (id: string) => {
     await runner.probeHost!(id)
     setFolderRefresh(value => value + 1)
@@ -2071,6 +2106,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })}
       modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection}
+      onContinue={selectedSession && project && chatContinuable(selectedSession) ? trigger => chatAction(selectedSession.id, "continue", trigger, project) : undefined}
       onSetup={projectFolderClient && projectId ? (hostId, trigger) => setProjectDialog({ action: "folders", projectId, hostId, trigger }) : undefined} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
@@ -2155,6 +2191,11 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   /** Top-level chats move to their own window. An imported chat moves once Helios continues it, since resuming it changes the workspace. */
   function chatMovable(chat: Session) {
     return isTauri() && !!persistence && !connecting && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
+      !(chat.importInfo?.continuation === "history-only" && !chat.participantId)
+  }
+  /** Top-level chats with a sent message can move to another computer with their code. The hub checks that the chat is idle. */
+  function chatContinuable(chat: Session) {
+    return Boolean(chatMoves && !connecting && summaryOf(chat).lastTurn) && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
       !(chat.importInfo?.continuation === "history-only" && !chat.participantId)
   }
   const openWorkspaceWindow = useEffectEvent(() => {
@@ -2439,6 +2480,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           return { pinnedChats: [...current.pinnedChats, session.id], chatLifecycle }
         }),
       },
+      continuable: chatContinuable(session),
       onAction: (action, trigger) => chatAction(session.id, action, trigger, project),
     } : undefined}
   />
@@ -2479,7 +2521,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                   setSettingsProjectId(projectKey(project))
                 } else setProjectDialog({ action, projectId: projectKey(project), trigger })
               }}
-              selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
+              selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} continuable={chatContinuable} markCompleted={markCompleted}
               nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences(current => ({ sidebarVisible: !current.sidebarVisible }))}
               canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
           }
@@ -2662,6 +2704,18 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       }} />
       {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
+      {continueChat && continueOn && chatMoves && !projectDialog && <ContinueOnDialog key={continueOn.id} chat={continueChat}
+        sourceId={runner.chatWorktree?.(continueChat.id)?.computerId ?? runner.lastChatRun?.(continueChat.id)?.hostId ?? "local"}
+        initialDestination={continueOn.destinationId} moves={chatMoves} computers={() => listComputers(continueOn.projectId)} computerName={computerName}
+        models={runner.models ?? []} defaultModel={hostId => continueProject?.agentDefaults?.[hostId]}
+        onSetup={hostId => {
+          // The review starts again on this computer after the checkout dialog closes.
+          setContinueOn({ ...continueOn, destinationId: hostId })
+          setProjectDialog({ action: "folders", projectId: continueOn.projectId, hostId, trigger: continueOn.trigger })
+        }}
+        onDevices={() => { setContinueOn(undefined); openSettings("devices") }}
+        close={() => setContinueOn(undefined)}
+        restoreFocus={() => { if (continueOn.trigger.isConnected) continueOn.trigger.focus(); else mainRef.current?.focus() }} />}
       {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={`${projectDialog.projectId}:${projectDialog.hostId ?? ""}`}
         project={dialogProject} client={projectFolderClient} initialHostId={projectDialog.hostId} onGitSignIn={id => openSettings("devices", id)}
         update={folders => {

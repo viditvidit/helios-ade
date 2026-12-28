@@ -20,6 +20,13 @@ export type SourceReview = {
   stays: { path: string; reason: string }[]
   refusal?: string
 }
+
+/** Bytes the move would carry, before compression. */
+export function moveSize(review: SourceReview, selected: string[]) {
+  const chosen = new Set(selected)
+  return review.commitBytes + [...review.changed, ...review.untracked.filter(({ path }) => chosen.has(path))].reduce((total, { size }) => total + size, 0)
+}
+
 type MovePlace = { computerId: string; directory: string; branch?: string }
 export type ChatMoveReview = { id: string; threadId: string; source: MovePlace; destination: MovePlace; review: SourceReview
   /** Project folders on the source computer that the chat could also edit. Their changes stay there. */

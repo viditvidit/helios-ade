@@ -2,12 +2,12 @@ import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { useRef, useState } from "react"
 import type { ReactElement } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon, SquareArrowUpRight02Icon, Tick02Icon, LayoutRightIcon } from "@hugeicons/core-free-icons"
+import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, ComputerPhoneSyncIcon, Delete02Icon, Edit03Icon, PinIcon, SquareArrowUpRight02Icon, Tick02Icon, LayoutRightIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 
-export type ThreadAction = "rename" | "delete" | "close" | "archive" | "complete" | "window" | "split"
+export type ThreadAction = "rename" | "delete" | "close" | "archive" | "complete" | "window" | "split" | "continue"
 
-export function ThreadMenu({ children, closeable, pin, archived, completable, bulkCompletion, deletable = true, movable, splittable, onAction }: {
+export function ThreadMenu({ children, closeable, pin, archived, completable, bulkCompletion, deletable = true, movable, splittable, continuable, onAction }: {
   children: ReactElement
   archived?: boolean
   closeable: boolean
@@ -17,6 +17,8 @@ export function ThreadMenu({ children, closeable, pin, archived, completable, bu
   /** Offers Move to New Window for a top-level chat. */
   movable?: boolean
   splittable?: boolean
+  /** Offers moving the chat and its code to another computer. */
+  continuable?: boolean
   pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
 }) {
@@ -47,7 +49,7 @@ export function ThreadMenu({ children, closeable, pin, archived, completable, bu
           <DropdownMenu.Item onSelect={bulkCompletion.clear}>Clear selection</DropdownMenu.Item>
         </> : <>
         <ThreadMenuItems pin={pin} archived={archived} closeable={closeable} completable={completable} deletable={deletable}
-          movable={movable} splittable={splittable} choose={choose} />
+          movable={movable} splittable={splittable} continuable={continuable} choose={choose} />
         </>}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
@@ -61,11 +63,12 @@ export type ThreadMenuOptions = {
   deletable?: boolean
   movable?: boolean
   splittable?: boolean
+  continuable?: boolean
   pin?: { pinned: boolean; toggle: () => void }
 }
 
 /** The chat actions shared by the sidebar row's context menu and the floating header's chat menu. */
-export function ThreadMenuItems({ pin, archived, closeable, completable, deletable = true, movable, splittable, choose }: ThreadMenuOptions & {
+export function ThreadMenuItems({ pin, archived, closeable, completable, deletable = true, movable, splittable, continuable, choose }: ThreadMenuOptions & {
   choose: (action: ThreadAction) => void
 }) {
   return <>
@@ -73,6 +76,7 @@ export function ThreadMenuItems({ pin, archived, closeable, completable, deletab
     <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
     {splittable && <DropdownMenu.Item onSelect={() => choose("split")}><Icon icon={LayoutRightIcon} />Open in split view</DropdownMenu.Item>}
     {movable && <DropdownMenu.Item onSelect={() => choose("window")}><Icon icon={SquareArrowUpRight02Icon} />Move to New Window</DropdownMenu.Item>}
+    {continuable && <DropdownMenu.Item aria-haspopup="dialog" onSelect={() => choose("continue")}><Icon icon={ComputerPhoneSyncIcon} />Continue on…</DropdownMenu.Item>}
     {completable && <DropdownMenu.Item onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed</DropdownMenu.Item>}
     {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive" : "Archive"}</DropdownMenu.Item>}
     {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}

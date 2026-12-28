@@ -6,7 +6,7 @@ import { createReadStream } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { moveLimit, type MoveFile, type SourceReview } from "../src/shared/chatMove.ts"
+import { moveLimit, moveSize, type MoveFile, type SourceReview } from "../src/shared/chatMove.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 
 export type Bundle = { base: string; snapshot: string; size: number; sha256: string }
@@ -147,10 +147,6 @@ export async function reviewSource(directory: string, known: string[]): Promise<
   return result
 }
 const overLimit = `The commits and changed files are over the ${moveLimit / 1024 / 1024} MB limit for a move.`
-export function moveSize(review: SourceReview, selected: string[]) {
-  const chosen = new Set(selected)
-  return review.commitBytes + [...review.changed, ...review.untracked.filter(({ path }) => chosen.has(path))].reduce((total, { size }) => total + size, 0)
-}
 
 function requireUnchanged(before: SourceReview, now: SourceReview, selected: Set<string>) {
   const listed = (review: SourceReview) => JSON.stringify([review.base, review.branch, review.changed, review.untracked.map(({ path, stamp }) => selected.has(path) ? [path, stamp] : path), review.stays])
