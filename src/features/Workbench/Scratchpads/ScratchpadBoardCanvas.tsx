@@ -308,7 +308,7 @@ function ImageNode({ data, selected }: NodeProps<BoardNode>) {
     <NodeResizer isVisible={selected} minWidth={48} minHeight={48} keepAspectRatio />
     <div className={`grid size-full place-items-center overflow-hidden rounded-md bg-muted/40 ${selectionRing(selected)}`}>
       {image
-        ? <ChatImage source={image.hash} alt={image.name} attachment={image.mimeType} readAttachment={board.readAttachment} thumbnail />
+        ? <ChatImage source={image.hash} alt={image.name} attachment={image.mimeType} readAttachment={board.readAttachment} thumbnail original />
         : <span className="text-xs text-muted-foreground">Image unavailable</span>}
     </div>
     <SideHandles />
@@ -793,6 +793,10 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       const target = committed.current
       if (!target.nodes.length) return
       void (async () => {
+        const activeHashes = new Set(target.nodes.flatMap(node => node.kind === "image" ? [node.hash] : []))
+        for (const hash of imageData.current.keys()) {
+          if (!activeHashes.has(hash)) imageData.current.delete(hash)
+        }
         for (const node of target.nodes) {
           if (node.kind !== "image" || imageData.current.has(node.hash) || !readAttachment) continue
           const blob = await readAttachment(node.hash).catch(() => undefined)

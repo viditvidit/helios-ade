@@ -18,12 +18,12 @@ import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
-import type { Session, SessionEdit, TurnReview } from "@/features/Sessions"
+import type { Session, SessionEdit, SidebarMedia, TurnReview } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions"
 import type { ProjectFolder } from "@/shared/hub"
 import { activeWorkbenchTab, openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench"
-import { OpenPlan, OpenedPlans } from "@/features/Conversations"
+import { OpenMedia, OpenPlan, OpenedPlans } from "@/features/Conversations"
 import { ComposerSlot, MessageFiles } from "@/features/Conversations"
 
 import type { TerminalTabs } from "@/features/Terminal"
@@ -188,6 +188,9 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }, [])
   const openPlan = useCallback((markdown: string) => {
     openTabAndShow({ id: uid(), kind: "plan", markdown })
+  }, [])
+  const openMedia = useCallback((item: SidebarMedia) => {
+    openTabAndShow({ id: uid(), kind: "media", ...item })
   }, [])
   const openFile = useCallback((path: string, fileDirectory?: string, root?: FileRoot) => {
     openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })
@@ -364,7 +367,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       split.resize(0.5)
     }} />
 
-  return <ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
+  return <ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenMedia.Provider value={openMedia}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={(layout, meta) => {
       terminalLayout.onLayoutChanged(layout, meta)
       if (!meta.isUserInteraction || !dock) return
@@ -431,5 +434,5 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         </div>
       </ResizablePanel>
     </ResizableGroup>
-  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></OpenMedia.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider>
 }

@@ -1,6 +1,6 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, Image01Icon, MessageMultiple01Icon, Note01Icon, Video01Icon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { isTauri } from "@tauri-apps/api/core"
@@ -28,7 +28,8 @@ import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import type { FileRoot } from "@/features/Sessions"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
-import { AddToChat, AskInSideChat, PlanPane, planTitle } from "@/features/Conversations"
+import { AddToChat, AskInSideChat, PlanPane, planTitle, ReplyMediaPane } from "@/features/Conversations"
+import { isReplyVideo } from "@/shared/replyMedia"
 import { gitHubRefLabel, type GitHubItemStatus, type GitHubRef } from "@/shared/github"
 import { prColor, prIcons } from "./Git/pullRequestStatus"
 import { ScratchpadPane } from "./Scratchpads/ScratchpadPane"
@@ -43,6 +44,7 @@ function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratc
   if (tab.kind === "file") return fileName(tab.path)
   if (tab.kind === "side-chat") return chat?.title ?? "Side chat"
   if (tab.kind === "plan") return planTitle(tab.markdown)
+  if (tab.kind === "media") return tab.file ? tab.file.name : tab.image.alt
   if (tab.kind === "scratchpad") {
     const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
     const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
@@ -418,6 +420,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
           const dirty = tab.kind === "file" && fileEditDirty(fileEditDraft(tab.id))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
+            : tab.kind === "media" ? tab.file && isReplyVideo(tab.file) ? Video01Icon : Image01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
             : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted data-[counts]:max-w-none" data-slot="workbench-tab" data-active={active === tab.id || undefined} data-counts={tab.id === "changes" || undefined} key={tab.id}>
@@ -512,6 +515,8 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
+        {/* Hiding the sidebar stops a playing video. */}
+        {visible && tab.kind === "media" && <ReplyMediaPane file={tab.file} image={tab.image} read={runner?.readAttachment} />}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
           const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined

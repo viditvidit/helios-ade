@@ -6,8 +6,9 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeftRightIcon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Alert02Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeftRightIcon, PlayIcon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
+import { AgentIcon } from "@/components/AgentIcon"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { TitlebarNotices } from "@/components/TitlebarNotices"
@@ -41,7 +42,7 @@ import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fil
 import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
 import { localPorts, RunMenu, watchNewPort, type ProjectScript } from "@/features/Run"
 import { showToast } from "@/shared/toasts"
-import { QuickActionsMenu, QuickActionsRail, QuickCount, quickRailInset, type QuickAction } from "./WorkspaceQuickActions"
+import { QuickActionsMenu, QuickActionsRail, QuickCount, quickRailInset, type QuickAction, type QuickSubviewContext } from "./WorkspaceQuickActions"
 import { mentionedScratchpadIds } from "@/shared/scratchpadMentions"
 import { DestinationStrip } from "./DestinationStrip"
 import { SwipeIndicator } from "./SwipeIndicator"
@@ -64,7 +65,7 @@ import { isWorkbenchOpen, Workspace } from "./Workspace"
 import { createLiveTurns, LiveTurns, chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ModelMentionCatalog, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
-  openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, summaryOf, uid, workbenchTabs,
+  openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, SessionTime, sideChatParent, summaryOf, uid, workbenchTabs,
 } from "@/features/Sessions"
 import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { gitHubRefFromUrl } from "@/shared/github"
@@ -140,20 +141,19 @@ function WorkbenchToggleSlot({ chatId, hasTabs, splitFits, showWhenOpen, toggleS
   return <RightSidebarToggle sidePane={sidePane} toggleSidePane={toggleSidePane} sidePaneToggleRef={sidePaneToggleRef} />
 }
 
-function QuickActionsMenuSlot({ chatId, hasTabs, splitFits, canGutter, title, actions, extra }: {
+function QuickActionsMenuSlot({ chatId, hasTabs, splitFits, canGutter, title, actions }: {
   chatId?: string
   hasTabs: boolean
   splitFits: boolean
   canGutter: boolean
   title: string
   actions: QuickAction[]
-  extra?: (rowClassName: string) => ReactNode
 }) {
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, chatId, hasTabs, splitFits))
-  return <QuickActionsMenu title={title} actions={actions} gutter={canGutter && !sidePane} extra={extra} />
+  return <QuickActionsMenu chatId={chatId} title={title} actions={actions} gutter={canGutter && !sidePane} />
 }
 
-function HomeMainSurface({ mainRef, chatId, hasTabs, splitFits, canGutter, quickTitle, quickActions, runMenu, children }: {
+function HomeMainSurface({ mainRef, chatId, hasTabs, splitFits, canGutter, quickTitle, quickActions, children }: {
   mainRef?: Ref<HTMLElement>
   chatId?: string
   hasTabs: boolean
@@ -161,13 +161,12 @@ function HomeMainSurface({ mainRef, chatId, hasTabs, splitFits, canGutter, quick
   canGutter: boolean
   quickTitle: string
   quickActions: QuickAction[]
-  runMenu: (rowClassName: string) => ReactNode
   children: ReactNode
 }) {
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, chatId, hasTabs, splitFits))
   const quickGutter = canGutter && !sidePane
   return <main ref={mainRef} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
-    {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
+    {quickGutter && <QuickActionsRail chatId={chatId} title={quickTitle} actions={quickActions} />}
     {children}
   </main>
 }
@@ -2276,33 +2275,13 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const openWorkbenchToggle = session && <WorkbenchToggleSlot chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
     showWhenOpen={true} toggleSidePane={handleToggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />
   // The same workbench shortcuts sit in the right gutter when a Normal-width transcript leaves room, and in a header card otherwise.
-  const sideChatCount = relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id)).length
+  const chatTime = (chat: Session) => chat.updatedAt ?? summaryOf(chat).lastTurn?.startedAt ?? 0
+  const sortedSideChats = [...relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))]
+    .sort((a, b) => chatTime(b) - chatTime(a))
   // Scratchpads count only when the chat's own messages mention them.
   const mentionedScratchpads = new Set(session?.turns.flatMap(turn => [turn.prompt, ...(turn.steers ?? []).map(steer => steer.prompt)].flatMap(mentionedScratchpadIds))).size
   const pullRequests = useShortcutPullRequests(inHome && session && project && !draft
     ? [...chatHoverGitQueries(project, session, runner?.lastChatRun, preferences.chatGitWork, runner?.workspaceFor).values()] : [])
-  const quickActions: QuickAction[] = session && projectId && directory ? [
-    { id: "changes", label: "Changes", icon: GitPullRequestIcon, trailing: <UncommittedDiffTotals trees={trees} />, run: () => showChanges() },
-    ...[...pullRequests].map(([label, { ref, root, state }]): QuickAction => ({
-      id: `pr:${label}`, label, icon: prIcons[state ?? "open"], iconClassName: prColor(state),
-      title: state ? `${label} · ${state} pull request` : `${label} · Pull request`,
-      run: () => {
-        editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId: session.id }))
-        setWorkbenchVisible(true)
-      },
-    })),
-    { id: "files", label: "Files", icon: Folder01Icon, run: () => {
-      setWorkbenchVisible(true)
-      editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
-    } },
-    { id: "terminal", label: "Terminal", icon: ComputerTerminal01Icon, pressed: terminal, trailing: <QuickCount value={terminalTabs?.shells?.length} label="open terminals" />, run: toggleTerminal },
-    { id: "browser", label: "Browser", icon: Globe02Icon, trailing: <QuickCount value={tabs.filter(tab => tab.kind === "browser").length} label="open browser tabs" />, run: () => { openWorkbenchBrowser() } },
-    { id: "scratchpad", label: "Scratchpad", icon: Note01Icon, trailing: <QuickCount value={mentionedScratchpads} label="scratchpads mentioned in this chat" />, run: () => { openNewScratchpad() } },
-    ...draft || sideChatParent(project, session) ? [] : [{ id: "side-chat", label: "Side chat", icon: MessageMultiple01Icon, trailing: <QuickCount value={sideChatCount} label="side chats" />, run: () => createSideChat() }],
-  ] : []
-  const quickTitle = project ? projectName(project) : ""
-  // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
-  const canQuickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible
   const runScript = async (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
     const local = root.computerId === "local"
@@ -2325,13 +2304,70 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     })
   }
   const scriptFolders = useMemo(() => checkouts.filter(({ root }) => root.directory), [checkouts])
-  const runMenu = (rowClassName: string, inMenu = false) => <RunMenu key={activeId}
-    folders={scriptFolders} custom={project?.runScripts} run={runScript} rowClassName={rowClassName} inMenu={inMenu}
-    unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />
+  const quickActions: QuickAction[] = session && projectId && directory ? [
+    { id: "changes", label: "Changes", icon: GitPullRequestIcon, trailing: <UncommittedDiffTotals trees={trees} />, run: () => showChanges() },
+    ...[...pullRequests].map(([label, { ref, root, state }]): QuickAction => ({
+      id: `pr:${label}`, label, icon: prIcons[state ?? "open"], iconClassName: prColor(state),
+      title: state ? `${label} · ${state} pull request` : `${label} · Pull request`,
+      run: () => {
+        editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId: session.id }))
+        setWorkbenchVisible(true)
+      },
+    })),
+    { id: "files", label: "Files", icon: Folder01Icon, run: () => {
+      setWorkbenchVisible(true)
+      editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
+    } },
+    { id: "terminal", label: "Terminal", icon: ComputerTerminal01Icon, pressed: terminal, trailing: <QuickCount value={terminalTabs?.shells?.length} label="open terminals" />, run: toggleTerminal },
+    { id: "browser", label: "Browser", icon: Globe02Icon, trailing: <QuickCount value={tabs.filter(tab => tab.kind === "browser").length} label="open browser tabs" />, run: () => { openWorkbenchBrowser() } },
+    { id: "scratchpad", label: "Scratchpad", icon: Note01Icon, trailing: <QuickCount value={mentionedScratchpads} label="scratchpads mentioned in this chat" />, run: () => { openNewScratchpad() } },
+    ...draft || sideChatParent(project, session) ? [] : [sortedSideChats.length > 0 ? {
+      id: "side-chat", label: "Side chat", icon: MessageMultiple01Icon,
+      trailing: <QuickCount value={sortedSideChats.length} label="side chats" />,
+      subview: ({ inMenu, rowClassName, header, close }: QuickSubviewContext) => <>
+        {header("Side chats", { icon: Add01Icon, label: "New side chat", onSelect: () => { createSideChat(); close() } })}
+        {sortedSideChats.map(chat => {
+          const delegation = delegationByChild.get(chat.id)
+          const run = delegation ? runner?.delegations?.run(delegation) : undefined
+          const modelId = run?.modelId ?? delegation?.child.modelId ?? chat.modelId
+          const model = runner?.models?.find(entry => entry.id === modelId)
+          const lastRun = runner?.lastChatRun?.(chat.id)
+          const agent = delegation
+            ? (run?.providerKind ?? model?.providerKind ?? lastRun?.provider ?? summaryOf(chat).lastTurn?.providerKind)
+            : undefined
+          const identity = model?.agentId ?? model?.provider ?? lastRun?.agentId ?? summaryOf(chat).lastTurn?.participantName
+          const timestamp = chat.updatedAt ?? summaryOf(chat).lastTurn?.startedAt
+          const active = chat.id === visibleSideChatId
+          const open = () => { selectSession(chat.id); close() }
+          const content = <>
+            {agent
+              ? <span className="flex size-4 shrink-0 items-center justify-center"><AgentIcon agent={agent} identity={identity} fallback={(identity ?? "A").slice(0, 2).toUpperCase()} size={14} compact /></span>
+              : <Icon icon={MessageMultiple01Icon} size={16} />}
+            <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+            <SessionTime timestamp={timestamp} />
+          </>
+          return inMenu
+            ? <DropdownMenu.Item key={chat.id} onSelect={open} textValue={chat.title} title={chat.title}
+                className={`${rowClassName} ${active ? "text-foreground" : ""}`}>{content}</DropdownMenu.Item>
+            : <button key={chat.id} type="button" aria-pressed={active} onClick={open} title={chat.title}
+                className={rowClassName}>{content}</button>
+        })}
+      </>,
+    } : { id: "side-chat", label: "Side chat", icon: MessageMultiple01Icon, run: () => createSideChat() }],
+    {
+      id: "run-script", label: "Run Script", icon: PlayIcon,
+      subview: ({ inMenu, rowClassName, header }) => <RunMenu key={activeId}
+        folders={scriptFolders} custom={project?.runScripts} run={runScript} rowClassName={rowClassName} inMenu={inMenu} header={header}
+        unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />,
+    },
+  ] : []
+  const quickTitle = project ? projectName(project) : ""
+  // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
+  const canQuickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible
   const quickMenu = quickActions.length > 0 && <QuickActionsMenuSlot chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
-    canGutter={canQuickGutter} title={quickTitle} actions={quickActions} extra={rowClassName => runMenu(rowClassName, true)} />
+    canGutter={canQuickGutter} title={quickTitle} actions={quickActions} />
   const homeActions = (toggle?: ReactNode) => <HomeHeaderActions
-    sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId}
+    sideChats={sortedSideChats} visibleSideChatId={visibleSideChatId}
     openSideChat={id => selectSession(id)} quickActions={quickMenu}>{toggle}</HomeHeaderActions>
   const splitTabs = splitVisible && split && splitChat && session && projectId && directory ? {
     primary: [splitTab(session, "primary", mainComputer),
@@ -2396,8 +2432,9 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         nativeOverlay={nativeOverlay}
         inHome={inHome}
       />
-      {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
-      <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
+      {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation.
+          `h-full` gives the row a definite height. A stretched one makes WebKit lay out the whole workspace twice, at two heights, on every change. */}
+      <div className="relative grid h-full min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
         <HomeResizableLayout inHome={inHome} onCommitWidth={commitSidebarWidth}
           sidebarContent={
             <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
@@ -2416,7 +2453,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           mainContent={
             <div className="flex h-full min-w-0 flex-col">
               <HomeMainSurface mainRef={inHome ? mainRef : undefined} chatId={activeId} hasTabs={hasWorkbenchTabs} splitFits={splitFits}
-                canGutter={canQuickGutter} quickTitle={quickTitle} quickActions={quickActions} runMenu={runMenu}>
+                canGutter={canQuickGutter} quickTitle={quickTitle} quickActions={quickActions}>
                 {!hasWorkspace && !splitTabs && homeHeader}
                 {!hasWorkspace && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory

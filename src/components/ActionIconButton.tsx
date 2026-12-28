@@ -10,15 +10,20 @@ export function ActionIconButton({ icon, label, done, failed, action }: {
   const [state, setState] = useState<"done" | "failed">()
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(reset.current), [])
+  const running = useRef(false)
   const current = state === "done" ? done : state === "failed" ? failed : label
 
   async function run() {
+    // A second click during a slow save would write a second file.
+    if (running.current) return
+    running.current = true
     try {
       await action()
       setState("done")
     } catch {
       setState("failed")
     } finally {
+      running.current = false
       clearTimeout(reset.current)
       reset.current = setTimeout(() => setState(undefined), 1800)
     }

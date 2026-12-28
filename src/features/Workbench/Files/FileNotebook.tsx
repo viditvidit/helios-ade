@@ -124,7 +124,7 @@ function CellMarkdown({ text, attachments = {}, path, navigate, scroller }: {
     img({ src, alt }: ComponentPropsWithoutRef<"img">) {
       const source = typeof src === "string" && src.startsWith("attachment:") ? attachments[src.slice(11)] : src
       return typeof source === "string" && source.startsWith("data:image/")
-        ? <img src={source} alt={alt ?? ""} className="h-auto max-w-full dark:bg-white" />
+        ? <img src={source} alt={alt ?? ""} loading="lazy" decoding="async" className="h-auto max-w-full dark:bg-white" />
         : alt ? <span className="text-muted-foreground">{alt}</span> : null
     },
   }), [attachments, navigate, path, scroller])
@@ -161,10 +161,10 @@ function Output({ output, label, path, navigate, scroller }: {
 function PlotImage({ src, label }: { src: string; label: string }) {
   const { dark } = usePreferences()
   const [original, setOriginal] = useState(false)
-  if (!dark) return <img src={src} alt={label} className="h-auto max-w-full self-start rounded-lg" />
+  if (!dark) return <img src={src} alt={label} loading="lazy" decoding="async" className="h-auto max-w-full self-start rounded-lg" />
   return <button type="button" className="self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     aria-label={`${label}, original colors`} aria-pressed={original} title={original ? "Match theme colors" : "Show original colors"} onClick={() => setOriginal(!original)}>
-    <img src={src} alt="" className={`block h-auto max-w-full rounded-lg ${original ? "bg-white" : "invert hue-rotate-180"}`} />
+    <img src={src} alt="" loading="lazy" decoding="async" className={`block h-auto max-w-full rounded-lg ${original ? "bg-white" : "invert hue-rotate-180"}`} />
   </button>
 }
 

@@ -1,13 +1,16 @@
+import { downsampleImage } from "@/features/Conversations"
 import type { ScratchpadBoard, ScratchpadBoardEdge, ScratchpadBoardNode, ScratchpadHandleSide } from "@/shared/scratchpads"
 import { round, stickyTokens, strokeExtent, strokePath } from "./boardStrokes"
 
-/** Inline raster images so an SVG loaded in an image element can display them. */
-export function boardImageDataUrl(blob: Blob, mimeType = blob.type): Promise<string> {
+/** Inline raster images so an SVG loaded in an image element can display them, downscaled to snapshot bounds. */
+export async function boardImageDataUrl(blob: Blob, mimeType = blob.type, maxSide = 1200): Promise<string> {
+  const typed = new Blob([blob], { type: mimeType })
+  const resized = await downsampleImage(typed, maxSide)
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
     reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(new Blob([blob], { type: mimeType }))
+    reader.readAsDataURL(resized)
   })
 }
 

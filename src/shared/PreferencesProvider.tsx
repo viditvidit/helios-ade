@@ -36,6 +36,8 @@ export type Preferences = {
   chatWidth: "normal" | "wide"
   /** How much of a running turn shows while its work details are collapsed. */
   liveWork: "verbose" | "summary" | "status"
+  /** Where selecting an image or video in chat opens it. */
+  replyMediaOpenIn: "dialog" | "sidebar"
   sidebarView: "project" | "activity"
   deviceIcons: Record<string, DeviceKind>
   reviewStartedAt: number
@@ -109,6 +111,7 @@ const defaults: Preferences = {
   density: "comfortable",
   chatWidth: "normal",
   liveWork: "summary",
+  replyMediaOpenIn: "dialog",
   sidebarView: "project",
   deviceIcons: {},
   reviewStartedAt: Date.now(),
