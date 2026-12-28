@@ -60,6 +60,12 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     return () => setAppLogoLoader(undefined)
   }, [client])
 
+  const setDevices = controls.setDevices
+  const refreshDevices = useCallback(async () => {
+    if (!client) return
+    setDevices(await client.api<DeviceCatalog>("/devices"))
+  }, [client, setDevices])
+
   useEffect(() => {
     if (!automaticHub) return
     let cancelled = false
@@ -83,12 +89,6 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <p className="max-w-md text-sm text-muted-foreground wrap-anywhere">{error}</p>
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
-
-  const setDevices = controls.setDevices
-  const refreshDevices = useCallback(async () => {
-    if (!client) return
-    setDevices(await client.api<DeviceCatalog>("/devices"))
-  }, [client, setDevices])
 
   const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} refreshDevices={client ? refreshDevices : undefined} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
