@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { readFile, realpath } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { EnvironmentValue } from "../src/shared/hosts.ts"
 import { git } from "./gitWorktree.ts"
@@ -64,11 +64,14 @@ export class ProjectEnvironment {
   }
   /** The values for a new process in this folder. A value that cannot be read stops the launch instead of going missing. */
   async values(directory: string): Promise<Record<string, string>> {
+    if (!this.store.db.prepare("SELECT 1 FROM project_environment LIMIT 1").get()) return {}
     const project = await this.project(directory)
-    return Object.fromEntries(this.rows(project).map(({ name, storage }) => {
-      const value = storage === "file" ? readFileSync(this.file(project, name), "utf8") : this.vault.read(`${project}:${name}`)
+    const entries: [string, string][] = []
+    for (const { name, storage } of this.rows(project)) {
+      const value = storage === "file" ? await readFile(this.file(project, name), "utf8") : await this.vault.readAsync(`${project}:${name}`)
       if (value === undefined) throw new Error(`The saved value for ${name} is missing. Set it again in project settings.`)
-      return [name, value]
-    }))
+      entries.push([name, value])
+    }
+    return Object.fromEntries(entries)
   }
 }

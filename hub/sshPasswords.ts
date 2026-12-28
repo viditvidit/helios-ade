@@ -1,21 +1,36 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 
 // Secrets stay in the hub computer's OS vault, never in host records or API responses.
 export class SshPasswords {
   private service: string
   private namespace: string
   constructor(hubId: string, namespace = "ssh") { this.namespace = namespace; this.service = `app.helios.${namespace}.${hubId}` }
-  private run(args: string[], input?: string) {
-    const command = process.platform === 'darwin' ? '/usr/bin/security' : 'secret-tool'
+  private command() {
     if (!['darwin', 'linux'].includes(process.platform)) throw new Error('Credential storage is unavailable on this hub.')
-    const result = spawnSync(command, args, { input, encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 })
+    return process.platform === 'darwin' ? '/usr/bin/security' : 'secret-tool'
+  }
+  private run(args: string[], input?: string) {
+    const result = spawnSync(this.command(), args, { input, encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 })
     if (result.error) throw new Error('Could not access the OS credential store. Unlock Keychain on macOS, or enable Secret Service and secret-tool on Linux.')
     return result
   }
-  read(id: string): string | undefined {
-    const result = this.run(process.platform === 'darwin'
+  private lookup(id: string) {
+    return process.platform === 'darwin'
       ? ['find-generic-password', '-s', this.service, '-a', id, '-w']
-      : ['lookup', 'service', this.service, 'account', id])
+      : ['lookup', 'service', this.service, 'account', id]
+  }
+  read(id: string) {
+    return this.decode(this.run(this.lookup(id)))
+  }
+  readAsync(id: string): Promise<string | undefined> {
+    return new Promise((resolve, reject) => {
+      execFile(this.command(), this.lookup(id), { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
+        try { resolve(this.decode({ status: error ? error.code : 0, stdout, stderr })) }
+        catch (failure) { reject(failure) }
+      })
+    })
+  }
+  private decode(result: { status?: number | string | null; stdout: string; stderr: string }) {
     if (result.status === 0) return result.stdout.replace(/\r?\n$/, '')
     if (process.platform === 'darwin' ? result.status === 44 : result.status === 1 && !result.stderr.trim()) return undefined
     throw new Error('Could not read the saved credential. Unlock the OS credential store and retry.')
