@@ -74,6 +74,7 @@ export interface WorkspaceRunner {
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (projectId: string, checkHostId?: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
+  probeHost?: (hostId: string) => Promise<void>
   contextFor?: (threadId: string, model: Model, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").RunView | undefined
   commandsFor?: (directory: string, threadId: string, modelId: string, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").AgentCommand[] | undefined
   acpModelOptions?: (modelId: string) => Promise<AcpModelOptions>

@@ -2,15 +2,16 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { AlertCircleIcon, ArrowDown01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
-import { useRef, useState } from "react"
+import { Fragment, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { localWorkspaceAccess } from "@/features/Hub"
 import { projectName } from "@/features/Sessions"
-import { DiffCounts, workingTreeTotals, type GitChanges } from "@/features/Workbench"
-import type { WorkspaceComputer } from "@/shared/hosts"
+import { DiffCounts, workingTreeTotals, type GitChanges, type WorkingTree } from "@/features/Workbench"
+import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { ComputerReadiness, ComputerReadinessActions, type ReadinessSettings } from "./ComputerReadiness"
 
 type CheckoutStatus = Pick<GitChanges, "repository" | "branch" | "detached" | "upstream" | "ahead" | "behind" | "total_files" | "totals">
 
@@ -24,7 +25,12 @@ function upstreamLabel(status: CheckoutStatus) {
   return undefined
 }
 
-export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup }: {
+export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect, onSetup, active, modelId, trees, onSettings, onCheck }: {
+  active?: WorkspaceComputer
+  modelId?: string
+  trees: readonly WorkingTree[]
+  onSettings: ReadinessSettings
+  onCheck?: (id: string) => Promise<void>
   projectId: string
   label: string
   computerId?: string
@@ -37,6 +43,7 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   onSetup?: (hostId: string, trigger: HTMLElement) => void
 }) {
   const [computers, setComputers] = useState<WorkspaceComputer[]>([])
+  const [checking, setChecking] = useState<string>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const [branches, setBranches] = useState<Record<string, CheckoutStatus | string>>({})
@@ -44,15 +51,15 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   const trigger = useRef<HTMLButtonElement>(null)
   const value = (computer: WorkspaceComputer) => JSON.stringify([computer.id, computer.projectFolder])
   async function refresh(open: boolean) {
-    if (!open) return
     const id = ++request.current
+    if (!open) return
     setPending(true); setError(""); setBranches({})
     try {
       const rows = await list?.(projectId) ?? []
       if (id !== request.current) return
       setComputers(rows)
       for (const computer of rows) {
-        if (!computer.available) continue
+        if (!(computer.filesAvailable ?? computer.available)) continue
         for (const directory of computer.folders ?? (computer.directory ? [computer.directory] : [])) {
           const target = { ...computer, directory, projectFolder: directory }
           const access = computer.kind === "local" ? localWorkspaceAccess : workspaceFor?.("", undefined, undefined, target)
@@ -78,6 +85,17 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
       if (id === request.current) { setComputers([]); setError(error instanceof Error ? error.message : "Could not load computers") }
     } finally { if (id === request.current) setPending(false) }
   }
+  async function checkConnection(id: string) {
+    if (checking) return
+    const current = request.current
+    setChecking(id)
+    try {
+      await onCheck?.(id)
+      if (request.current === current) await refresh(true)
+    } catch (cause) {
+      if (request.current === current) setError(cause instanceof Error ? cause.message : String(cause))
+    } finally { setChecking(undefined) }
+  }
   const selectedLabel = selected?.name ?? label
   return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
@@ -88,11 +106,15 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
     <DropdownMenu.Portal><WorkspaceMenu variant="computer" side="top" align="start" sideOffset={5}>
       <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers</DropdownMenu.Label>
       <DropdownMenu.RadioGroup value={selected?.id ?? "follow"} onValueChange={id => onSelect(computers.find(c => c.id === id))}>
-        <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
+        <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span className="flex min-w-0 flex-col">Follow active agent
+          {canFollow && !selected && active && <small className="wrap-anywhere">{active.name} · {active.directory}</small>}
+        </span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
         {computers.map(computer => {
           const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
-          if (!folders.length && computer.available && onSetup) {
-            return <DropdownMenu.Item key={computer.id} disabled={pending} aria-haspopup="dialog" onSelect={() => {
+          const gitError = trees.find(tree => tree.root.computerId === computer.id && isGitAuthError(tree.actionError))?.actionError
+          const current = active?.id === computer.id
+          return <Fragment key={computer.id}>
+            {!folders.length && computer.available && onSetup ? <DropdownMenu.Item disabled={pending} aria-haspopup="dialog" onSelect={() => {
               const button = trigger.current
               if (button) requestAnimationFrame(() => onSetup(computer.id, button))
             }}>
@@ -102,36 +124,40 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
               </span>
               <span className="shrink-0 text-xs text-muted-foreground in-[[data-highlighted]]:text-inherit">{computer.kind === "local" ? "Add" : "Set up"}</span>
             </DropdownMenu.Item>
-          }
-          return <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending || !folders.length}>
-            <DeviceIcon computerId={computer.id} />
-            <span className="flex min-w-0 flex-col wrap-anywhere"><span>{computer.name}</span>
-              {!folders.length ? <small className="truncate">Project not added</small> : !computer.available ? <small className="truncate">Unavailable</small> : folders.map(folder => {
-                const status = branches[value({ ...computer, projectFolder: folder })]
-                const git = typeof status !== "string" && status?.repository ? status : undefined
-                const divergence = git && upstreamLabel(git)
-                return <small key={folder} className="in-[[data-highlighted]]:text-inherit flex min-w-0 flex-col gap-0.5 py-0.5">
-                  <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
-                    <span className="min-w-0 truncate text-foreground/80 in-[[data-highlighted]]:text-inherit" title={folder}>{projectName(folder)}</span>
-                    {git && git.total_files > 0 && <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                      <span>{git.total_files.toLocaleString()} {git.total_files === 1 ? "changed file" : "changed files"}</span>
-                      {git.totals && <DiffCounts {...git.totals} compact />}
-                    </span>}
-                  </span>
-                  <span className="flex min-w-0 items-center justify-between gap-2">
-                    {typeof status === "string" ? <span className="truncate">{status}</span>
-                      : !status ? <span className="truncate">Loading branch…</span>
-                      : !status.repository ? <span className="truncate">Not a Git repository</span>
-                      : status.detached ? <WorkspaceBranch variant="detail" branch="Detached HEAD" />
-                      : status.branch ? <WorkspaceBranch variant="detail" branch={status.branch} />
-                      : <span className="truncate">No Git branch</span>}
-                  </span>
-                  {divergence && <span className="min-w-0 truncate tabular-nums" title={`${divergence} (last fetched)`}>{divergence}</span>}
-                </small>
-              })}
-            </span>
-            <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
-          </DropdownMenu.RadioItem>
+            : <DropdownMenu.RadioItem value={computer.id} disabled={pending || !folders.length}>
+              <DeviceIcon computerId={computer.id} />
+              <span className="flex min-w-0 flex-col wrap-anywhere"><span>{computer.name}</span>
+                {!computer.available && <small className="truncate">{computer.filesAvailable ? "Runtime unavailable · SSH files only" : "Unavailable"}</small>}
+                <ComputerReadiness computer={computer} modelId={modelId} directory={current && selected ? active.directory : undefined} />
+                {!folders.length ? <small className="truncate">Project not added</small> : (computer.filesAvailable ?? computer.available) && folders.map(folder => {
+                  const status = branches[value({ ...computer, projectFolder: folder })]
+                  const git = typeof status !== "string" && status?.repository ? status : undefined
+                  const divergence = git && upstreamLabel(git)
+                  return <small key={folder} className="in-[[data-highlighted]]:text-inherit flex min-w-0 flex-col gap-0.5 py-0.5">
+                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+                      <span className="min-w-0 truncate text-foreground/80 in-[[data-highlighted]]:text-inherit" title={folder}>{projectName(folder)}</span>
+                      {git && git.total_files > 0 && <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                        <span>{git.total_files.toLocaleString()} {git.total_files === 1 ? "changed file" : "changed files"}</span>
+                        {git.totals && <DiffCounts {...git.totals} compact />}
+                      </span>}
+                    </span>
+                    <span className="flex min-w-0 items-center justify-between gap-2">
+                      {typeof status === "string" ? <span className="truncate">{status}</span>
+                        : !status ? <span className="truncate">Loading branch…</span>
+                        : !status.repository ? <span className="truncate">Not a Git repository</span>
+                        : status.detached ? <WorkspaceBranch variant="detail" branch="Detached HEAD" />
+                        : status.branch ? <WorkspaceBranch variant="detail" branch={status.branch} />
+                        : <span className="truncate">No Git branch</span>}
+                    </span>
+                    {divergence && <span className="min-w-0 truncate tabular-nums" title={`${divergence} (last fetched)`}>{divergence}</span>}
+                  </small>
+                })}
+              </span>
+              <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
+            </DropdownMenu.RadioItem>}
+            {!pending && <ComputerReadinessActions computer={computer} modelId={modelId} gitError={computer.kind === "device" ? gitError : undefined}
+              checking={checking === computer.id} onCheck={onCheck && (() => void checkConnection(computer.id))} onSettings={onSettings} />}
+          </Fragment>
         })}
       </DropdownMenu.RadioGroup>
       {pending && <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-[length:12px] text-muted-foreground" role="status"><Icon icon={Loading03Icon} className="animate-spin" />Loading computers…</p>}

@@ -139,12 +139,13 @@ export function useRuntimeControls(client?: HubClient) {
 
 export type Controls = ReturnType<typeof useRuntimeControls>
 
-export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
+export function RuntimeSettings({ client, controls, focusHost }: { client: HubClient; controls: Controls; focusHost?: { id: string; nonce: number } }) {
   const [loginCode, setLoginCode] = useState("")
   const [loginError, setLoginError] = useState("")
   const [loginEnded, setLoginEnded] = useState(false)
   const checkingLogin = useRef(false)
-  const [selected, setSelected] = useState("local")
+  const [selected, setSelected] = useState(focusHost?.id ?? "local")
+  useEffect(() => { if (focusHost?.id) setSelected(focusHost.id) }, [focusHost?.id, focusHost?.nonce])
   const { catalog, devices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action: runAction, removeAccount, renameAccount } = controls
   const hostId = client.hosts.hosts.some(host => host.id === selected) ? selected : "local"
   const local = hostId === "local"

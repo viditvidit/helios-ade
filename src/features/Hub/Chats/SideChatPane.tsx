@@ -53,7 +53,7 @@ export function SideChatPane({ session, source, split, projectRoots, delegation,
       ...roots,
       roots: ownRoots ? ownRoots.list : checkout && !roots.roots.some(root => sameFileRoot(root, checkout)) ? [checkout, ...roots.roots] : roots.roots,
       workingTrees: ownRoots ? workingTrees : [...workingTrees, ...roots.workingTrees ?? []],
-      offline: (root: FileRoot) => computer?.id === root.computerId ? !computer.available : ownRoots ? false : roots.offline(root),
+      offline: (root: FileRoot) => computer?.id === root.computerId ? !(computer.filesAvailable ?? computer.available) : ownRoots ? false : roots.offline(root),
       accessFor: (root: FileRoot) => sameFileRoot(root, checkout) ? access
         : ownRoots ? (ownRoots.map.has(fileRootKey(root)) ? checkoutAccess(runner, root, projectRoots!.directory, projectRoots!.projectId) : undefined)
         : roots.accessFor(root),

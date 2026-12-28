@@ -15,7 +15,7 @@ export class DeviceWorkbench {
     this.store = store; this.runtime = runtime; this.devices = devices; this.hosts = hosts
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
-  private target(input: Scope) {
+  private target(input: Scope, readOnly = false) {
     const child = this.runtime.delegatedWorkspace(input.threadId)
     if (child && child.computerId !== "local") {
       if (input.hostId && input.hostId !== child.computerId) throw new Error("This delegated chat is bound to its recorded computer")
@@ -28,7 +28,9 @@ export class DeviceWorkbench {
 
     if (input.hostId) {
       const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
-      if (thread) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
+      if (thread) return readOnly
+        ? { hostId: input.hostId, directory: this.store.threadFolder(input.threadId, input.hostId, input.projectFolder) }
+        : this.devices.location(input.threadId, input.hostId, input.projectFolder)
       const projectId = this.store.registeredProjectId(input.projectId, input.projectDirectory)
       if (!projectId) throw new Error('Choose an available project folder on the selected computer')
       return { hostId: input.hostId, directory: this.store.projectFolder(projectId, input.hostId, input.projectFolder) }
@@ -42,11 +44,16 @@ export class DeviceWorkbench {
     const hostId = device?.hostId ?? run?.hostId
     if (!hostId) throw new Error('The participant has no remote workspace')
     if (run?.hostId === hostId && run.executionDirectory) return { hostId, directory: run.executionDirectory }
-    return this.devices.location(input.threadId, hostId)
+    return readOnly ? { hostId, directory: this.store.threadFolder(input.threadId, hostId) } : this.devices.location(input.threadId, hostId)
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
-    const location = this.target(input)
-    if (this.devices.connection(location.hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
+    // Only workspace reads can use SSH while the paired runtime is down.
+    const readOnly = input.command !== "project_save_file" && input.command !== "project_git_action"
+    const location = this.target(input, readOnly)
+    if (this.devices.connection(location.hostId).status !== "connected" &&
+        (!readOnly || this.hosts.host(location.hostId).status !== "connected")) {
+      throw new Error("The device runtime is unavailable. Reconnect it in Devices.")
+    }
     if (input.command === 'project_edit_file' || input.command === 'project_save_file') {
       if (input.directory !== location.directory) throw new Error('Open the file from its original checkout before editing.')
       return this.hosts.editFile(location, input, directory => {

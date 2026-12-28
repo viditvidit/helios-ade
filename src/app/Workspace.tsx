@@ -196,7 +196,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })
   }, [])
   const openRootFile = useCallback((root: FileRoot, path: string) => openFile(path, undefined, root), [openFile])
-  const offline = useCallback((root: FileRoot) => projectComputers?.find(target => target.id === root.computerId)?.available === false, [projectComputers])
+  const offline = useCallback((root: FileRoot) => {
+    const target = projectComputers?.find(entry => entry.id === root.computerId)
+    return target ? (target.filesAvailable ?? target.available) === false : false
+  }, [projectComputers])
   const reveal = useCallback((root: FileRoot, path: string) => {
     setRevealedFolder({ root, path })
     openTabAndShow({ kind: "panel", id: "files" })

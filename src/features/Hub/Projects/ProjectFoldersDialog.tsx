@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { projectCopyExclusions, repositoryName, validRepositoryAddress } from "@/shared/projectClone"
 import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
-import type { WorkspaceComputer } from "@/shared/hosts"
+import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceWorkspace } from "@/shared/devices"
 import { RemoteFolderPicker } from "../Devices/RemoteFolderPicker"
 import type { HubClient } from "../client"
@@ -46,6 +46,7 @@ export function ProjectFoldersDialog({ project, update, ...props }: DialogProps 
   project: Project
   editing?: ProjectFolder
   initialHostId?: string
+  onGitSignIn?: (hostId: string) => void
   update: (folders: ProjectFolder[]) => void | Promise<void>
 }) {
   return <FolderDialog {...props} project={project} submit={async folders => {
@@ -55,11 +56,12 @@ export function ProjectFoldersDialog({ project, update, ...props }: DialogProps 
   }} />
 }
 
-function FolderDialog({ project, projects = [], editing, initialHostId, client, submit, close, returnFocus }: DialogProps & {
+function FolderDialog({ project, projects = [], editing, initialHostId, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
   initialHostId?: string
+  onGitSignIn?: (hostId: string) => void
   submit: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void>
 }) {
   const id = project ? projectKey(project) : ""
@@ -260,6 +262,8 @@ function FolderDialog({ project, projects = [], editing, initialHostId, client, 
           </li>)}
         </ul>}
         {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
+        {checkout && onGitSignIn && isGitAuthError(error) && <Button type="button" variant="outline" size="sm"
+          onClick={() => { close(); onGitSignIn(hostId) }}>Git sign-in on {computer?.name}</Button>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
           <Button type="submit" disabled={!canSave}>{busy ? checkout ? "Setting up checkout…" : "Working…" : action}</Button>

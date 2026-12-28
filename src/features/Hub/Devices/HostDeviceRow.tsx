@@ -4,7 +4,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import type { DeviceCatalog } from "@/shared/devices"
 import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
 import { DeviceAgentSettings } from "./DeviceAgentSettings"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -16,8 +16,15 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Spinner } from "@/components/ui/spinner"
 import type { Host } from "@/shared/hosts"
 
-export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devices,onDevicesChange}:{devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;client:HubClient;changed:()=>void;host:Host;busy:boolean;pending:string;action:(path:string,input:unknown)=>Promise<void>;edit:()=>void}) {
+export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devices,onDevicesChange,focusNonce}:{devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;client:HubClient;changed:()=>void;host:Host;busy:boolean;pending:string;action:(path:string,input:unknown)=>Promise<void>;edit:()=>void;focusNonce?:number}) {
   const github=useDeviceGithub(client,host)
+  const [open,setOpen]=useState(Boolean(focusNonce))
+  const rowRef=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    if(!focusNonce)return
+    setOpen(true)
+    rowRef.current?.scrollIntoView({block:'nearest'})
+  },[focusNonce])
   const [password,setPassword]=useState('')
   const [changingPassword,setChangingPassword]=useState(false)
   const device=devices.devices.find(device=>device.hostId===host.id)
@@ -25,7 +32,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
   const checking=check?.state==='checking'
   const working=pending.startsWith(`${host.id}:`)
   const status=working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
-  return <Collapsible className="min-w-0">
+  return <Collapsible ref={rowRef} open={open} onOpenChange={setOpen} className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <DeviceIcon computerId={host.id} kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span>

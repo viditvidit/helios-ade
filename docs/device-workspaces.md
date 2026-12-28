@@ -36,6 +36,10 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the composer dock computer selector
 
+For a connected Linux device marked **Project not added**, choose **Set up** in the selector. Review the source and destination, then confirm or choose **Link existing folder**. Adding the folder leaves the current target selected. In split view the dialog uses the project in the pane where you opened it.
+
+The selector shows available accounts and the current working folder. **Check connection** retries a disconnected device. **Open Agents**, **Recover runtime**, **Update runtime** and **Git sign-in** open the relevant settings for that computer when needed. If only SSH is available on a paired device, you can still read registered files. Restore the runtime before saving files, changing Git state or starting a turn.
+
 The closed selector shows **This computer** or the device name. Open it to see each folder’s name, branch, changed files and line totals when present. Ahead and behind counts use each branch’s last fetched upstream. Opening the selector does not fetch changes. Matching branch names can point to different commits. Uncommitted files stay in their own folders. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
 
 Select a computer to use the chat’s last valid checkout there, or the project’s default checkout for a new chat. **Follow active agent** uses the recorded working checkout, including an isolated worktree. Changes shows files from every registered folder on the selected computer. Search or refresh all folders together. Each diff and stage action uses the file’s own checkout. The Git menu asks which repository to use when several are available.

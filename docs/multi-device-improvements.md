@@ -7,7 +7,7 @@ The goal is to go from connecting a Linux computer to sending the first prompt w
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Queued work, computer selector and checkout setup | Present in the working tree. Live verification pending. |
-| 2 | Setup from the selector and device readiness | Proposed next |
+| 2 | Setup from the selector and device readiness | Implemented on improvements-v1. Live verification pending. |
 | 3 | File access, terminals, previews and worktree cleanup | Proposed independently |
 
 ## Practice setup
@@ -70,7 +70,7 @@ You added Atom Computer 1 to a project and saw no branch. One possible cause is 
 
 ### 4. Start setup from the computer selector
 
-Today **Project not added** identifies an unavailable choice. Let the user open the existing checkout dialog from that row with the computer preselected. Show the source, destination, clone or copy behavior and exclusions before confirmation. Keep the current execution target until setup succeeds and the user chooses the new computer.
+Choose **Set up** beside **Project not added** on a connected Linux device. The folder dialog opens for that device and the project in the current pane. Review the source, destination, clone behavior and copy exclusions before confirming. The composer keeps its current execution target until you choose another computer.
 
 **Manual check.** With two local repositories, choose the second as the source. Cancel once and verify that no folder was registered. Repeat and confirm. The selector should show the repository root and its actual branch. Reopening setup should preserve the existing link.
 
