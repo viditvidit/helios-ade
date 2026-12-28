@@ -32,6 +32,7 @@ import { WorktreeCleanup } from "./worktreeCleanup.ts"
 import { WorktreeSetup } from "./worktreeSetup.ts"
 import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
+import { ChatMoves } from "./chatMoves.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
@@ -135,6 +136,8 @@ async function stopHostRuns(hostId: string) {
 
 const cleanup = new WorktreeCleanup(store, runtime, directory, deviceTerminals)
 const delegations = new Delegations(store, runtime, directory)
+// Created after the other owners of chat work, so its idle check includes them.
+const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, chatWorktrees)
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
@@ -332,7 +335,13 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable" })
       await pipeline(createReadStream(file), response).catch(() => response.destroy())
       return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "GET" && url.pathname.startsWith("/device/moves/")) {
+      const file = deviceService.moves.bundle(url.pathname.slice("/device/moves/".length))
+      const { size } = await stat(file)
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size })
+      await pipeline(createReadStream(file), response).catch(() => response.destroy())
+      return
+    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -481,6 +490,14 @@ const server = createServer(async (request, response) => {
             result = {}
             break
           case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId), cleanup, input.terminals ?? []); result = runtime.view(); break
+          case "/chats/move":
+            if (process.env.HELIOS_DEVICE === "1") throw new Error("Move chats from the coordinating desktop.")
+            if (input.action === "review") result = await chatMoves.review(input.threadId, input.destinationId)
+            else if (input.action === "start") { chatMoves.start(input.id, input.modelId, input.untracked); result = {} }
+            else if (input.action === "check") { await chatMoves.check(input.id); result = {} }
+            else if (input.action === "dismiss") { chatMoves.dismiss(input.id); result = {} }
+            else throw new Error("Invalid move action")
+            break
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
           case "/compare": result = delegations.startCompare(input); break

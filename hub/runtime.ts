@@ -182,6 +182,9 @@ export class Runtime {
   chatWorktrees: () => ChatWorktreeView[] = () => []
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
   adoptChatWorktree: (worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) => void = () => { throw new Error("Worktrees are unavailable") }
+  /** A move to another computer is in progress, so the chat accepts no turns. */
+  chatMoving: (threadId: string) => boolean = () => false
+  chatMoves: () => import("../src/shared/chatMove.ts").ChatMoveView[] = () => []
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   /** Describes the delegated work that a stop interrupted, for the turn that resumes the stopped response. */
   stoppedDelegations: (runId: string) => string = () => ""
@@ -472,7 +475,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1355,6 +1358,7 @@ export class Runtime {
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
+    if (!deviceChat && this.chatMoving(input.threadId)) throw new AdmissionBusyError("This chat is moving to another computer. Wait for the move to finish.")
     if (!continuationOf && !resumeOf && !deviceChat) {
       const delegation = this.delegationBarrier(input.threadId)
       if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
@@ -2351,6 +2355,7 @@ export class Runtime {
       typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
     const run = this.runs.get(input.runId)
     if (!run || run.assignmentId || !run.participantId) throw new Error("Select a chat turn to queue a follow-up")
+    if (this.chatMoving(run.threadId)) throw new Error("This chat is moving to another computer. Send your message after the move finishes.")
     const settings = input.settings
     if (settings === undefined) this.followUps.add(input.id, input.prompt, run, undefined, input.attachments)
     else {
