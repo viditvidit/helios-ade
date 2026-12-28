@@ -179,7 +179,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   }, [slot, isSideChat, session.id, session.parentThreadId])
   const conversationId = useId()
   const historyLoading = historyPending || Boolean(sourceLoading && !session.turns.length)
-  const { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
+  const { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, isFollowing, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -511,8 +511,15 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   // Include adjacent continuations under the same prompt, just like the reply's files card.
   let responseStart = session.turns.length - 1
   while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
-  const responseFiles = useMemo(() => parentExecuting || parked ? replyFileChanges(session.turns.slice(responseStart)) : [],
+  const parentResponseFiles = useMemo(() => parentExecuting || parked ? replyFileChanges(session.turns.slice(responseStart)) : [],
     [parentExecuting, parked, session.turns, responseStart])
+  const childResponseFiles = (parentExecuting || parked) && responseRoot && runner?.delegations ? childTasks.flatMap(task => {
+    if (task.compare || (roots.get(task.parentRunId) ?? task.parentRunId) !== responseRoot) return []
+    const run = runner.delegations!.run(task)
+    if (!run || (run.state !== "completed" && run.state !== "running")) return []
+    return run.fileChanges ?? run.turn?.fileChanges ?? []
+  }) : []
+  const responseFiles = childResponseFiles.length ? [...parentResponseFiles, ...childResponseFiles] : parentResponseFiles
   const latestDiff = responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
@@ -848,7 +855,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       const top = scroll.scrollTop
       events.onScroll(scroll, top)
       revealScrollbar(scroll)
-      if (!historyLoading && top <= 1) void pageOlder()
+      if (!historyLoading && !isFollowing() && top <= 1 && scroll.scrollHeight > scroll.clientHeight + 1) void pageOlder()
     }}>
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
