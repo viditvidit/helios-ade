@@ -7,11 +7,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { NavigationSearch, NavigationSidebar, navigationPillClass } from "@/components/NavigationSidebar"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WebLink } from "@/components/WebLink"
-import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
+import { projectName, type Project } from "@/features/Sessions"
+import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView, ProjectPlugins } from "@/shared/apps"
 import type { HubClient } from "../client"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 
@@ -228,7 +230,7 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
   </aside>
 }
 
-function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin; close: () => void; busy: boolean; update: () => void; remove: () => void }) {
+function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin; close: () => void; busy: string; update: () => void; remove: () => void }) {
   return <aside aria-label={`${plugin.name} details`} className={detailClass}>
     <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
@@ -237,8 +239,8 @@ function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin
       {plugin.description && <p className="mt-1 text-sm text-muted-foreground">{plugin.description}</p>}
       <p className="mt-3 text-xs text-muted-foreground wrap-anywhere">From {plugin.source.name} · {plugin.source.url}</p>
       <div className="mt-6 flex gap-2">
-        <Button size="sm" variant="outline" className="rounded-full" disabled={busy || plugin.source.updating} onClick={update}>{busy ? "Updating…" : "Update marketplace"}</Button>
-        <Button size="sm" variant="ghost" className="rounded-full" disabled={busy} onClick={remove}>Remove marketplace</Button>
+        <Button size="sm" variant="outline" className="rounded-full" disabled={!!busy || plugin.source.updating} onClick={update}>{busy === plugin.source.id ? "Updating…" : "Update marketplace"}</Button>
+        <Button size="sm" variant="ghost" className="rounded-full" disabled={!!busy} onClick={remove}>Remove marketplace</Button>
       </div>
       <section className="mt-8">
         <h3 className="mb-2 text-sm font-medium">Skills</h3>
@@ -248,13 +250,13 @@ function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin
             {skill.description && <p className="mt-0.5 text-xs text-muted-foreground">{skill.description}</p>}
           </li>)}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Turn this plugin on for a project in its settings under Apps. Its skills then appear under / for every agent.</p>
+        <p className="mt-3 text-xs text-muted-foreground">You can also turn this plugin on or off in each project's settings under Apps.</p>
       </section>
     </div>
   </aside>
 }
 
-export function PluginsPage({ client, sidebarHeader, header, active }: { client: HubClient; sidebarHeader: ReactNode; header: ReactNode; active: boolean }) {
+export function PluginsPage({ client, sidebarHeader, header, active, project }: { client: HubClient; sidebarHeader: ReactNode; header: ReactNode; active: boolean; project?: Project }) {
   const [section, setSection] = useState("browse")
   const [jump, setJump] = useState<string>()
   const [search, setSearch] = useState("")
@@ -262,6 +264,10 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
   const [connections, setConnections] = useState<AppConnectionView[]>([])
   const [catalog, setCatalog] = useState<AppCatalog>()
   const [sources, setSources] = useState<PluginSourceView[]>()
+  const [enableOnAdd, setEnableOnAdd] = useState(true)
+  const [access, setAccess] = useState<{ projectId: string; keys: string[] }>()
+  const projectId = project?.id
+  const enabled = access?.projectId === projectId ? access?.keys : undefined
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState("")
   const [sourceUrl, setSourceUrl] = useState("")
@@ -277,6 +283,14 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     void client.api<PluginSourceView[]>("/plugins/sources", undefined, signal).then(setSources, cause => { if (!signal.aborted) setError(message(cause)) })
     return () => controller.abort()
   }, [client])
+  useEffect(() => {
+    setAccess(undefined)
+    if (!active || section !== "skills" || !projectId || !sources) return
+    const controller = new AbortController()
+    void client.api<ProjectPlugins>(`/apps/project?projectId=${encodeURIComponent(projectId)}`, undefined, controller.signal)
+      .then(result => setAccess({ projectId, keys: result.pluginKeys }), cause => { if (!controller.signal.aborted) setError(message(cause)) })
+    return () => controller.abort()
+  }, [active, section, client, projectId, sources])
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
     client.api<AppCatalog>(`/apps/catalog${refresh ? "?refresh=1" : ""}`, undefined, signal ?? AbortSignal.timeout(70_000))
       .then(result => { setCatalog(result); rememberAppNames(result.items); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
@@ -368,6 +382,15 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     catch (cause) { setError(message(cause)); return false } finally { setBusy("") }
   }
 
+  async function togglePlugin(key: string, on: boolean) {
+    if (!projectId || !enabled) return
+    setBusy(key); setError("")
+    try {
+      const result = await client.api<ProjectPlugins>("/apps/project", { projectId, pluginKey: key, enabled: on })
+      setAccess(current => current?.projectId === projectId ? { projectId, keys: result.pluginKeys } : current)
+    } catch (cause) { setError(message(cause)) } finally { setBusy("") }
+  }
+
   return <Tabs orientation="vertical" value={section} onValueChange={value => { setSection(value); setJump(undefined); setSelected(undefined) }}
     className="min-h-0 min-w-0 flex-1 gap-0 bg-background">
     <NavigationSidebar title="Apps" header={sidebarHeader}>
@@ -419,12 +442,23 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
         </>}
 
         {section === "skills" && <>
-          <form className="mt-8 flex max-w-xl gap-2" onSubmit={event => { event.preventDefault(); void sourceAction("add", { action: "add", url: sourceUrl }).then(added => { if (added) setSourceUrl("") }) }}>
+          <form className="mt-8 flex max-w-xl gap-2" onSubmit={event => {
+            event.preventDefault()
+            void sourceAction("add", { action: "add", url: sourceUrl, projectId: enableOnAdd ? projectId : undefined })
+              .then(added => { if (added) { setSourceUrl(""); setSearch("") } })
+          }}>
             <Input aria-label="Marketplace repository" spellCheck={false} autoCapitalize="none" placeholder="Add a marketplace: owner/repo or https://…" value={sourceUrl}
-              disabled={busy === "add"} className="h-10 rounded-full" onChange={event => { setSourceUrl(event.target.value); setError("") }} />
-            <Button type="submit" className="h-10 rounded-full px-5" disabled={busy === "add" || !sourceUrl.trim()}>{busy === "add" ? "Adding…" : "Add"}</Button>
+              disabled={!!busy} className="h-10 rounded-full" onChange={event => { setSourceUrl(event.target.value); setError("") }} />
+            <Button type="submit" className="h-10 rounded-full px-5" disabled={!!busy || !sourceUrl.trim()}>{busy === "add" ? "Adding…" : projectId && enableOnAdd ? "Add & enable" : "Add"}</Button>
           </form>
+          {project?.id && <label className="mt-3 flex w-fit items-center gap-2 text-sm wrap-anywhere">
+            <Switch size="sm" disabled={!!busy} checked={enableOnAdd} onCheckedChange={setEnableOnAdd} />
+            Enable all skills from this repository in {projectName(project)}
+          </label>}
           <p className="mt-2 text-xs text-muted-foreground">Public Git repositories in the Claude Code plugin format. Skills are read as text, and Helios never runs their files.</p>
+          <p className="mt-2 text-xs text-muted-foreground">{project?.id
+            ? <>Turn on a plugin below to use its skills under / in {projectName(project)}.</>
+            : "To use skills under /, turn on plugins in the project’s settings under Apps."}</p>
           {sources && !sources.length && <p className="py-20 text-center text-sm text-muted-foreground">No marketplaces yet. Add one to browse its skills.</p>}
           {sources && sources.length > 0 && query && !plugins.length && <p className="py-20 text-center text-sm text-muted-foreground">No skills match.</p>}
           {(sources ?? []).map(source => {
@@ -435,19 +469,21 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
               <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h2 className="text-sm font-medium">{source.name}</h2>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={source.url}>{source.url}</span>
-                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id || source.updating}
+                <Button size="sm" variant="ghost" className="rounded-full" disabled={!!busy || source.updating}
                   onClick={() => void sourceAction(source.id, { action: "refresh", id: source.id })}>{busy === source.id || source.updating ? "Updating…" : source.error ? "Retry" : "Update"}</Button>
-                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id} onClick={() => setRemoving(source)}>Remove</Button>
+                <Button size="sm" variant="ghost" className="rounded-full" disabled={!!busy} onClick={() => setRemoving(source)}>Remove</Button>
               </div>
               {source.error && <p className="mb-3 text-sm text-destructive wrap-anywhere">{source.error}</p>}
               {!entries.length && !source.error && <p className="text-sm text-muted-foreground">No skills found in this marketplace.</p>}
-              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
-              <button type="button" aria-pressed={selected === plugin.key} className={rowClass} onClick={() => setSelected(plugin.key)}>
+              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={cn(rowItemClass, "flex items-center gap-3 pe-3")}>
+              <button type="button" aria-pressed={selected === plugin.key} className={cn(rowClass, "min-w-0")} onClick={() => setSelected(plugin.key)}>
                 <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><Icon icon={CubeIcon} className="size-5" /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{plugin.name}</span>
                   <span className="mt-0.5 block truncate text-sm text-muted-foreground">{plugin.description || plugin.skills.map(skill => `/${skill.name}`).join(" ")}</span></span>
                 <span className="shrink-0 text-xs text-muted-foreground">{plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}</span>
               </button>
+              {project?.id && <Switch aria-label={`Enable ${plugin.name} in ${projectName(project)}`} disabled={!!busy || !enabled || source.updating}
+                checked={enabled?.includes(plugin.key) ?? false} onCheckedChange={on => void togglePlugin(plugin.key, on)} />}
             </li>)}</ul>}
             </section>
           })}
@@ -457,7 +493,7 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
       </div>
     {active && selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
       changed={setConnections} close={() => setSelected(undefined)} />}
-    {active && selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
+    {active && selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy}
       update={() => void sourceAction(selectedPlugin.source.id, { action: "refresh", id: selectedPlugin.source.id })} remove={() => setRemoving(selectedPlugin.source)} />}
     {active && removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
       description="Agents lose access to connected apps until you add a key again. Accounts stay in Composio."

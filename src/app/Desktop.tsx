@@ -216,7 +216,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
   /** Apps and skills shared by every agent, opened from the destination strip. */
-  pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean) => ReactNode
+  pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean, project?: Project) => ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   readSource?: import("@/shared/imports").ReadSourceChat
@@ -2592,6 +2592,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
             <SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />,
             <><DestinationHeader nativeOverlay={nativeOverlay} />{appsOpen && <SwipeIndicator />}</>,
             appsOpen,
+            splitVisible && split?.activePane === "secondary" ? splitProject : project,
           ) : <>
             <DestinationHeader nativeOverlay={nativeOverlay}
               canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward}

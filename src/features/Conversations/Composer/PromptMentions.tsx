@@ -250,19 +250,17 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const agentCommandGroup = agentLabel || "Agent"
   const agentCommands = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) !== "Helios"))
   const heliosMatched = sortGroup(matchingCommands.filter(command => (command.group ?? (command.native ? agentCommandGroup : "Helios")) === "Helios"))
-  const skillMatched = wantSkills ? (skillList?.entries ?? [])
-    .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
-    .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12) : []
+  const skillMatched = wantSkills ? sortGroup((skillList?.entries ?? []).filter(skill => slashRank(skill.name, slashQuery) < Infinity)) : []
   const agentOptions = dedupeOptions(agentCommands.map(command => toCommandOption(command, command.group ?? agentCommandGroup)))
   const heliosOptions = dedupeOptions(heliosMatched.map(command => toCommandOption(command, "Helios")))
-  const skillOptions: Option[] = skillMatched.map(skill => {
+  const skillOptions = dedupeOptions(skillMatched.map(skill => {
     const separator = skill.name.lastIndexOf(":")
     const label = "/" + skill.name.slice(separator + 1)
     return {
       key: `Skills:$${skill.name}`, group: "Skills", label, author: separator > 0 ? skill.name.slice(0, separator) : undefined,
       path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name,
     }
-  })
+  }))
   const bestRank = (entries: readonly { name: string }[]) => entries.reduce((best, entry) => Math.min(best, slashRank(entry.name, slashQuery)), Infinity)
   const orderedGroups = slashQuery
     ? [
