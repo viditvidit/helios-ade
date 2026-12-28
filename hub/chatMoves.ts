@@ -131,7 +131,8 @@ export class ChatMoves {
       if (!review.shared) continue
       const id = `move-${randomUUID()}`
       const workerId = `chat-${createHash("sha256").update(id).digest("hex").slice(0, 10)}`
-      for (const [key, old] of this.reviews) if (old.threadId === threadId) this.reviews.delete(key)
+      // A slower review for another destination can finish later, so keep recent ones instead of one per chat.
+      if (this.reviews.size >= 20) this.reviews.delete(this.reviews.keys().next().value!)
       this.reviews.set(id, { id, threadId, workerId, source, destination, known, review })
       return { id, threadId, source: { ...source, branch: review.branch }, destination: { ...destination, branch: `helios/${workerId}` }, review,
         otherFolders: this.runtime.chatWorktree(threadId) ? [] : this.store.projectFolders(projectId, source.computerId).filter(folder => folder !== source.directory) }
