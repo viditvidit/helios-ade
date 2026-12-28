@@ -16,7 +16,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Spinner } from "@/components/ui/spinner"
 import { githubSshError, runtimeSshError, type Host } from "@/shared/hosts"
 
-export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devices,onDevicesChange,focusNonce}:{devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;client:HubClient;changed:()=>void;host:Host;busy:boolean;pending:string;action:(path:string,input:unknown)=>Promise<void>;edit:()=>void;focusNonce?:number}) {
+export function HostDeviceRow({host,busy,pending,action,edit,signIn,client,changed,devices,onDevicesChange,focusNonce}:{devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;client:HubClient;changed:()=>void;host:Host;busy:boolean;pending:string;action:(path:string,input:unknown)=>Promise<void>;edit:()=>void;signIn:()=>void;focusNonce?:number}) {
   const github=useDeviceGithub(client,host)
   const [open,setOpen]=useState(Boolean(focusNonce))
   const rowRef=useRef<HTMLDivElement>(null)
@@ -34,7 +34,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
     && github.available && github.state?.state === 'error' && github.state.message === githubSshError
   const connectionError = host.error || (sharedSshFailure && 'Could not check GitHub or the Helios runtime over SSH. Check the device connection and try again.')
   const working=pending.startsWith(`${host.id}:`)
-  const status=working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
+  const status=working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.attention==='signIn'?'Sign in needed':host.attention?'Review host key':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
   return <Collapsible ref={rowRef} open={open} onOpenChange={setOpen} className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <DeviceIcon computerId={host.id} kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
@@ -62,7 +62,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
         </form>}
         <DeviceGithubSettings sharedSshFailure={sharedSshFailure} github={github} computerName={host.name} />
         <DeviceAgentSettings sharedSshFailure={sharedSshFailure} client={client} hostId={host.id} computerName={host.name} changed={changed} catalog={devices} onCatalogChange={onDevicesChange} />
-        <div className="flex flex-wrap gap-2"><Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/probe',{id:host.id})}>Check connection</Button><Button size="xs" variant="ghost" disabled={busy} onClick={edit}>Edit</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/remove',{id:host.id})}>Remove</Button></div>
+        <div className="flex flex-wrap gap-2">{host.attention&&<Button size="xs" disabled={busy} onClick={signIn}>{host.attention==='signIn'?'Sign in':'Review host key'}</Button>}<Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/probe',{id:host.id})}>Check connection</Button><Button size="xs" variant="ghost" disabled={busy} onClick={edit}>Edit</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/remove',{id:host.id})}>Remove</Button></div>
       </div>
     </CollapsibleContent>
   </Collapsible>

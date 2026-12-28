@@ -122,7 +122,9 @@ export class Devices {
     const old = this.connecting.get(hostId); if (old) return old
     this.failures.delete(hostId)
     const pending = this.install(hostId, undefined, undefined, detectOnly, stopProcesses).catch(error => {
-      this.failures.set(hostId, error instanceof Error ? error.message : String(error)); throw error
+      const message = error instanceof Error ? error.message : String(error)
+      this.hosts.flag(hostId, message)
+      this.failures.set(hostId, message); throw error
     }); this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }

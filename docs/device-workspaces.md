@@ -12,9 +12,15 @@ Use folders from the same repository to share changes through Git. You can also 
 
 [User guide](user/README.md) · [Execution ownership](internals/architecture.md)
 
+## Sign in to a device again
+
+When a device shows **Sign in needed**, choose **Sign in**. A connection that needed a code or passphrase stays open and is shared by Helios until it drops or you quit. Helios never asks for a code in the background and never saves one. If a device’s host key changes, Helios refuses to connect and shows both fingerprints.
+
+To move a device to a new address, choose **Edit** and enter the address. Helios connects there and keeps the change only if it finds the same device, so its folders, accounts and chats stay attached.
+
 ## Create a project from local or SSH folders
 
-1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Choose **Settings → Updates** if an older device service needs an update for folder browsing.
+1. For SSH folders, open **Settings → Devices** and add the computer. Pick an alias from your SSH config or enter `user@host`. On first contact, compare the fingerprint with the one shown on the computer itself before you trust it. If the computer asks for a password, key passphrase or verification code, enter it in the same place. Helios installs its device service. Choose **Settings → Updates** if an older device service needs an update for folder browsing.
 2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
 3. Review the folders. Selecting the same set of folders reopens its project in any order.
 4. To link more folders later, choose **Add folders** from the project’s sidebar menu or **Add computer or folder** in the project’s **Computers** tab. Choose a new device and review the source folder. **Set up checkout** clones its Git origin on the device into `~/Projects/<folder>` by default. A matching checkout is reused as-is. Choose **Link existing folder** to browse instead.

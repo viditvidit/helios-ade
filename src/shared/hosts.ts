@@ -1,5 +1,11 @@
 export type HostInput = { sshPort?: number; id: string; name: string; target: string; node: string; codex: string }
-export type Host = HostInput & { passwordSaved?: boolean; deviceCodex?: string; status: "unchecked" | "connected" | "unavailable"; error?: string }
+/** What the user must do before background connections work: confirm a new host key, sign in, or check a changed key. */
+export type HostAttention = "hostKey" | "signIn" | "keyChanged"
+export type Host = HostInput & { passwordSaved?: boolean; deviceCodex?: string; status: "unchecked" | "connected" | "unavailable"; error?: string; attention?: HostAttention }
+export type SshSignInState =
+  | { state: "connecting" | "connected" }
+  | { state: "prompt"; id: string; kind: "hostKey" | "secret"; text: string }
+  | { state: "failed"; message: string }
 export type HostCatalog = { pending?: { id: string; directory: string; hostId?: string }[]; hosts: Host[] }
 export type ComputerReadinessInfo = {
   error?: string
