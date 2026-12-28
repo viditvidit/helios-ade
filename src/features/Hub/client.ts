@@ -326,6 +326,7 @@ export class HubClient implements WorkspaceRunner {
     views: () => this.runtime.moves ?? noMoves,
     start: (threadId, destinationId, modelId) => this.moveAction<{ missingEnvironment: string[] }>({ action: "start", threadId, destinationId, modelId }),
     check: id => this.moveAction({ action: "check", id }),
+    keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
     dismiss: id => this.moveAction({ action: "dismiss", id }),
   }
   private async moveAction<T = void>(input: object) {

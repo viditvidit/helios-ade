@@ -94,7 +94,7 @@ Helios refuses a move when the repository uses submodules or Git LFS, a merge or
 | --- | --- |
 | The source changed during capture | Nothing is sent. Choose the computer again. |
 | The connection drops while sending | The chat stays on its original computer and nothing is created on the other one. Start again when you are ready. |
-| The connection drops while the worktree is created, or Helios quits then | Helios reads the other computer’s receipt once. If it still cannot tell, the notice offers **Check**. Nothing is sent again automatically. |
+| The connection drops while the worktree is created, or Helios quits then | Helios reads the other computer’s receipt once. Select **Check** to look again, or **Keep on original computer** and **Confirm** to stop checking. A copy may remain on the other computer. Helios never resends the move automatically. |
 | The device runs an older Helios service | Helios stops before sending anything and asks you to update it in **Settings → Updates**. |
 
 ## Example · Continue a local diagnosis on Linux

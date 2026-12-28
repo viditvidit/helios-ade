@@ -534,6 +534,7 @@ const server = createServer(async (request, response) => {
             if (process.env.HELIOS_DEVICE === "1") throw new Error("Move chats from the coordinating desktop.")
             if (input.action === "start") result = await chatMoves.start(input.threadId, input.destinationId, input.modelId)
             else if (input.action === "check") { await chatMoves.check(input.id); result = {} }
+            else if (input.action === "keepOriginal") { chatMoves.keepOriginal(input.id); result = {} }
             else if (input.action === "dismiss") { chatMoves.dismiss(input.id); result = {} }
             else throw new Error("Invalid move action")
             break

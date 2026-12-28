@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import * as fs from "node:fs"
+import { join } from "node:path"
 import { rm } from "node:fs/promises"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { moveRunning, type ChatMoveView } from "../src/shared/chatMove.ts"
@@ -17,7 +18,7 @@ import type { Store } from "./store.ts"
 type Place = { computerId: string; directory: string }
 /** `workerId` names the new worktree. Each transfer gets its own, so no attempt can meet an earlier one's folder. */
 export type Transfer = { id: string; workerId: string; source: Place; destination: Place }
-type Move = ChatMoveView & Transfer & { bundle?: Bundle }
+type Move = ChatMoveView & Transfer & { bundle?: Bundle; workspace?: string }
 
 const transferTimeout = 600_000
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -78,7 +79,7 @@ export class ChatMoves {
       throw error
     }
   }
-  private name(computerId: string) { return computerId === "local" ? "this computer" : this.hosts.host(computerId).name }
+  private name(computerId: string) { return computerId === "local" ? "this computer" : this.hosts.hosts().find(host => host.id === computerId)?.name ?? "the removed device" }
 
   private requireIdle(threadId: string) {
     if (this.runtime.recordedRuns(threadId).some(run => activeRun(run.state))) throw new Error("Wait for this chat’s response to finish before moving it.")
@@ -117,10 +118,11 @@ export class ChatMoves {
     const folders = this.store.projectFolders(projectId, destinationId)
     let destination: Place | undefined
     let known: string[] | undefined
+    let worktrees: string | undefined
     for (const directory of folders) {
       const candidate = { computerId: destinationId, directory }
       // A project can also register folders that are not Git repositories or have no commits.
-      const history = await this.at<{ commits: string[] }>(candidate, { command: "moveKnown" }).catch(error => {
+      const history = await this.at<{ commits: string[]; worktrees?: string }>(candidate, { command: "moveKnown" }).catch(error => {
         if (/not a Git repository|no commits yet/.test(message(error))) return undefined
         throw error
       })
@@ -128,6 +130,7 @@ export class ChatMoves {
       if (folders.length > 1 && !await this.at<boolean>(source, { command: "moveShared", known: history.commits }, transferTimeout)) continue
       destination = candidate
       known = history.commits
+      worktrees = history.worktrees
       break
     }
     if (!destination || !known) throw new Error(`No folder on ${this.name(destinationId)} shares Git history with ${source.directory}. Add a matching folder in Project settings → Computers.`)
@@ -142,7 +145,7 @@ export class ChatMoves {
     const id = `move-${randomUUID()}`
     const workerId = `chat-${createHash("sha256").update(id).digest("hex").slice(0, 10)}`
     this.store.db.prepare("DELETE FROM chat_moves WHERE thread_id=?").run(threadId)
-    const move = this.save({ id, threadId, modelId, workerId, source, destination, sourceId: source.computerId, destinationId: destination.computerId, state: "capturing", startedAt: Date.now() })
+    const move = this.save({ id, threadId, modelId, workerId, source, destination, workspace: worktrees && join(worktrees, workerId), sourceId: source.computerId, destinationId: destination.computerId, state: "capturing", startedAt: Date.now() })
     void this.run(move, known)
     return { missingEnvironment: names.filter(name => !present.includes(name)) }
   }
@@ -232,6 +235,18 @@ export class ChatMoves {
       ? `The move stopped partway, so the chat stayed on ${this.name(move.sourceId)}. Inspect the partial copy in ${outcome.directory} on ${this.name(move.destinationId)}.`
       : `Nothing was created on ${this.name(move.destinationId)}, so the chat stayed on ${this.name(move.sourceId)}.${outcome.reason ? ` ${outcome.reason}` : ""}` })
   }
+  /** Release the chat without retrying, deleting or adopting a possible destination copy. */
+  keepOriginal(id: string) {
+    const move = this.move(id)
+    if (move.state !== "uncertain" || !move.bundle) throw new Error("This move no longer needs a decision.")
+    const { base } = move.bundle
+    this.store.transaction(() => {
+      const tree = this.worktree(move, { workspace: move.workspace ?? "", base })
+      this.worktrees.retain(tree, "uncertain")
+      this.save({ ...move, state: "failed", error: `The chat stayed on its original computer. A copy may exist on ${this.name(move.destinationId)} on branch ${tree.branch}.` })
+    })
+  }
+
   /** Clears a settled move once the desktop has shown it. */
   dismiss(id: string) {
     const move = this.move(id)

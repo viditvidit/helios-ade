@@ -24,6 +24,7 @@ export function useChatMoves({ runner, connecting, owns, title, computerName, ap
 }) {
   const access = runner?.chatMoves
   const moves = access?.views().filter(move => owns(move.threadId)) ?? []
+  const [confirmKeep, setConfirmKeep] = useState<string>()
   const [preparing, setPreparing] = useState<Record<string, string>>({})
   const [notice, setNotice] = useState<ChatNotice>()
   usePublishNotices("chat-switch", notice ? [{ ...notice, dismiss: () => setNotice(undefined) }] : [])
@@ -44,10 +45,17 @@ export function useChatMoves({ runner, connecting, owns, title, computerName, ap
     .map(([id, name]) => ({ id: `prepare-${id}`, tone: "info", busy: true, text: `“${title(id)}” — Checking the checkout on ${name}…` })))
   usePublishNotices("chat-moves", moves.filter(move => move.state !== "done").map(move => {
     const settle = (action: (id: string) => Promise<void>) => () => void action(move.id).catch(error => report(error instanceof Error ? error.message : String(error)))
+    if (move.state === "uncertain" && access && confirmKeep === move.id) return {
+      id: `move-${move.id}`, tone: "warning",
+      text: `Keep “${title(move.threadId)}” on ${computerName(move.sourceId)}? A copy may remain on ${computerName(move.destinationId)}. Helios will stop checking it.`,
+      action: { label: "Confirm", run: settle(access.keepOriginal) },
+      dismissLabel: "Cancel", dismiss: () => setConfirmKeep(undefined),
+    }
     return { id: `move-${move.id}`, busy: moveRunning(move.state), tone: moveRunning(move.state) ? "info" as const : move.state === "uncertain" ? "warning" as const : "error" as const,
       text: `“${title(move.threadId)}” — ${moveStatus(move, computerName(move.destinationId))}`,
       action: move.state === "uncertain" && access ? { label: "Check", run: settle(access.check) } : undefined,
-      dismiss: move.state === "failed" && access ? settle(access.dismiss) : undefined }
+      dismissLabel: move.state === "uncertain" ? "Keep on original computer" : undefined,
+      dismiss: move.state === "uncertain" && access ? () => setConfirmKeep(move.id) : move.state === "failed" && access ? settle(access.dismiss) : undefined }
   }))
 
   function switchingTo(id: string) {

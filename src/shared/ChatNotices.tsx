@@ -8,6 +8,7 @@ export type ChatNotice = {
   busy?: boolean
   /** One follow-up the notice offers, such as reconciling an uncertain run. */
   action?: { label: string; disabled?: boolean; run: () => void | Promise<void> }
+  dismissLabel?: string
   dismiss?: () => void
 }
 
@@ -51,7 +52,7 @@ export function usePublishNotices(source: string, notices: ChatNotice[]) {
   const publish = useContext(NoticesContext)?.publish
   const latest = useRef(notices)
   latest.current = notices
-  const key = JSON.stringify(notices.map(({ id, tone, text, busy, action, dismiss }) => [id, tone, text, busy, action?.label, action?.disabled, !!dismiss]))
+  const key = JSON.stringify(notices.map(({ id, tone, text, busy, action, dismiss, dismissLabel }) => [id, tone, text, busy, action?.label, action?.disabled, !!dismiss, dismissLabel]))
   useEffect(() => {
     publish?.(source, latest.current.map(notice => ({
       ...notice,

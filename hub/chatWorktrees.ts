@@ -49,9 +49,9 @@ export class ChatWorktrees {
     this.save({ ...worktree, state: "ready" })
   }
   /** Keeps the ownership of a checkout the chat does not use, so Settings → Worktrees can still inspect and remove it. */
-  retain(worktree: Omit<ChatWorktree, "state">) {
+  retain(worktree: Omit<ChatWorktree, "state">, state: "ready" | "uncertain" = "ready") {
     const retained = `${worktree.threadId}~replaced-${Date.now()}`
-    this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?)").run(retained, JSON.stringify({ state: "ready", ...worktree, threadId: retained }))
+    this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?)").run(retained, JSON.stringify({ ...worktree, state, threadId: retained }))
   }
 
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */

@@ -11,5 +11,6 @@ export interface ChatMoveAccess {
   start: (threadId: string, destinationId: string, modelId: string) => Promise<{ missingEnvironment: string[] }>
   /** Reads the destination's receipt for a move with an unknown outcome. Nothing is sent again. */
   check: (id: string) => Promise<void>
+  keepOriginal: (id: string) => Promise<void>
   dismiss: (id: string) => Promise<void>
 }

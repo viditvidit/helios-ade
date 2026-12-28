@@ -34,7 +34,7 @@ export function TitlebarNotices() {
           {notices.map(notice => <li key={notice.id} role={notice.tone === "info" ? "status" : "alert"} className="flex flex-wrap items-start gap-2 rounded-xl px-2.5 py-2 text-[length:13px]">
             <span className={`min-w-0 flex-1 wrap-anywhere ${noticeTone[notice.tone]}`}>{notice.text}</span>
             {notice.action && <Button size="xs" variant="outline" disabled={notice.action.disabled} onClick={() => void notice.action?.run()}>{notice.action.label}</Button>}
-            {notice.dismiss && <Button size="xs" variant="ghost" onClick={notice.dismiss}>Dismiss</Button>}
+            {notice.dismiss && <Button size="xs" variant="ghost" onClick={notice.dismiss}>{notice.dismissLabel ?? "Dismiss"}</Button>}
           </li>)}
         </ul>
       </Popover.Content>

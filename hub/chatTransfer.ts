@@ -10,7 +10,6 @@ import { moveLimit } from "../src/shared/chatMove.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 
 export type Bundle = { base: string; snapshot: string; size: number; sha256: string }
-export type BundleReceipt = Pick<Bundle, "size" | "sha256"> & { stamp: string }
 export type Unpacked = { workspace: string; base: string; snapshot: string }
 type Changes = { present: string[]; deleted: string[] }
 
@@ -139,12 +138,16 @@ export async function inspectSource(directory: string, known: string[]) {
   if (commits.length) {
     const range = [base, ...shared.map(hash => "^" + hash)].join("\n") + "\n"
     const objects = lines(await git(root, ["rev-list", "--objects", "--stdin"], { input: range, timeout: 5 * minutes }))
-    const sizes = lines(await git(root, ["cat-file", "--batch-check=%(objectsize)"], { input: objects.map(line => line.split(" ", 1)[0]).join("\n") + "\n", timeout: 5 * minutes }))
-    if (sizes.length !== objects.length || sizes.some(size => !/^\d+$/.test(size))) throw new Error("Git could not determine the size of all unpushed objects.")
-    bytes += sizes.reduce((total, size) => total + Number(size), 0)
-    // A commit cannot travel without its files, so a protected one stops the move instead of being dropped quietly.
-    const secret = objects.map(line => line.slice(line.indexOf(" ") + 1)).find(path => path && staysBehind(path))
-    if (secret) throw new Error(`An unpushed commit contains ${secret}, which must stay on this computer. Remove it from the commit, or push the branch and fetch it on the destination.`)
+    const sizes = lines(await git(root, ["cat-file", "--batch-check=%(objecttype) %(objectsize)"], { input: objects.map(line => line.split(" ", 1)[0]).join("\n") + "\n", timeout: 5 * minutes }))
+    if (sizes.length !== objects.length) throw new Error("Git could not determine the size of all unpushed objects.")
+    for (const [i, line] of sizes.entries()) {
+      const [type, size] = line.split(" ")
+      if (!/^\d+$/.test(size)) throw new Error("Git could not determine the size of an unpushed object.")
+      bytes += Number(size)
+      if (type !== "blob") continue
+      const path = objects[i].slice(objects[i].indexOf(" ") + 1)
+      if (staysBehind(path)) throw new Error(`An unpushed commit contains ${path}, which must stay on this computer. Remove it from the commit, or push the branch and fetch it on the destination.`)
+    }
     const shallow = await readFile(resolve(root, (await git(root, ["rev-parse", "--git-path", "shallow"])).trim()), "utf8").catch(() => "")
     if (lines(shallow).some(hash => commits.includes(hash))) throw new Error("This is a shallow clone. Run git fetch --unshallow first.")
   }
@@ -164,11 +167,6 @@ async function treeWith(root: string, base: string, { present, deleted }: Change
     if (present.length) await git(root, ["update-index", "--add", "--replace", "-z", "--stdin"], { env, input: paths(present), timeout: 5 * minutes })
     return (await git(root, ["write-tree"], { env })).trim()
   } finally { await rm(temporary, { recursive: true, force: true }) }
-}
-
-export async function bundleStamp(path: string) {
-  const info = await lstat(path, { bigint: true })
-  return [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(":")
 }
 
 async function fingerprint(path: string) {
@@ -207,7 +205,7 @@ async function verifyUnpacked(workspace: string, branch: string, { base, snapsho
   ])
   if (head.trim() !== base || name.trim() !== branch) return false
   const touched = [...new Set([...list(expected), ...actual.changes.map(change => change.path), ...actual.untracked])]
-  const exists = await Promise.all(touched.map(path => lstat(join(workspace, path)).then(() => true, () => false)))
+  const exists = await Promise.all(touched.map(path => lstat(join(workspace, path)).then(info => !info.isDirectory(), () => false)))
   return await treeWith(workspace, base, { present: touched.filter((_, i) => exists[i]), deleted: touched.filter((_, i) => !exists[i]) }) === wanted.trim()
 }
 
@@ -215,12 +213,12 @@ async function verifyUnpacked(workspace: string, branch: string, { base, snapsho
  * Creates a new worktree at the captured commit and restores the edits as uncommitted changes.
  * `beforeCreate` records intent. A rejection means no worktree remains, so the caller can settle its receipt.
  */
-export async function unpackBundle(directory: string, root: string, workerId: string, path: string, bundle: Bundle, beforeCreate: () => void, receipt?: BundleReceipt): Promise<Unpacked> {
+export async function unpackBundle(directory: string, root: string, workerId: string, path: string, bundle: Bundle, beforeCreate: () => void): Promise<Unpacked> {
   const branch = `helios/${workerId}`, workspace = join(root, workerId)
   const { base, snapshot } = bundle
   try {
     if (![base, snapshot].every(hash => commitId.test(hash)) || !/^chat-[\w-]{1,80}$/.test(workerId)) throw new Error("Invalid move")
-    const received = receipt && receipt.stamp === await bundleStamp(path) ? receipt : await fingerprint(path)
+    const received = await fingerprint(path)
     if (received.size !== bundle.size || received.sha256 !== bundle.sha256) throw new Error("The transfer arrived incomplete. The chat stayed on its original computer.")
     await git(directory, ["bundle", "unbundle", path], { timeout: 10 * minutes })
     if ((await git(directory, ["rev-parse", snapshot + "^"])).trim() !== base) throw new Error("The transfer does not match the captured commit.")
