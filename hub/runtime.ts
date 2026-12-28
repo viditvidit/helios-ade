@@ -277,8 +277,8 @@ export class Runtime {
     else if (devices) {
       const transfers = this.transfers = new QueueTransfers(store, devices, this, this.followUps)
       this.followUps.route = (row, rows) => transfers.route(row, rows)
-      this.followUps.describe = row => {
-        const status = transfers.describe(row)
+      this.followUps.describe = (row, connected) => {
+        const status = transfers.describe(row, connected)
         if (!status.unavailable && row.request.computerId !== "local" && [...this.approvals.values()].some(item => item.threadId === row.threadId)) {
           return { reason: "Waiting on Mac · approval" }
         }

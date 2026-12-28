@@ -42,7 +42,7 @@ export class QueuedRuns {
   onChange: () => void = () => {}
   private store: Store
   route?: (row: Queued, rows: Queued[]) => boolean
-  describe?: (row: Queued) => Partial<QueuedRun>
+  describe?: (row: Queued, connected: Map<string, boolean>) => Partial<QueuedRun>
   private responseRoots: (threadId: string) => Map<string, string>
   constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
     this.store = store
@@ -78,10 +78,11 @@ export class QueuedRuns {
     if (rows.length && runs) for (const run of runs) {
       if (run.state === "running" && !run.assignmentId) active.set(run.threadId, run)
     }
+    const connected = new Map<string, boolean>()
     return rows.map(row => {
       const { id, threadId, prompt, state, reason } = row
       const run = active.get(threadId)
-      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, ...this.describe?.(row), steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, ...this.describe?.(row, connected), steerRunId: canSteerInto(row, run) ? run?.id : undefined }
     })
   }
 

@@ -6,7 +6,7 @@ import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 import type { HubRunView, HubRuntimeView, QueuedRun } from "../src/shared/runtime.ts"
 import { readChatAttachment } from "./chatAttachments.ts"
-import type { Devices } from "./devices.ts"
+import { DeviceRequestRejected, type Devices } from "./devices.ts"
 import { resultsNeeded, type Offer } from "./deviceQueue.ts"
 import type { Queued, QueuedRuns } from "./queuedRuns.ts"
 import type { Runtime } from "./runtime.ts"
@@ -76,13 +76,14 @@ export class QueueTransfers {
     return dependency(row)
   }
 
-  describe(row: Queued): Partial<QueuedRun> {
+  describe(row: Queued, connected: Map<string, boolean>): Partial<QueuedRun> {
     const transfer = row.transfer
     if (!transfer || transfer.phase === "mac") {
       const reason = this.label(row)
       return reason ? { reason } : {}
     }
-    if (this.offline.has(transfer.host) || this.devices.connection(transfer.host).status !== "connected") return { unavailable: true, reason: "Device unreachable" }
+    if (!connected.has(transfer.host)) connected.set(transfer.host, !this.offline.has(transfer.host) && this.devices.findConnection(transfer.host)?.status === "connected")
+    if (!connected.get(transfer.host)) return { unavailable: true, reason: "Device unreachable" }
     if (this.runtime.delegationBarrier(row.threadId, row.afterRunId)) return { reason: resultsNeeded }
     if (transfer.phase === "returning") return { reason: "Confirming return from device" }
     if (transfer.phase === "sending") return { reason: "Confirming device handover" }
@@ -120,7 +121,11 @@ export class QueueTransfers {
       void this.takeBack(row.id, true).catch(() => this.retryAt.set(token, Date.now() + 5000))
     } else if (phase === "sending" && !this.sending.has(token)) {
       this.sending.add(token)
-      void this.send(row, token, host).catch(() => this.retryAt.set(token, Date.now() + 5000))
+      void this.send(row, token, host).catch(async error => {
+        if (!(error instanceof DeviceRequestRejected)) throw error
+        // An authenticated refusal still needs a withdrawal receipt before local dispatch.
+        await this.takeBack(row.id, true, { token, reason: error.message })
+      }).catch(() => this.retryAt.set(token, Date.now() + 5000))
         .finally(() => this.sending.delete(token))
     }
     return true
@@ -144,11 +149,12 @@ export class QueueTransfers {
     this.runtime.touch()
   }
 
-  async takeBack(id: string, recovering = false) {
+  async takeBack(id: string, recovering = false, refusal?: { token: string; reason: string }) {
     const rows = this.pending()
     const index = rows.findIndex(row => row.id === id)
     if (index < 0) return
     const { threadId, transfer } = rows[index]
+    if (refusal && transfer!.token !== refusal.token) return
     const host = transfer!.host
     if (this.offline.has(host) || this.devices.connection(host).status !== "connected") throw new Error("Reconnect the device to change its queued message.")
     if (this.withdrawing.has(threadId)) throw new Error("Wait for the queued messages to return.")
@@ -166,7 +172,7 @@ export class QueueTransfers {
           this.store.orchestration.append(threadId, null, "queue.returned", receipt)
         }
         if (recovering && rows[index].reason !== resultsNeeded && !this.runtime.delegationBarrier(threadId, rows[index].afterRunId)) {
-          this.store.db.prepare("UPDATE orchestration_queue SET state='held',reason='Confirm the returned message before sending.' WHERE id=?").run(id)
+          this.store.db.prepare("UPDATE orchestration_queue SET state='held',reason=? WHERE id=?").run(refusal?.reason ?? "Confirm the returned message before sending.", id)
         }
       })
       this.queueChanged()
