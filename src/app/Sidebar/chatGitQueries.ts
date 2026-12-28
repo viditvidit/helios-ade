@@ -19,10 +19,10 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
     (recordedHost === savedWork.computerId && recordedDirectory === savedWork.directory && recordedBranch === savedWork.branch)) ? savedWork : undefined
   const directory = work?.directory ?? recordedDirectory
   const host = work?.computerId ?? recordedHost
-  const access = host === recordedHost && directory === recordedDirectory && receipt?.access ? receipt.access :
-    host === "local" ? localWorkspaceAccess :
-    workspaceFor?.(chat.id, undefined, undefined, { id: host, name: host, directory, projectFolder: directory,
+  const accessFor = (threadId: string, folder: string) => host === "local" ? localWorkspaceAccess :
+    workspaceFor?.(threadId, undefined, undefined, { id: host, name: host, directory: folder, projectFolder: folder,
       projectDirectory: project.directory, projectId: projectKey(project), kind: "device", available: true })
+  const access = host === recordedHost && directory === recordedDirectory && receipt?.access ? receipt.access : accessFor(chat.id, directory)
   const pullRequests = work?.url ? [work.url] : !work || work.branch === recordedBranch ? summary.pullRequests : []
   const branch = work?.branch ?? recordedBranch
   const queries = new Map<string, GitQuery>()
@@ -38,11 +38,11 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
   }
   // A linked pull request is the more specific status for the row's own icon.
   // Turns name files in other project folders by absolute path; read those checkouts too.
-  // A remote chat's access always reads its own checkout, so only local chats can.
+  // A remote chat's own access always reads its own checkout, so route the others by folder alone.
   const paths = summary.changedPaths ?? []
-  const others = host !== "local" ? [] : [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
+  const others = [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
     .filter(folder => paths.some(path => path.startsWith(folder + "/") && !path.startsWith(directory + "/")))
-  const changes: GitQuery[] = paths.length ? [directory, ...others].map(root => ({ path: "", directory: root, access, computerId: host, changes: true })) : []
+  const changes: GitQuery[] = paths.length ? [directory, ...others].map(root => ({ path: "", directory: root, access: root === directory ? access : accessFor("", root), computerId: host, changes: true })) : []
   return { queries, changes, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery, branch: branch && branch !== "HEAD" ? branch : undefined }
 }
 
