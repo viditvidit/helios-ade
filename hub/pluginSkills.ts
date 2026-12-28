@@ -114,13 +114,18 @@ export class PluginSkills {
       updating: this.busy.has(id), plugins: plugins.map(plugin => ({ ...plugin, key: `${id}:${plugin.name}` })) }))
   }
 
-  async add(url: unknown) {
+  async add(url: unknown, projectId?: string) {
     const address = sourceUrl(url)
     if (this.all().some(source => source.url === address)) throw new Error("This plugin source is already added.")
     const source: Source = { id: randomUUID(), url: address, name: basename(new URL(address).pathname).replace(/\.git$/, "") || address, createdAt: Date.now(), plugins: [] }
     this.save(source)
-    await this.refresh(source.id)
-    return this.sources()
+    const sources = await this.refresh(source.id)
+    const added = sources.find(item => item.id === source.id)
+    if (projectId && added && !added.error) {
+      const keys = added.plugins.filter(plugin => plugin.skills.length && !plugin.unavailableReason).map(plugin => plugin.key)
+      this.setProjectPlugins(projectId, keys, "enable")
+    }
+    return sources
   }
 
   /** Clones into a fresh folder and swaps it in, so a failed update keeps the previous copy. */
@@ -160,14 +165,16 @@ export class PluginSkills {
   projectPlugins(projectId: string) {
     return this.store.db.prepare("SELECT plugin_key FROM project_plugins WHERE project_id=?").all(projectId).map(row => String(row.plugin_key))
   }
-  setProjectPlugins(projectId: string, keys: unknown) {
+  setProjectPlugins(projectId: string, keys: unknown, action: "replace" | "enable" | "disable" = "replace") {
     if (!Array.isArray(keys) || !keys.every(key => typeof key === "string")) throw new Error("Choose plugins.")
     const known = new Set(this.sources().flatMap(source => source.plugins.map(plugin => plugin.key)))
     const chosen = [...new Set(keys as string[])]
     if (chosen.some(key => !known.has(key))) throw new Error("A selected plugin is no longer available.")
     this.store.transaction(() => {
-      this.store.db.prepare("DELETE FROM project_plugins WHERE project_id=?").run(projectId)
-      for (const key of chosen) this.store.db.prepare("INSERT INTO project_plugins VALUES (?, ?)").run(projectId, key)
+      if (action === "replace") this.store.db.prepare("DELETE FROM project_plugins WHERE project_id=?").run(projectId)
+      const change = this.store.db.prepare(action === "disable" ? "DELETE FROM project_plugins WHERE project_id=? AND plugin_key=?"
+        : "INSERT OR IGNORE INTO project_plugins (project_id, plugin_key) VALUES (?, ?)")
+      for (const key of chosen) change.run(projectId, key)
     })
     return this.projectPlugins(projectId)
   }
