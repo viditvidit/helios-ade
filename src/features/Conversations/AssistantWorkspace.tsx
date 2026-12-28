@@ -652,7 +652,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           </button>{runtimeRequests?.setupRow?.(task.child.id, true)}</div>
         })}
       </div>}
-      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} change={async input => {
+      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} computerName={delegationComputerName ?? runner?.computerName} change={async input => {
         if (input.action === "steer" && (session.history === "partial" || session.history === "none")) {
           if (!history) throw new Error("Connect to the hub to load this conversation.")
           await history.loadComplete(session.id)
