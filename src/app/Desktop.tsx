@@ -2641,7 +2641,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
       {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog project={dialogProject} client={projectFolderClient}
         update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}
-        returnFocus={projectDialog.trigger} onCheckoutAdded={() => setFolderRefresh(value => value + 1)} />}
+        returnFocus={projectDialog.trigger} />}
       {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}
         update={name => setDesktop(state => editProject(state, projectKey(dialogProject), project => ({ ...project, name })))}
         close={() => setProjectDialog(undefined)} />}

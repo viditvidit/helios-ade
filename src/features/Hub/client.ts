@@ -92,10 +92,10 @@ export class HubClient implements WorkspaceRunner {
     this.api<{ directory: string }>("/project/clone", { url, parent }, AbortSignal.timeout(620_000)).then(result => result.directory)
   listProjectFolders = (hostId: string, directory: string) =>
     this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
-  async addProjectToDevice(projectId: string, hostId: string, destination: string, sourceDirectory?: string) {
+  async prepareDeviceCheckout(projectId: string, hostId: string, destination: string, sourceDirectory: string, allowCopy: boolean) {
     await this.queue
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
-    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
+    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory, prepare: allowCopy ? "clone-or-copy" : "clone" }, AbortSignal.timeout(190_000))
   }
   chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
   runSetup = (threadId: string) => this.api<void>("/worktrees/setup", { threadId, action: "Run" })

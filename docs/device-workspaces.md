@@ -17,8 +17,10 @@ Use folders from the same repository to share changes through Git. You can also 
 1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Choose **Settings → Updates** if an older device service needs an update for folder browsing.
 2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
 3. Review the folders. Selecting the same set of folders reopens its project in any order.
-4. To link more folders later, choose **Add folders** from the project’s sidebar menu or **Add computer or folder** in the project’s **Computers** tab. The dialog closes after saving the folders. Choose **Set up a checkout from a local folder** to copy a registered local folder or clone its repository to a device without a linked folder.
+4. To link more folders later, choose **Add folders** from the project’s sidebar menu or **Add computer or folder** in the project’s **Computers** tab. Choose a new device and review the source folder. **Set up checkout** clones its Git origin on the device into `~/Projects/<folder>` by default. A matching checkout is reused as-is. Choose **Link existing folder** to browse instead.
 5. Select a registered computer in the composer dock. To run an agent over SSH, configure its account on that device in **Settings → Agents**, then choose the account and model in the composer. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
+
+If you linked a parent directory such as `Projects`, open the project’s **Computers** tab, choose **Edit** beside that folder and select **Set up checkout**. Check the source and destination, then confirm. This changes the project link and leaves the parent directory intact. A clone uses the remote’s default branch. Local edits and unpushed commits stay behind. For a source without a Git origin, you can explicitly allow a one-time file copy without Git history.
 
 For example, add a local frontend and a backend from your connected Linux computer. Expand either folder in Files, or reference files and folders from both with `@` in the composer. The computer name identifies each root and result. To create an SSH-only project, add folders from the device.
 
@@ -34,7 +36,7 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the composer dock computer selector
 
-The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
+The closed selector shows **This computer** or the device name. Open it to see each folder’s name, branch, changed files and line totals when present. Ahead and behind counts use each branch’s last fetched upstream. Opening the selector does not fetch changes. Matching branch names can point to different commits. Uncommitted files stay in their own folders. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
 
 Select a computer to use the chat’s last valid checkout there, or the project’s default checkout for a new chat. **Follow active agent** uses the recorded working checkout, including an isolated worktree. Changes shows files from every registered folder on the selected computer. Search or refresh all folders together. Each diff and stage action uses the file’s own checkout. The Git menu asks which repository to use when several are available.
 
@@ -77,7 +79,9 @@ Before checking execution, create a project from a single SSH folder and a separ
 4. **Verify worker isolation.** Give a worker a small edit, then use **Follow active agent** to inspect its worktree. The mapped main checkout should stay unchanged until you review and integrate the result. Integration requires a clean, compatible base; a divergent checkout should be rejected rather than overwritten.
 5. **Verify reconnect.** During a harmless remote task, temporarily disconnect the network and restore it. Expect a disconnected/uncertain state followed by reconciliation of the original run. Do not resubmit the prompt to recover it. The terminal may report a gap if older output is unavailable; input must not be replayed. Confirm there is only one run/result for the original submission.
 6. **Verify unavailable-device behavior.** Select a mapped device that becomes unreachable and refresh Files/Changes. Expect an error for that device, never local files presented under its name. The selector should continue to identify the selected computer.
-7. **Verify persistence.** Restart Helios. The chat and folders should remain. An SSH-only project should reopen on its registered computer, and an offline device should be shown as unavailable.
+7. **Verify queued work.** During a long Linux turn, queue “Report the working directory once.” Disconnect until the device shows unavailable. Reconnect without resending. After the device confirms success, expect one follow-up on its saved route. Repeat with **Stop** and confirm the follow-up stays held.
+8. **Verify device setup.** Choose a new device under **Add computer or folder**. Confirm the default checkout and verify the linked folder is the repository root. Try editing the link to a destination containing an unrelated repository. Expect an error and the original link to remain. Compare the selector with `git status -sb` in each checkout. An unchanged, up-to-date branch shows only its name and folder.
+9. **Verify persistence.** Restart Helios. The chat and folders should remain. An SSH-only project should reopen on its registered computer, and an offline device should be shown as unavailable.
 
 These checks exercise the devices, tools, and logins in your setup.
 

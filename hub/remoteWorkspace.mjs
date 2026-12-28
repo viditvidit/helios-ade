@@ -321,8 +321,31 @@ async function main() {
   }
   if(input.command==='project_changes') {
     const prefix = (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '')
-    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all','--','.'])
-    const records=status.split('\0').filter(Boolean),entries=[]
+    const withUpstream = input.includeUpstream === true
+    const status = await git(['status', '--porcelain=v1', ...(withUpstream ? ['--branch'] : []), '-z', '--untracked-files=all', '--', '.'])
+    const records = status.split('\0').filter(Boolean), entries = []
+    let tracking = {}
+    if (withUpstream && records[0]?.startsWith('## ')) {
+      const header = records.shift().slice(3)
+      const unborn = header.startsWith('No commits yet on ') || header.startsWith('Initial commit on ')
+      const split = header === 'HEAD (no branch)' ? -1 : header.indexOf('...')
+      if (split >= 0) {
+        const rest = header.slice(split + 3)
+        const bracket = rest.indexOf(' [')
+        const upstream = bracket >= 0 ? rest.slice(0, bracket) : rest
+        const counts = bracket >= 0 && rest.endsWith(']') ? rest.slice(bracket + 2, -1) : null
+        if (upstream) {
+          const parts = counts ? counts.split(', ') : []
+          if (unborn || parts.includes('gone')) {
+            tracking = { upstream }
+          } else {
+            const ahead = Number(parts.find(part => part.startsWith('ahead '))?.slice(6) ?? 0)
+            const behind = Number(parts.find(part => part.startsWith('behind '))?.slice(7) ?? 0)
+            tracking = { upstream, ahead, behind }
+          }
+        }
+      }
+    }
     for(let i=0;i<records.length;i++){
       const r=records[i],index=r[0],worktree=r[1],file=r.slice(3)
       const previous=index==='R'||index==='C'||worktree==='R'||worktree==='C'?records[++i]:null
@@ -363,7 +386,7 @@ async function main() {
     const summary = await git(['diff', '--shortstat', '--no-ext-diff', '--no-textconv', head.trim(), '--', '.'])
     const totals = { additions: Number(/(\d+) insertions?/.exec(summary)?.[1] ?? 0), deletions: Number(/(\d+) deletions?/.exec(summary)?.[1] ?? 0) }
     const branch = await git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null)
-    return {repository:true, branch:branch?.trim() ?? (await git(['rev-parse','--short','HEAD'])).trim(), detached:!branch,
+    return {repository:true, branch:branch?.trim() ?? (await git(['rev-parse','--short','HEAD'])).trim(), detached:!branch, ...tracking,
       has_staged:entries.some(e => ![' ','?'].includes(e.index)), entries:visibleEntries, total_files:entries.length, truncated:entries.length>2000, totals}
   }
   if (input.command === 'project_branch_prs') {

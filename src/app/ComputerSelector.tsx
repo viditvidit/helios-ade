@@ -7,12 +7,22 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { localWorkspaceAccess } from "@/features/Hub"
-import { DiffCounts } from "@/features/Workbench"
-import { workingTreeTotals, type GitChanges } from "@/features/Workbench"
+import { projectName } from "@/features/Sessions"
+import { DiffCounts, workingTreeTotals, type GitChanges } from "@/features/Workbench"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-type CheckoutStatus = Pick<GitChanges, "branch" | "detached" | "totals">
+type CheckoutStatus = Pick<GitChanges, "repository" | "branch" | "detached" | "upstream" | "ahead" | "behind" | "total_files" | "totals">
+
+function upstreamLabel(status: CheckoutStatus) {
+  if (!status.upstream) return undefined
+  const ahead = status.ahead ?? 0
+  const behind = status.behind ?? 0
+  if (ahead > 0 && behind > 0) return `${ahead.toLocaleString()} ${ahead === 1 ? "commit" : "commits"} ahead, ${behind.toLocaleString()} behind vs ${status.upstream}`
+  if (ahead > 0) return `${ahead.toLocaleString()} ${ahead === 1 ? "commit" : "commits"} ahead vs ${status.upstream}`
+  if (behind > 0) return `${behind.toLocaleString()} ${behind === 1 ? "commit" : "commits"} behind vs ${status.upstream}`
+  return undefined
+}
 
 export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect }: {
   projectId: string
@@ -34,7 +44,7 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
   async function refresh(open: boolean) {
     if (!open) return
     const id = ++request.current
-    setPending(true); setError("")
+    setPending(true); setError(""); setBranches({})
     try {
       const rows = await list?.(projectId) ?? []
       if (id !== request.current) return
@@ -48,8 +58,17 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
             if (id === request.current) setBranches(previous => ({ ...previous, [value(target)]: status }))
           }
           if (!access) update("Branch unavailable")
-          else void access.invoke<GitChanges>("project_changes", { directory }).then(status => {
-            update({ branch: status.branch, detached: status.detached, totals: workingTreeTotals(status) })
+          else void access.invoke<GitChanges>("project_changes", { directory, includeUpstream: true }).then(status => {
+            update({
+              repository: status.repository,
+              branch: status.branch,
+              detached: status.detached,
+              upstream: status.upstream,
+              ahead: status.ahead,
+              behind: status.behind,
+              total_files: status.total_files,
+              totals: workingTreeTotals(status),
+            })
           }, () => update("Branch unavailable"))
         }
       }
@@ -72,14 +91,28 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, se
           const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
           return <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending || !folders.length}>
             <DeviceIcon computerId={computer.id} />
-            <span className="flex min-w-0 flex-col wrap-anywhere [&>small]:truncate"><span>{computer.name}</span>
-              {!folders.length ? <small>Project not added</small> : !computer.available ? <small>Unavailable</small> : folders.map(folder => {
+            <span className="flex min-w-0 flex-col wrap-anywhere"><span>{computer.name}</span>
+              {!folders.length ? <small className="truncate">Project not added</small> : !computer.available ? <small className="truncate">Unavailable</small> : folders.map(folder => {
                 const status = branches[value({ ...computer, projectFolder: folder })]
-                return <small key={folder} className="in-[[data-highlighted]]:text-inherit flex min-w-0 items-center gap-2">
-                  {typeof status === "string" ? status : !status ? "Loading branch…" : status.branch ? <>
-                    <WorkspaceBranch variant="detail" branch={status.detached ? `Detached · ${status.branch}` : status.branch} />
-                    {status.totals && <span className="shrink-0"><DiffCounts {...status.totals} /></span>}
-                  </> : "No Git branch"}
+                const git = typeof status !== "string" && status?.repository ? status : undefined
+                const divergence = git && upstreamLabel(git)
+                return <small key={folder} className="in-[[data-highlighted]]:text-inherit flex min-w-0 flex-col gap-0.5 py-0.5">
+                  <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+                    <span className="min-w-0 truncate text-foreground/80 in-[[data-highlighted]]:text-inherit" title={folder}>{projectName(folder)}</span>
+                    {git && git.total_files > 0 && <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                      <span>{git.total_files.toLocaleString()} {git.total_files === 1 ? "changed file" : "changed files"}</span>
+                      {git.totals && <DiffCounts {...git.totals} compact />}
+                    </span>}
+                  </span>
+                  <span className="flex min-w-0 items-center justify-between gap-2">
+                    {typeof status === "string" ? <span className="truncate">{status}</span>
+                      : !status ? <span className="truncate">Loading branch…</span>
+                      : !status.repository ? <span className="truncate">Not a Git repository</span>
+                      : status.detached ? <WorkspaceBranch variant="detail" branch="Detached HEAD" />
+                      : status.branch ? <WorkspaceBranch variant="detail" branch={status.branch} />
+                      : <span className="truncate">No Git branch</span>}
+                  </span>
+                  {divergence && <span className="min-w-0 truncate tabular-nums" title={`${divergence} (last fetched)`}>{divergence}</span>}
                 </small>
               })}
             </span>

@@ -696,6 +696,12 @@ pub struct GitChanges {
     repository: bool,
     branch: Option<String>,
     detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upstream: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ahead: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    behind: Option<u64>,
     has_staged: bool,
     entries: Vec<GitChange>,
     total_files: usize,
@@ -792,23 +798,57 @@ fn parse_status_branch(header: &str) -> (Option<String>, bool, bool) {
     (Some(name.to_owned()), false, false)
 }
 
+fn parse_upstream_status(spec: &str, unborn: bool) -> (Option<String>, Option<u64>, Option<u64>) {
+    let Some((_, rest)) = spec.split_once("...") else {
+        return (None, None, None);
+    };
+    let (upstream, counts) = match rest.split_once(" [") {
+        Some((upstream, bracket)) => (upstream, bracket.strip_suffix(']')),
+        None => (rest, None),
+    };
+    if upstream.is_empty() {
+        return (None, None, None);
+    }
+    let upstream = Some(upstream.to_owned());
+    if unborn {
+        return (upstream, None, None);
+    }
+    let Some(counts) = counts else {
+        return (upstream, Some(0), Some(0));
+    };
+    if counts.split(", ").any(|part| part == "gone") {
+        return (upstream, None, None);
+    }
+    let mut ahead = 0;
+    let mut behind = 0;
+    for part in counts.split(", ") {
+        if let Some(value) = part.strip_prefix("ahead ") {
+            ahead = value.parse().unwrap_or(0);
+        } else if let Some(value) = part.strip_prefix("behind ") {
+            behind = value.parse().unwrap_or(0);
+        }
+    }
+    (upstream, Some(ahead), Some(behind))
+}
+
 #[tauri::command]
-pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> Result<GitChanges, String> {
+pub async fn project_changes(
+    directory: String,
+    include_stamp: Option<bool>,
+    include_upstream: Option<bool>,
+) -> Result<GitChanges, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
-        let status = git(&root)
+        let with_upstream = include_upstream == Some(true);
+        let mut command = git(&root);
+        command
             .arg("--literal-pathspecs")
-            .args([
-                "status",
-                "--porcelain=v1",
-                "--branch",
-                "--no-ahead-behind",
-                "-z",
-                "--renames",
-                "--untracked-files=all",
-                "--",
-                ".",
-            ])
+            .args(["status", "--porcelain=v1", "--branch"]);
+        if !with_upstream {
+            command.arg("--no-ahead-behind");
+        }
+        let status = command
+            .args(["-z", "--renames", "--untracked-files=all", "--", "."])
             .output()
             .map_err(|error| format!("Couldn’t run Git: {error}"))?;
         if !status.status.success() {
@@ -818,6 +858,9 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
                     repository: false,
                     branch: None,
                     detached: false,
+                    upstream: None,
+                    ahead: None,
+                    behind: None,
                     has_staged: false,
                     entries: Vec::new(),
                     total_files: 0,
@@ -828,12 +871,20 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
             return Err(git_error(&status.stderr));
         }
         let mut rows = status.stdout.split(|byte| *byte == 0).peekable();
-        let (status_branch, detached, unborn) = rows
+        let header = rows
             .next()
             .and_then(|row| row.strip_prefix(b"## "))
-            .and_then(|row| std::str::from_utf8(row).ok())
+            .and_then(|row| std::str::from_utf8(row).ok());
+        let (status_branch, detached, unborn) = header
             .map(parse_status_branch)
             .unwrap_or((None, true, false));
+        let (upstream, ahead, behind) = if with_upstream && !detached {
+            header
+                .map(|header| parse_upstream_status(header, unborn))
+                .unwrap_or((None, None, None))
+        } else {
+            (None, None, None)
+        };
         let branch = if detached {
             git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
                 .ok()
@@ -847,6 +898,9 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
                 repository: true,
                 branch,
                 detached,
+                upstream,
+                ahead,
+                behind,
                 has_staged: false,
                 entries: Vec::new(),
                 total_files: 0,
@@ -925,6 +979,9 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
             repository: true,
             branch,
             detached,
+            upstream,
+            ahead,
+            behind,
             has_staged,
             entries,
             total_files,
