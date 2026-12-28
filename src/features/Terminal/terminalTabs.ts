@@ -45,6 +45,16 @@ export function useTerminalTabs(chat: string | undefined, onError: (error: strin
       ...previous, [chatId]: { ...previous[chatId], visible: true, active: sessionId },
     } : previous)
   }
+  function remove(chatId: string, sessionId: string) {
+    setChats(previous => {
+      const current = previous[chatId]
+      const shells = current?.shells ?? []
+      if (!shells.some(shell => shell.id === sessionId)) return previous
+      const remaining = shells.filter(shell => shell.id !== sessionId)
+      const active = current?.active === sessionId ? remaining[0]?.id : current?.active
+      return { ...previous, [chatId]: { ...current, shells: remaining, active, visible: remaining.length ? current?.visible : false } }
+    })
+  }
   function forget(id: string) {
     setChats(previous => {
       const next = { ...previous }
@@ -52,5 +62,5 @@ export function useTerminalTabs(chat: string | undefined, onError: (error: strin
       return next
     })
   }
-  return { chats, edit, forget, reveal }
+  return { chats, edit, forget, reveal, remove }
 }

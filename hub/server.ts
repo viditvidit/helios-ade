@@ -9,6 +9,7 @@ import { DeviceRuns } from "./deviceRuns.ts"
 import { Push } from "./push.ts"
 import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
+import { collectDeviceResources } from "./deviceResources.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
 import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
@@ -125,6 +126,7 @@ const projectOperations = new ProjectOperations(store, runtime, projectAccess, p
 const appActions = apps && new AppActions(store, runtime, apps)
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
+devices.resolveRunThread = id => runtime.recordedRun(id)?.threadId
 async function stopHostRuns(hostId: string) {
   const active = () => store.runtimeTurns().filter(run => run.hostId === hostId && activeRun(run.state))
   const runs = active()
@@ -259,7 +261,14 @@ const server = createServer(async (request, response) => {
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") {
       const update = deviceUpdateBlockers()
-      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
+      const projectDirs = store.db.prepare("SELECT directory FROM projects WHERE host_id='local'").all().map(row => String(row.directory))
+      const checkoutPaths = [...url.searchParams.getAll("path"), ...projectDirs, ...update.openTerminals.map(t => t.directory)]
+      const owners = [
+        ...runtime.activeProcesses().map(item => ({ kind: "run" as const, id: item.runId, pid: item.pid, directory: item.directory })),
+        ...deviceTerminals.terminalProcesses().map(item => ({ kind: "terminal" as const, id: item.sessionId, pid: item.pid, directory: item.directory })),
+      ]
+      const resources = await collectDeviceResources({ checkoutPaths, dataDirectory: directory, owners }).catch(() => undefined)
+      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0, ...(resources ? { resources } : {}) }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
@@ -618,6 +627,7 @@ server.listen(port, "127.0.0.1", () => {
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
+  if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling()
   deviceRuns.reconcile()
 })
 let closing = false
@@ -627,6 +637,7 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  devices.stopHealthPolling()
   push.close()
   await projectOperations.close()
   runtime.stopRegistryInstalls()

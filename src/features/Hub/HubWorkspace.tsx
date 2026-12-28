@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
 import { chatWindowHandoff, chatWindowPersistence, ownChatWindow } from "@/app/useChatWindows"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
+import type { DeviceCatalog } from "@/shared/devices"
 import type { DesktopState } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
@@ -83,7 +84,13 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
 
-  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
+  const setDevices = controls.setDevices
+  const refreshDevices = useCallback(async () => {
+    if (!client) return
+    setDevices(await client.api<DeviceCatalog>("/devices"))
+  }, [client, setDevices])
+
+  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} refreshDevices={client ? refreshDevices : undefined} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
