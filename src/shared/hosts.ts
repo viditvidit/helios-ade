@@ -14,6 +14,8 @@ export type ComputerReadinessInfo = {
   accountIds?: string[]
 }
 export type WorkspaceComputer = { id: string; name: string; directory: string; projectFolder?: string; projectDirectory?: string; projectId?: string; folders?: string[]; kind: "local" | "device"; available: boolean; filesAvailable?: boolean; readiness?: ComputerReadinessInfo }
+/** A saved environment value. Its content stays on the computer that uses it. */
+export type EnvironmentValue = { name: string; storage: "vault" | "file" }
 export type UploadFile = { path: string; file: File }
 /** Moves files between this computer and a device checkout. Only device workspaces have it. */
 export type FileTransfers = {

@@ -307,6 +307,45 @@ pub fn close_device_terminals(port: u16, token: &str) {
     }
 }
 
+/// Values saved in project settings for this folder. A shell still opens when the hub is not running.
+#[cfg(unix)]
+fn project_environment(
+    port: u16,
+    token: &str,
+    directory: &str,
+) -> Result<Vec<(String, String)>, String> {
+    use std::{
+        io::{Read, Write},
+        net::{SocketAddr, TcpStream},
+        time::Duration,
+    };
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
+        return Ok(Vec::new());
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let body = serde_json::json!({ "directory": directory }).to_string();
+    // HTTP/1.0 keeps the reply unchunked.
+    let request = format!(
+        "POST /desktop/environment HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut reply = String::new();
+    if stream.write_all(request.as_bytes()).is_err() || stream.read_to_string(&mut reply).is_err() {
+        return Err("Could not read this project’s environment values. Retry opening the terminal.".into());
+    }
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap_or_default();
+    match head.split(' ').nth(1) {
+        Some("200") => serde_json::from_str(body).map_err(|error| error.to_string()),
+        // An older hub has no saved values.
+        Some("404") => Ok(Vec::new()),
+        _ => Err(serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|value| value["error"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "Could not read this project’s environment values.".into())),
+    }
+}
+
 #[tauri::command]
 pub async fn terminal_attach(
     app: AppHandle,
@@ -342,7 +381,12 @@ pub async fn terminal_attach(
             {
                 return Err("Terminal was closed.".into());
             }
-            let result = worker::attach(&session_id, directory, owner, size, output);
+            let result = worker::attach(&session_id, directory, owner, size, output, |directory| {
+                match app.state::<crate::managed_hub::ManagedHub>().endpoint(&app) {
+                    Some((port, token)) => project_environment(port, &token, directory),
+                    None => Ok(Vec::new()),
+                }
+            });
             let deleted = state
                 .0
                 .lock()

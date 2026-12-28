@@ -3,6 +3,7 @@ import { copyFile, mkdir, realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { SetupView } from "../src/shared/runtime.ts"
 import type { HostTerminals } from "./hostTerminals.ts"
+import type { ProjectEnvironment } from "./projectEnvironment.ts"
 import { git } from "./gitWorktree.ts"
 
 export function config(value: { setup?: string; copy?: string[] }) {
@@ -36,12 +37,12 @@ async function copyIgnored(source: string, target: string, path: string) {
   }
 }
 
-export async function launch(terminals: HostTerminals, job: SetupView) {
+export async function launch(terminals: HostTerminals, job: SetupView, environment?: ProjectEnvironment) {
   const { setup, copy } = config(job)
   const directory = await realpath(job.directory)
   if (directory !== job.directory) throw new Error("Worktree moved")
   for (const path of copy) await copyIgnored(await realpath(job.checkout), directory, path)
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("HELIOS_")))
   return terminals.attach({ sessionId: job.attempt, owner: 1, directory, size: { cols: 100, rows: 24 } },
-    { argv: ["/bin/sh", "-lc", setup || ":"], env })
+    { argv: ["/bin/sh", "-lc", setup || ":"], env: { ...env, ...await environment?.values(directory) } })
 }

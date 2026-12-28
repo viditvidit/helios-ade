@@ -16,6 +16,10 @@ Use folders from the same repository to share changes through Git. You can also 
 
 In **Files**, drop files or folders from this computer onto a device folder, or use the upload button on a folder’s row. Helios asks before it replaces a file. **Download** on a row saves a file or folder to Downloads on this computer. Links inside a downloaded folder are skipped. Uploads wait for agent and Git work on that checkout to finish.
 
+## Set environment values for one computer
+
+Open **Project settings → Agents** and expand **Environment** for a folder and computer. Values stay on that computer, are never written to a `.env` file, and are not shown again after saving. They apply to agent sessions, terminals, scripts and worktree setup started afterward. Agents and commands can read and print them, so use limited test keys.
+
 ## Sign in to a device again
 
 When a device shows **Sign in needed**, choose **Sign in**. A connection that needed a code or passphrase stays open and is shared by Helios until it drops or you quit. Helios never asks for a code in the background and never saves one. If a device’s host key changes, Helios refuses to connect and shows both fingerprints.

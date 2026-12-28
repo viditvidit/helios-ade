@@ -98,10 +98,12 @@ fn send(stream: &UnixStream, value: &impl Serialize) -> io::Result<()> {
     (&*stream).write_all(&bytes)
 }
 
-fn start(socket: &Path) -> io::Result<()> {
+fn start(socket: &Path, environment: Vec<(String, String)>) -> io::Result<()> {
     let listener = UnixListener::bind(socket)?;
     let child = Command::new(std::env::current_exe()?)
         .arg("--terminal-worker")
+        // The shell inherits these from its worker.
+        .envs(environment)
         .stdin(Stdio::from(OwnedFd::from(listener)))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -127,12 +129,13 @@ pub(super) fn attach(
     owner: u64,
     size: Size,
     output: Channel<TerminalEvent>,
+    environment: impl FnOnce(&str) -> Result<Vec<(String, String)>, String>,
 ) -> Result<(), String> {
     let path = socket(id).map_err(|e| e.to_string())?;
     let stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            start(&path).map_err(|e| e.to_string())?;
+            start(&path, environment(&directory)?).map_err(|e| e.to_string())?;
             UnixStream::connect(path).map_err(|e| e.to_string())?
         }
         Err(e) => {

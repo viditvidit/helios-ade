@@ -3,6 +3,7 @@ import { createInterface } from "node:readline"
 import { realpath } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import type { Writable } from "node:stream"
+import type { ProjectEnvironment } from "./projectEnvironment.ts"
 import type { Store } from "./store.ts"
 export type AgentTerminalInput = { action: "read"; after?: number } | { action: "write"; bytes: number[] } | { action: "resize"; size: { cols: number; rows: number } }
 type Event = { sequence: number; type: "data" | "exit"; bytes?: number[]; replay?: boolean; code?: number | null }
@@ -11,11 +12,14 @@ const validSize=(size?:{cols:number;rows:number})=>size&&[size.cols,size.rows].e
 export class HostTerminals {
   private sessions = new Map<string,Session>()
   private store: Store
+  environment?: ProjectEnvironment
   constructor(store: Store) { this.store=store;store.db.exec("CREATE TABLE IF NOT EXISTS host_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL,state TEXT NOT NULL)") }
   async attach(input: {hostId?: string;sessionId: string;directory: string;owner: number;resumeOnly?: boolean;size:{cols:number;rows:number}}, launch?: { argv: string[]; env: NodeJS.ProcessEnv }): Promise<{attached:boolean}> {
     if(!validSize(input.size))throw new Error("Invalid terminal dimensions")
     if(!/^[\w-]{1,120}$/.test(input.sessionId)||!Number.isSafeInteger(input.owner))throw new Error("Invalid terminal identity")
     const location={hostId:"local",directory:await realpath(input.directory)}
+    // Read before the session check: nothing may wait between that check and registering the shell.
+    const env=launch||this.sessions.has(input.sessionId)?undefined:{...process.env,...await this.environment?.values(location.directory)}
     const old=this.sessions.get(input.sessionId)
     if(old){if(old.hostId!==location.hostId||old.directory!==location.directory||old.owner>input.owner)throw new Error("Terminal ownership changed");old.owner=input.owner;return {attached:true}}
     if(this.store.db.prepare("SELECT 1 FROM host_terminals WHERE id=? AND state='active'").get(input.sessionId))throw new Error("Hub restarted during this terminal session. Inspect remote processes, then choose Restart; no commands were replayed.")
@@ -23,7 +27,7 @@ export class HostTerminals {
     const args=Buffer.from(JSON.stringify({...input.size,directory:location.directory, argv:launch?.argv})).toString("base64")
     this.store.db.prepare("INSERT INTO host_terminals VALUES (?,?,?,'active') ON CONFLICT(id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory,state='active'").run(input.sessionId,location.hostId,location.directory)
     const command=['python3','-I','-u','-c',['terminal_processes.py', 'remote_terminal.py'].map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n'),args]
-    const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe", ...(launch ? ["pipe" as const] : [])] }) as ChildProcessWithoutNullStreams
+    const child = spawn(command[0], command.slice(1), { env, stdio: ["pipe", "pipe", "pipe", ...(launch ? ["pipe" as const] : [])] }) as ChildProcessWithoutNullStreams
     const launchPipe = child.stdio[3] as Writable | null | undefined
     if (launch && launchPipe) {
       launchPipe.on("error", () => child.kill())

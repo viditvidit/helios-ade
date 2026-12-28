@@ -29,6 +29,7 @@ import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
 import { WorktreeCleanup } from "./worktreeCleanup.ts"
+import { ProjectEnvironment } from "./projectEnvironment.ts"
 import { WorktreeSetup } from "./worktreeSetup.ts"
 import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
@@ -109,6 +110,7 @@ if (scratchpads) {
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
+const environment = runtime.environment = deviceTerminals.environment = new ProjectEnvironment(store, directory)
 const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
 const setup = new WorktreeSetup(store, runtime, deviceTerminals)
 const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged ? "a" : process.send ? "d" : undefined)
@@ -335,7 +337,7 @@ const server = createServer(async (request, response) => {
       return
     } else if (request.method === "POST" && url.pathname === "/devices/upload") {
       result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -399,6 +401,12 @@ const server = createServer(async (request, response) => {
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory, input.prepare)
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
+          case "/project/environment":
+            result = input.hostId === "local" ? await environment.change(input)
+              : await devices.call(input.hostId, "/project/environment", { ...input, hostId: "local" })
+            break
+          // Read by the desktop when it opens a local shell.
+          case "/desktop/environment": result = Object.entries(await environment.values(input.directory)); break
           case "/devices/download": result = await deviceWorkbench.download(input); break
           case "/devices/transfer": result = input.cancel === true ? deviceWorkbench.transfers.cancel(input.id) : deviceWorkbench.transfers.progress(input.id); break
           case "/devices/editor": result = deviceWorkbench.editor(input); break
@@ -473,7 +481,7 @@ const server = createServer(async (request, response) => {
             result = hosts.remove(input.id); github.remove(input.id); break
           case "/device/setup":
             if (process.env.HELIOS_DEVICE !== "1") throw new Error("Device only")
-            result = input.job ? await launch(deviceTerminals, input.job) : await defaults(input.directory)
+            result = input.job ? await launch(deviceTerminals, input.job, environment) : await defaults(input.directory)
             break
           case "/worktrees/preferences": result = setup.preferences(input) ?? {}; break
           case "/worktrees/list": result = await cleanup.list(); break

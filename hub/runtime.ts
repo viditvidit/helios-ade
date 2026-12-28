@@ -179,6 +179,7 @@ export class Runtime {
   removedTrees: () => import("../src/shared/worktrees.ts").RetainedTree[] = () => []
   removedTree: (path: string) => boolean = () => false
   setup?: import("./worktreeSetup.ts").WorktreeSetup
+  environment?: import("./projectEnvironment.ts").ProjectEnvironment
   chatWorktrees: () => ChatWorktreeView[] = () => []
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
   adoptChatWorktree: (worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) => void = () => { throw new Error("Worktrees are unavailable") }
@@ -1669,9 +1670,12 @@ export class Runtime {
     const reviewer = autoReview ? "auto_review" : "user"
     if (reviewer === "auto_review" && !modern) throw new Error("This Codex runtime does not support Auto-review")
     const roots = run.workspaceRoots ?? [directory]
+    const environment = await this.environment?.values(directory) ?? {}
+    if (run.state !== "starting") return
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { ...(modern && { runtimeWorkspaceRoots: roots }), config: {
       ...(!full && !plan && { "sandbox_workspace_write.writable_roots": roots }), "mcp_servers.helios_context": contextServer,
+      ...Object.fromEntries(Object.entries(environment).map(([name, value]) => [`shell_environment_policy.set.${name}`, value])),
       ...(modern && { "features.request_permissions_tool": !plan && approvalPolicy === "on-request" }),
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
@@ -1723,8 +1727,10 @@ export class Runtime {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
+    const environment = await this.environment?.values(cwd)
+    if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const additionalDirectories = (run.workspaceRoots ?? []).filter(root => root !== cwd)
-    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message), additionalDirectories)
+    const agent = new AcpAgent(account, binary, cwd, { ...env, ...environment }, message => this.receiveAcp(run, agent, message), additionalDirectories)
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
     this.previewRuns.add(run)
