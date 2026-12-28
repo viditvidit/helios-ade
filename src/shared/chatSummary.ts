@@ -5,6 +5,9 @@ import type { SavedTurn } from "./hub.ts"
 import { proposedPlanTag, type RunView } from "./runtime.ts"
 
 type SummaryTurn = SavedTurn & { pendingAdmission?: true }
+/** A summary keeps the files changed last; raise this if larger chats need exact counts. */
+export const maxChangedPaths = 500
+
 export type ChatSummary = {
   hasHistory: boolean
   hasFileChanges?: boolean
@@ -85,8 +88,10 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
       break
     }
   }
-  // shortcut: keeps the 500 files changed last, raise it if larger chats need exact counts.
-  const changedPaths = [...new Set([...turns].reverse().flatMap(turn => (turn.fileChanges ?? []).map(file => file.path)))].slice(0, 500)
+  const changedPaths = new Set<string>()
+  for (let index = turns.length - 1; index >= 0 && changedPaths.size < maxChangedPaths; index--) {
+    for (const file of turns[index].fileChanges ?? []) if (changedPaths.size < maxChangedPaths) changedPaths.add(file.path)
+  }
   const hasFileChanges = turns.some(turn => !!turn.fileChanges?.length) || undefined
-  return { hasHistory: turns.length > 0, hasFileChanges, changedPaths: changedPaths.length ? changedPaths : undefined, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
+  return { hasHistory: turns.length > 0, hasFileChanges, changedPaths: changedPaths.size ? [...changedPaths] : undefined, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
 }

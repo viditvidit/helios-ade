@@ -38,8 +38,9 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
   }
   // A linked pull request is the more specific status for the row's own icon.
   // Turns name files in other project folders by absolute path; read those checkouts too.
+  // A remote chat's access always reads its own checkout, so only local chats can.
   const paths = summary.changedPaths ?? []
-  const others = [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
+  const others = host !== "local" ? [] : [...new Set(registeredProjectFolders(project).flatMap(folder => folder.hostId === host && folder.directory !== directory ? [folder.directory] : []))]
     .filter(folder => paths.some(path => path.startsWith(folder + "/") && !path.startsWith(directory + "/")))
   const changes: GitQuery[] = paths.length ? [directory, ...others].map(root => ({ path: "", directory: root, access, computerId: host, changes: true })) : []
   return { queries, changes, branchQuery, pullRequestQuery, indicator: pullRequestQuery ?? branchQuery, branch: branch && branch !== "HEAD" ? branch : undefined }
@@ -63,11 +64,24 @@ export function liveChatDiff(paths: readonly string[], checkouts: readonly { dir
   return files ? { files, additions, deletions } : undefined
 }
 
+const sideChats = new WeakMap<Session[], Map<string, Session[]>>()
+function sideChatsOf(project: Project, parentId: string) {
+  let children = sideChats.get(project.sessions)
+  if (!children) {
+    sideChats.set(project.sessions, children = new Map())
+    for (const chat of project.sessions) {
+      const parent = sideChatParent(project, chat)
+      if (parent) children.set(parent.id, [...children.get(parent.id) ?? [], chat])
+    }
+  }
+  return children.get(parentId) ?? []
+}
+
 /** The chat, its side chats, and its delegated chats, parent first. */
 export function chatFamily(project: Project, root: Session, delegations: readonly DelegationView[] = []) {
   const chats = new Set([root])
   for (const parent of chats) {
-    for (const child of project.sessions) if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
+    for (const child of sideChatsOf(project, parent.id)) chats.add(child)
     for (const task of delegations) if (task.parentThreadId === parent.id) {
       const child = project.sessions.find(chat => chat.id === task.child.id)
       if (child) chats.add(child)

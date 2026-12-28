@@ -41,16 +41,17 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
   const closePreview = useEffectEvent(() => {
     if (open) onOpenChange(false)
   })
+  const observed = Boolean(workspaceFor) || open
   useEffect(() => {
-    if (!row.current || (!workspaceFor && !open)) return
+    if (!row.current || !observed) return
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) closePreview()
       if (workspaceFor) startTransition(() => setVisible(entry.isIntersecting))
     })
     observer.observe(row.current)
     return () => observer.disconnect()
-  }, [workspaceFor, open])
-  // Close only on unmount: the observer above also reconnects when the card opens.
+  }, [workspaceFor, observed])
+  // Close only on unmount: the observer above also reconnects when the hub does.
   useEffect(() => () => closePreview(), [])
   // The card belongs to its row: close it as soon as the list (or page) scrolls.
   useEffect(() => {
@@ -97,29 +98,31 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
       return [{ key, agent, identity, label: participantLabel(turn?.participantName, agent) }]
     })
   }, [open, project, session, delegations, lastChatRun])
-  const { indicator: indicatorQuery, branchQuery, changes: changeQueries } = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor)
+  const shown = visible || open
+  const { indicator: indicatorQuery, branchQuery, changes = [] } = shown ? chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor) : {}
+  const prStatus = visible && indicatorQuery ? chatGitStatus(indicatorQuery) : undefined
+  const prState = prStatus && pullRequestState(indicatorQuery!.path, prStatus.data)
+  // Wait for the first pull request read so a merged chat never reads or flashes its counts.
+  const changeQueries = visible && showDiff && prStatus?.nextRead !== 0 && prState !== "merged" ? changes : []
   useChatGitReads(!visible ? [] : [
     ...indicatorQuery ? [{ query: indicatorQuery }] : [],
     // A finished turn may have edited or committed files, so read again after it.
-    ...showDiff ? changeQueries.map(query => ({ query, after: lastTurn?.finishedAt })) : [],
+    ...changeQueries.map(query => ({ query, after: lastTurn?.finishedAt })),
   ])
-  const prStatus = visible && indicatorQuery ? chatGitStatus(indicatorQuery) : undefined
-  const prState = prStatus && pullRequestState(indicatorQuery!.path, prStatus.data)
-  // Wait for the first pull request read so a merged chat never flashes its counts.
-  const diff = visible && showDiff && prStatus?.nextRead !== 0 && prState !== "merged"
+  const diff = changeQueries.length
     ? liveChatDiff(summaryOf(session).changedPaths ?? [], changeQueries.map(query => ({ directory: query.directory, changes: chatGitStatus(query)?.changes }))) : undefined
   const worktrees = open ? chatWorktreeCount(project, session, delegations, chatWorktree) : 0
   const inWorktree = Boolean(chatWorktree?.(session.id))
   const { queries, terminals } = useMemo(() => {
     const terminals: { chatId: string; shell: NonNullable<TerminalTabs["shells"]>[number] }[] = []
-    if (!visible && !open) return { queries: new Map<string, GitQuery>(), terminals }
+    if (!shown) return { queries: new Map<string, GitQuery>(), terminals }
     for (const chat of chatFamily(project, terminalChat)) {
       for (const shell of chatTerminals[chat.id]?.shells ?? []) {
         if (shell.attached && shell.owner && !shell.unavailable) terminals.push({ chatId: chat.id, shell })
       }
     }
     return { queries: chatHoverGitQueries(project, session, lastChatRun, chatGitWork, workspaceFor), terminals }
-  }, [project, session, terminalChat, lastChatRun, chatGitWork, workspaceFor, chatTerminals, visible, open])
+  }, [project, session, terminalChat, lastChatRun, chatGitWork, workspaceFor, chatTerminals, shown])
 
   const terminalKey = JSON.stringify(terminals)
   const terminalRequests = useMemo(() => JSON.parse(terminalKey) as typeof terminals, [terminalKey])

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useReducer } from "react"
+import { startTransition, useEffect, useEffectEvent, useReducer } from "react"
 import type { GitChanges } from "@/features/Workbench"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
@@ -33,30 +33,32 @@ type Entry = {
   listeners: Set<() => void>
 }
 
-const cache = new WeakMap<WorkspaceAccess, Map<string, Entry>>()
+// Keyed by computer and checkout: each remote chat has its own access object, even for a checkout they share.
+const cache = new Map<string, Entry>()
 const interval = 60_000
 const changesInterval = 15_000
-const waiting: (() => Promise<void>)[] = []
-let active = 0
+type Lane = { active: number; waiting: (() => Promise<void>)[] }
+// Separate lanes keep a slow computer or GitHub from holding up local line counts.
+const lanes: Record<"local" | "github" | "remote", Lane> = {
+  local: { active: 0, waiting: [] }, github: { active: 0, waiting: [] }, remote: { active: 0, waiting: [] },
+}
 let nextId = 0
 
-export function chatGitStatus({ access, directory, path, changes }: GitQuery) {
+export function chatGitStatus({ access, computerId, directory, path, changes }: GitQuery) {
   if (!access) return
-  let entries = cache.get(access)
-  if (!entries) cache.set(access, entries = new Map())
-  const key = JSON.stringify([directory, path, changes])
-  let entry = entries.get(key)
-  if (!entry) entries.set(key, entry = { id: nextId++, nextRead: 0, checkedAt: 0, listeners: new Set() })
+  const key = JSON.stringify([computerId ?? access.id ?? "local", directory, path, changes])
+  let entry = cache.get(key)
+  if (!entry) cache.set(key, entry = { id: nextId++, nextRead: 0, checkedAt: 0, listeners: new Set() })
   return entry
 }
 
-function drain() {
-  while (active < 2 && waiting.length) {
-    const run = waiting.shift()!
-    active++
+function drain(lane: Lane) {
+  while (lane.active < 2 && lane.waiting.length) {
+    const run = lane.waiting.shift()!
+    lane.active++
     void run().finally(() => {
-      active--
-      drain()
+      lane.active--
+      drain(lane)
     })
   }
 }
@@ -65,8 +67,9 @@ function refresh({ query, after = 0 }: Read, entry: Entry) {
   const { access, directory, path } = query
   if (!access || entry.pending || (Date.now() < entry.nextRead && entry.checkedAt >= after)) return
   const explicit = path.startsWith("https://github.com/")
+  const lane = lanes[access.remote(directory) ? "remote" : query.changes ? "local" : "github"]
   entry.pending = true
-  waiting.push(async () => {
+  lane.waiting.push(async () => {
     if (!entry.listeners.size || document.hidden) {
       entry.pending = false
       return
@@ -88,7 +91,7 @@ function refresh({ query, after = 0 }: Read, entry: Entry) {
     entry.pending = false
     if (!same) for (const notify of entry.listeners) notify()
   })
-  drain()
+  drain(lane)
 }
 
 export function useChatGitReads(reads: Read[]) {
@@ -102,7 +105,7 @@ export function useChatGitReads(reads: Read[]) {
   const observe = useEffectEvent(() => {
     if (!entries.size) return
     let redrawTimer: number | undefined
-    const notify = () => { redrawTimer ??= window.setTimeout(() => { redrawTimer = undefined; redraw() }, 50) }
+    const notify = () => { redrawTimer ??= window.setTimeout(() => { redrawTimer = undefined; startTransition(redraw) }, 50) }
     const poll = () => {
       if (!document.hidden) for (const [entry, read] of entries) refresh(read, entry)
     }
