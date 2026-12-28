@@ -6,13 +6,12 @@ import { Fragment, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
-import { localWorkspaceAccess } from "@/features/Hub"
+import { DeviceWarnings, localWorkspaceAccess } from "@/features/Hub"
 import { projectName } from "@/features/Sessions"
 import { DiffCounts, workingTreeTotals, type GitChanges, type WorkingTree } from "@/features/Workbench"
 import { isGitAuthError, type WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ComputerReadinessActions, type ReadinessSettings } from "./ComputerReadiness"
-import { DeviceWarnings } from "@/features/Hub/Devices/DeviceWarnings"
 
 type CheckoutStatus = Pick<GitChanges, "repository" | "branch" | "detached" | "upstream" | "ahead" | "behind" | "totals">
 

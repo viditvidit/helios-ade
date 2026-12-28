@@ -1,4 +1,4 @@
-import { decodeBase64 } from "@/features/Workbench/Files/workspaceBytes"
+import { decodeBase64 } from "@/features/Workbench"
 import { terminalFolderKey } from "./workspaceAccess"
 import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from '../client'

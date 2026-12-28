@@ -53,7 +53,7 @@ import { chatHoverGitQueries } from "./Sidebar/chatGitQueries"
 import { useShortcutPullRequests } from "./useShortcutPullRequests"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
-import { DeviceWarningsProvider, type WarningChatTarget, type WarningTerminalTarget } from "@/features/Hub/Devices/DeviceWarnings"
+import { DeviceWarningsProvider, type HubClient, type WarningChatTarget, type WarningTerminalTarget } from "@/features/Hub"
 import type { DeviceCatalog } from "@/shared/devices"
 import { useChatMoves } from "./useChatMoves"
 import { SplitChatTab } from "./SplitChatHeader"
@@ -225,7 +225,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   worktreeActivity?: (owns: (id: string) => boolean) => ReactNode
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   devices?: DeviceCatalog
-  warningClient?: Pick<import("@/features/Hub/client").HubClient, "api">
+  warningClient?: Pick<HubClient, "api">
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
