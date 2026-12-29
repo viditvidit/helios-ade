@@ -88,7 +88,7 @@ The chat continues in a new worktree on its own `helios/chat-…` branch, at the
 
 Ignored files, `.env` files (except templates and examples), recognized credential and key files, dependency folders, nested repositories, native sessions and edits in other repositories stay behind. A title bar notice lists missing environment names. Set any required [environment values](#set-environment-values-for-one-computer) on the destination separately.
 
-Helios refuses a move when the repository uses submodules or Git LFS, a merge or conflict is unfinished, an unpushed commit contains a credential or `.env` file, more than 5,000 files changed, or the commits and files total more than 100 MB before compression. Resolve the reported issue before choosing the computer again.
+Helios refuses a move when the repository uses submodules or Git LFS, a merge or conflict is unfinished, an unpushed commit contains a credential or `.env` file, more than 5,000 files qualify for transfer, or the commits and files total more than 100 MB before compression. Resolve the reported issue before choosing the computer again.
 
 | When a move stops | What happens |
 | --- | --- |

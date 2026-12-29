@@ -111,6 +111,7 @@ type Props = {
   stop: () => void
   reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
+  movesCode?: boolean
   /** Switches computers through the same action as the dock. */
   chooseComputer?: (computer: import("@/shared/hosts").WorkspaceComputer) => void
   isSideChat?: boolean
@@ -118,7 +119,7 @@ type Props = {
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, movesCode, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -720,7 +721,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           commands={menuCommands} agentLabel={agentGroup} models={compareModels} usage={runner?.usage}
           switchModel={models.length && !sourceOnly ? { models, current: memberModel, choose: modelId => { if (modelId !== session.modelId) chooseModel(modelId) } } : undefined}
           switchReasoning={selectedModel && reasoningEffortOptions(selectedModel).length > 1 ? { model: selectedModel, current: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) } : undefined}
-          chooseComputer={chooseComputer} movesCode={Boolean(lastTurn && !sourceOnly)} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          chooseComputer={chooseComputer} movesCode={movesCode} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}

@@ -2088,9 +2088,10 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     return Boolean(chat && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
       (runner?.chatWorktree?.(chat.id) || runThreads.has(chat.id) || (summaryOf(chat).lastTurn && chat.importInfo?.continuation !== "history-only")))
   }
+  const selectionMovesCode = movesCode(selectedSession)
   function chooseComputer(target: WorkspaceComputer) {
     if (!target.available || target.id === mainComputer?.id || mainDelegation) return
-    if (selectedSession && movesCode(selectedSession)) {
+    if (selectedSession && selectionMovesCode) {
       void moveChat(selectedSession, target, project?.agentDefaults?.[target.id])
     } else {
       setSelection({ projectId, chatId: selectedSession?.id, computer: target })
@@ -2100,7 +2101,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const routeControls = <>
     {!mainDelegation && <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id} label={mainComputer?.name ?? followedHost ?? (follow ? "Computer" : "This computer")}
       unavailable={!!unavailableName || !!followedComputer?.error} list={listComputers}
-      workspaceFor={runner?.workspaceFor} movesCode={movesCode(selectedSession)} switchingTo={movingTo} onSelect={chooseComputer}
+      workspaceFor={runner?.workspaceFor} movesCode={selectionMovesCode} switchingTo={movingTo} onSelect={chooseComputer}
       modelId={session?.modelId ?? source.accountId} trees={trees} onSettings={openSettings} onCheck={checkConnection} />}
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       computerName={computerName} onOpenGitSignIn={id => openSettings("devices", id)}
@@ -2591,6 +2592,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
+                      movesCode={selectionMovesCode}
                       chooseComputer={mainDelegation || movingTo ? undefined : chooseComputer}
                       onCloseSideChat={discardEmptySideChat}
                       scratchpads={scratchpads}

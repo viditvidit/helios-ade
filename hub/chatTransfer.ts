@@ -102,12 +102,14 @@ function branchName(root: string) {
 
 async function workingFiles(root: string, base: string) {
   const { changes, untracked } = await changesAgainst(root, base)
-  if (changes.length + untracked.length > fileLimit) throw new Error(`This checkout has more than ${fileLimit.toLocaleString("en-US")} changed or untracked files. Commit or ignore some first.`)
   const ignored = new Set(changes.some(change => change.status === "A")
     ? list(await git(root, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])) : [])
   const deleted = changes.filter(change => change.status === "D").map(change => change.path)
   const present = changes.filter(({ path, status }) => status !== "D" && !staysBehind(path) && !(status === "A" && ignored.has(path))).map(change => change.path)
-  present.push(...untracked.filter(path => !path.endsWith("/") && !path.split("/").some(part => dependencies.test(part)) && !staysBehind(path)))
+  for (const path of untracked) {
+    if (!path.endsWith("/") && !path.split("/").some(part => dependencies.test(part)) && !staysBehind(path)) present.push(path)
+  }
+  if (deleted.length + present.length > fileLimit) throw new Error(`This move includes more than ${fileLimit.toLocaleString("en-US")} files. Commit or ignore some first.`)
   if ([...deleted, ...present].some(path => path.includes("\uFFFD"))) throw new Error("A changed file’s name is not valid UTF-8. Rename or commit it first.")
   const files = []
   for (let i = 0; i < present.length; i += 64) files.push(...await Promise.all(present.slice(i, i + 64).map(path => file(root, path))))

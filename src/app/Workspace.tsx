@@ -86,6 +86,7 @@ type WorkspaceProps = {
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
   createSideChat?: (modelId?: string, prompt?: string) => void
+  movesCode: boolean
   chooseComputer?: (computer: import("@/shared/hosts").WorkspaceComputer) => void
   onCloseSideChat?: (id: string) => void
   renderSideChat: (chat: Session) => ReactNode
@@ -137,7 +138,7 @@ export function isWorkbenchOpen(
   return Boolean(chatId && hasTabs && (preferences.chatContextVisible?.[chatId] ?? preferences.contextVisible) && splitFits)
 }
 
-export function Workspace({ computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, movesCode, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const tabs = workbenchTabs(session, sideChats)
   const hasTabs = tabs.length > 0
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, session.id, hasTabs, splitFits))
@@ -333,7 +334,7 @@ export function Workspace({ computer, switchingComputer, openDelegation, delegat
         openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
         loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
         running={running} updatingFiles={switchingComputer || trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-        runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} chooseComputer={chooseComputer} /></PreviewLinks.Provider></ComposerSlot.Provider>
+        runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} movesCode={movesCode} chooseComputer={chooseComputer} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
       </SplitPaneContent>
       {swipePane === "primary" && <SwipeIndicator />}

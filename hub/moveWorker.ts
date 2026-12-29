@@ -80,7 +80,12 @@ export class MoveWorker {
     const row = this.store.db.prepare("SELECT digest,result FROM device_operations WHERE id=?").get(id)
     return row && { digest: String(row.digest), result: row.result ? JSON.parse(String(row.result)) as Receipt : undefined }
   }
-  private save(id: string, result: Receipt) { this.store.db.prepare("UPDATE device_operations SET result=? WHERE id=?").run(JSON.stringify(result), id) }
+  private save(id: string, directory: string, digest: string, result: Receipt) {
+    // Validation can reject a move before the worktree intent exists.
+    this.store.db.prepare(`INSERT INTO device_operations VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET result=excluded.result
+      WHERE device_operations.directory=excluded.directory AND device_operations.result IS NULL`)
+      .run(id, directory, digest, JSON.stringify(result))
+  }
 
   private async unpack(input: Extract<MoveCommand, { command: "moveUnpack" }>, directory: string) {
     const path = this.bundle(input.id)
@@ -99,10 +104,10 @@ export class MoveWorker {
       const result = await unpackBundle(directory, this.worktrees, input.workerId, path, input.bundle, () => {
         this.store.db.prepare("INSERT INTO device_operations VALUES (?,?,?,NULL)").run(input.id, directory, digest)
       })
-      this.save(input.id, result)
+      this.save(input.id, directory, digest, result)
       return result
     } catch (error) {
-      if (error instanceof WorktreePreparationRejected) this.save(input.id, { inspected: true, reason: error.message })
+      if (error instanceof WorktreePreparationRejected) this.save(input.id, directory, digest, { inspected: true, reason: error.message })
       throw error
     } finally { await rm(path, { force: true }) }
   }
@@ -113,8 +118,7 @@ export class MoveWorker {
     if (!result) {
       const found = await inspectUnpacked(this.worktrees, workerId, bundle)
       result = "workspace" in found ? found : "incomplete" in found ? { inspected: true, incomplete: found.incomplete } : { inspected: true }
-      this.store.db.prepare("INSERT INTO device_operations VALUES (?,?,'',?) ON CONFLICT(id) DO UPDATE SET result=excluded.result WHERE device_operations.result IS NULL")
-        .run(id, directory, JSON.stringify(result))
+      this.save(id, directory, "", result)
     }
     if (!("inspected" in result)) return { state: "created", result }
     return result.incomplete ? { state: "incomplete", directory: result.incomplete } : { state: "absent", reason: result.reason }
