@@ -281,7 +281,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const cue = entry
-      ? entry.status === "Needs Attention" ? <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />
+      ? entry.needsInput ? <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />
         : entry.active && entry.status !== "Completed" ? <span className="grid size-3.5 shrink-0 place-content-center"><HeliosMark size={28} cubesOnly decorative loading /></span> : null
       : activity ? <span role="img" aria-label={activity} title={activity} className="grid size-4 shrink-0 place-items-center">
         {processing ? <HeliosMark size={18} cubesOnly decorative loading /> : <Icon icon={HelpCircleIcon} size={14} />}

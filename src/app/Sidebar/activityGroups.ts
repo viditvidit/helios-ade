@@ -10,6 +10,7 @@ export type ActivityRow = {
   chat: Session
   source: Session
   status: ActivityStatus
+  needsInput: boolean
   canComplete: boolean
   active: boolean
   stopped: boolean
@@ -27,6 +28,7 @@ export function activityRoot(project: Project, chat: Session, delegations: reado
 }
 
 function priority(row: ActivityRow) {
+  if (row.needsInput) return -1
   if (row.status === "Needs Attention") return 0
   if (row.active) return 1
   if (row.status === "Review") return 2
@@ -67,6 +69,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const request = approvals.get(source.id)
       const pending = !request?.sending ? request?.approval : undefined
       const planDecision = planDecisions.has(source.id)
+      const needsInput = Boolean(pending || planDecision)
       const active = !manual && running.has(source.id) && turn?.runState !== "uncertain"
       const unread = Boolean(unreadSummaryAt(source.id, turn, readState))
       const own = chat === source
@@ -87,8 +90,8 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const settledStop = stopped && !busy && turn?.runState !== "failed"
       const deadline = !group && !busy && activityAt ? activityAt + idleCompletionMs : undefined
       const status: ActivityStatus = manual ? "Completed"
-        : pending || planDecision || uncertain || paused || blockedTask || heldFollowUp || (failed && !settledStop) ? "Needs Attention"
-        : active ? "Working" : settledStop || (deadline !== undefined && deadline <= now) ? "Completed"
+        : needsInput || uncertain || paused || blockedTask || heldFollowUp ? "Needs Attention"
+        : active ? "Working" : settledStop || (failed && !busy) || (deadline !== undefined && deadline <= now) ? "Completed"
         : unread ? "Review" : "Working"
       const showChild = status === "Needs Attention" || (status === "Working" && active) || (status === "Review" && !childIds.has(source.id))
       if (!own && !showChild) continue
@@ -102,12 +105,11 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         : uncertain ? "Check run status"
         : active ? "View progress"
         : stopped && paused ? "Review paused turn"
-        : failed ? "Review error"
         : blockedTask ? "Review held delegation"
         : heldFollowUp ? "Review held follow-up"
         : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : undefined
       const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
-      const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
+      const row = { chat, source, project, status, needsInput: needsInput && !manual, active, stopped: stopped && !paused, action, updatedAt,
         canComplete: (status === "Working" && !active) || status === "Needs Attention" }
       const previous = byRoot.get(chat.id)
       if (previous && (priority(previous) < priority(row) || (priority(previous) === priority(row) && previous.updatedAt >= updatedAt))) continue
