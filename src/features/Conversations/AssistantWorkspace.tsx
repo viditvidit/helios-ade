@@ -486,7 +486,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const readOnlyPlan = !native && session.mode === "plan"
   const permission = turnPermission(commandModel, session.permission)
   const modeOptions = composerModes(providerKind, nativeModes, commandModel?.capabilities?.autoReview)
-  const modeValue = composerModeValue(providerKind, { mode: session.mode, permission, agentMode }, commandModel?.capabilities?.autoReview)
+  const modeValue = composerModeValue(providerKind, { mode: session.mode, permission, agentMode }, modeOptions, commandModel?.capabilities?.autoReview)
   const queueSettings: QueuedTurnSettings | undefined = commandModel && (computer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
     computerId: currentComputerId, projectFolder: computer?.projectFolder, modelId: commandModel.id,
     mode: native ? "build" : session.mode, agentMode: native ? selectedNativeMode : undefined,
