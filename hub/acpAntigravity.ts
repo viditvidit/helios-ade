@@ -7,7 +7,6 @@ export const antigravityResume = "session/resume"
 export function antigravityEnvironment(account: AccountView): NodeJS.ProcessEnv {
   return {
     GEMINI_HOME: account.home,
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "1",
     ...(process.platform !== "win32" ? { BROWSER: "/usr/bin/false" } : {}),
     // Antigravity uses its file-backed Google profile in SSH environments.

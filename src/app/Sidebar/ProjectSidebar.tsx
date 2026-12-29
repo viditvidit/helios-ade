@@ -221,18 +221,19 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
 
   function chatRow(item: Project, session: Session, entry?: ActivityRow) {
     const target = entry?.source ?? session
-    const receipt = lastChatRun?.(target.id)
-    const summary = summaryOf(target)
+    const clickId = entry?.status === "Needs Attention" ? target.id : session.id
+    const receipt = lastChatRun?.(session.id)
+    const summary = summaryOf(session)
     const lastTurn = summary.lastTurn
-    const remoteName = remoteHost(item, target)
-    const hostId = receipt?.hostId ?? summary.computerId ?? target.importInfo?.sourceHost
+    const remoteName = remoteHost(item, session)
+    const hostId = receipt?.hostId ?? summary.computerId ?? session.importInfo?.sourceHost
     const isRemote = hostId ? hostId !== "local" : Boolean(remoteName || (item.hostId && item.hostId !== "local"))
     const deviceId = hostId ?? (isRemote
-      ? accountDevice(target.modelId?.split("/")[0] ?? "")?.hostId ?? (item.hostId !== "local" ? item.hostId : undefined)
+      ? accountDevice(session.modelId?.split("/")[0] ?? "")?.hostId ?? (item.hostId !== "local" ? item.hostId : undefined)
       : "local")
     const deviceLabel = receipt?.device ?? remoteName ?? (isRemote ? "Remote device" : "This computer")
     const shown = (element: SidebarElement) => slotOf(rowLayout, element) !== "hidden"
-    const branch = shown("branch") ? chatGitQueries(item, target, lastChatRun, chatGitWork[target.id], workspaceFor).branch : undefined
+    const branch = shown("branch") ? chatGitQueries(item, session, lastChatRun, chatGitWork[session.id], workspaceFor).branch : undefined
     const branchNode = branch ? (
       <span className="shrink-0" title={`Branch: ${branch}`}>{branch}</span>
     ) : null
@@ -243,26 +244,26 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         {rowLayout.deviceLabel === "name" && <span>{deviceLabel}</span>}
       </span>
     ) : null
-    const provider = receipt?.provider ?? lastTurn?.providerKind ?? target.importInfo?.providerKind ?? (target.importInfo ? "codex" : undefined)
+    const provider = receipt?.provider ?? lastTurn?.providerKind ?? session.importInfo?.providerKind ?? (session.importInfo ? "codex" : undefined)
     const agentNode = shown("agentIcon") && provider ? (
       <AgentIcon agent={provider} identity={receipt?.agentId ?? lastTurn?.participantName} size={13} />
     ) : null
     const rawModel = receipt?.model
       ? (receipt.model.includes(" ") ? receipt.model : recordedModelName(receipt.model))
-      : recordedModelName(lastTurn?.modelId ?? target.modelId)
+      : recordedModelName(lastTurn?.modelId ?? session.modelId)
     const modelName = shown("model") ? modelNameWithoutReasoning(rawModel) : undefined
     const modelNode = modelName ? <span className="shrink-0" title={modelName}>{modelName}</span> : null
     const title = session.titleRenamed ? session.title : chatTitleText(session.title)
     const selected = selection.selected.has(session.id)
     const bulk = selected && selection.selected.size > 1
     const activityRow = rowsByChat.get(session.id)
-    const showComplete = activityRow?.canComplete && (activityRow.status === "Working" || activityRow.status === "Pinned")
+    const showComplete = Boolean(activityRow?.canComplete && (activityRow.status === "Working" || activityRow.status === "Pinned"))
     const pinned = pins.has(session.id)
     const temporary = isTemporary(session)
     const showProject = Boolean(entry) || pinned || (temporary && !archived.has(session.id))
     const rowState = entry ?? activityRow
     const previewNode = shown("preview") && (rowState?.action || summary.preview)
-      ? <ChatPreview message={rowState?.action} source={target} className={rowState?.status === "Needs Attention" ? "text-(--attention)" : undefined} /> : null
+      ? <ChatPreview message={rowState?.action} source={session} className={rowState?.status === "Needs Attention" ? "text-(--attention)" : undefined} /> : null
     const expiry = expiresAt[session.id]
     const canSplit = splittable(session, item)
     const inSplit = Boolean(splitView?.panes.some(pane => pane.chat.id === session.id))
@@ -289,9 +290,9 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     const showExpiry = Boolean(expiry) && (!entry || entry.status === "Temporary")
     const timeNode = !timeAllowed ? null : showExpiry ? <SessionExpiry timestamp={expiry} />
       : <SessionTime sidebar timestamp={entry ? entry.updatedAt || undefined : session.updatedAt} />
-    const actionsBesideStatus = !!entry && (!timeAllowed || Boolean(showComplete))
-    const actionsOverTime = !showComplete && (!entry || timeAllowed)
-    const inlineActions = actionsBesideStatus || showComplete
+    const actionsBesideStatus = !!entry && !timeAllowed
+    const actionsOverTime = !entry || timeAllowed
+    const inlineActions = actionsBesideStatus
     // Pinning moves a manually completed chat out of Completed and into Pinned.
     const togglePin = () => update(current => {
       if (pinned) return { pinnedChats: current.pinnedChats.filter(id => id !== session.id) }
@@ -316,12 +317,13 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       const trailingTimeOnly = Boolean(timeNode) && !showExpiry && !statusDot && !temporaryIcon && !cue
       const trailingFirst = Boolean(statusDot || temporaryIcon || cue || timeNode)
       const trailing = !shortcut && (trailingFirst || trailingRest.length > 0) ? <span className={cn(sidebarTrailingClass,
-        actionsBesideStatus && "ms-2", actionsBesideStatus && (showComplete ? "col-start-2" : "col-start-3"))}>
+        actionsBesideStatus && "ms-2 col-start-2")}>
         {trailingFirst && <span className={cn(sidebarTrailingLineClass,
           trailingTimeOnly && "@max-[185px]:hidden in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>
           {statusDot}{temporaryIcon}{cue}{timeNode}
         </span>}
-        {trailingRest.length > 0 && <span className={sidebarTrailingLineClass}>{trailingRest.map(({ element, node }) => <Fragment key={element}>{node}</Fragment>)}</span>}
+        {trailingRest.length > 0 && <span className={cn(sidebarTrailingLineClass,
+          "in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>{trailingRest.map(({ element, node }) => <Fragment key={element}>{node}</Fragment>)}</span>}
       </span> : null
       const rowCount = lines.filter(line => line.length > 0).length
       const isMultiRow = rowCount > 1 || (trailingFirst && trailingRest.length > 0)
@@ -351,9 +353,13 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[44px] group-data-show-project/chat:py-1.5 group-data-show-project/chat:leading-[1.3]",
           rowCount === 3 && "group-data-show-project/chat:min-h-[60px]",
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
-          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (entry
-            ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
-            : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7"),
+          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (showComplete && !temporary
+            ? (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-15 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-15 group-has-[[data-thread-menu-open]]/chat:pe-15"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-14 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-14 group-has-[[data-thread-menu-open]]/chat:pe-14")
+            : (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7")),
         )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter ${mac ? "Meta" : "Control"}+Shift+Enter Shift+F10`}
           onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, closeChatPreview) : undefined}
           onKeyDown={event => {
@@ -376,7 +382,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
             else if (mac ? event.metaKey : event.ctrlKey) selection.toggle(session.id)
             else {
               selection.open(session.id)
-              selectSession(target.id, item)
+              selectSession(clickId, item)
             }
           }}>
           {selected && <span className="sr-only">Selected</span>}
@@ -393,8 +399,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
         actionsOverTime && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
         entry && actionsOverTime && "[@media(hover:hover)]:end-1",
-        actionsBesideStatus && "relative row-start-1 self-center",
-        actionsBesideStatus && (showComplete ? "col-start-3 me-1" : "col-start-2"),
+        actionsBesideStatus && "relative col-start-3 row-start-1 me-1 self-center",
         inlineActions && "overflow-hidden [@media(hover:hover)]:w-0",
         inlineActions && !shortcut && (showComplete && !temporary
           ? "in-[html:not([data-preview-pointer])]:group-hover/chat:w-14 group-has-[:focus-visible]/chat:w-14 group-has-[[data-thread-menu-open]]/chat:w-14"

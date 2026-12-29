@@ -108,7 +108,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : undefined
       const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
       const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
-        canComplete: status === "Working" || status === "Needs Attention" }
+        canComplete: (status === "Working" && !active) || status === "Needs Attention" }
       const previous = byRoot.get(chat.id)
       if (previous && (priority(previous) < priority(row) || (priority(previous) === priority(row) && previous.updatedAt >= updatedAt))) continue
       byRoot.set(chat.id, row)

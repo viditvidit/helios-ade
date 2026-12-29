@@ -664,12 +664,15 @@ export class Runtime {
     if (hostId && hostId !== "local") {
       if (!this.devices) throw new Error("Device-owned agents are unavailable")
       if (kind !== "codex") this.devices.requireCurrentCatalog(hostId)
+      if (kind === "claude" && this.devices.catalog().devices.find(device => device.hostId === hostId)?.runtimeUpdate !== "current") {
+        throw new Error("Update the Helios device runtime in Settings → Updates before adding a Claude Code (API key) account.")
+      }
       const created = await this.devices.call<{ id?: string }>(hostId, "/accounts", { name, kind, key, acp })
       return { id: created.id ? deviceAccount(hostId, created.id) : undefined }
     }
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
     if (kind !== "codex" && !isAcpKind(kind as ProviderKind)) throw new Error("Unknown coding agent")
-    if (kind === "claude") throw new Error("Sign in with Claude Code on this computer. Helios uses that login automatically.")
+    if (kind === "claude" && !key) throw new Error("Sign in with Claude Code on this computer, or enter an Anthropic API key to add a separate account.")
     const config = kind === "acp" ? customAcpConfig(acp) : undefined
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
@@ -990,6 +993,11 @@ export class Runtime {
     return true
   }
   private async claudeLogin(account: AcpAccount) {
+    if (account.source !== "detected") {
+      return account.keySaved
+        ? { authenticated: true, identity: "API key", subscription: false }
+        : { authenticated: false }
+    }
     const cli = await claudeCli()
     if (!cli) throw new Error("Install Claude Code on this computer and sign in with claude")
     return claudeCliLogin(cli, acpEnvironment(account))
