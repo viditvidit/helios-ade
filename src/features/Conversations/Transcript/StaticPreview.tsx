@@ -68,7 +68,7 @@ function PreviewViewport({ views, activeView, kind, label, code, showSource, fil
         if (!visible && views.length > 2) return null
         return <div key={index} className={`flex min-h-0 min-w-0 flex-col ${visible ? "" : "invisible absolute inset-0"}`}>
           {split && <div className="border-b border-border/30 bg-card px-2.5 py-1 text-xs wrap-anywhere text-muted-foreground">{view.label}</div>}
-          <StaticHtmlFrame html={view.html} kind={kind} sanitize={false} fillHeight={fillHeight}
+          <StaticHtmlFrame html={view.html} kind={kind} sanitize={false} fillHeight={fillHeight} mockupKit={kind === "html"}
             title={views.length > 1 ? `${label} — ${view.label}` : label} className="block min-h-0 w-full flex-auto border-0" />
         </div>
       })}

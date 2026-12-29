@@ -15,8 +15,8 @@ import deepagents from "@/assets/deepagents-acp.svg?no-inline"
 import factoryDroid from "@/assets/factory-droid-acp.svg?no-inline"
 import type { ProviderKind } from "@/shared/runtime"
 
-type Logo = ComponentType<SVGProps<SVGSVGElement>>
-const logos: Record<string, readonly [Logo, Logo?]> = {
+export type AgentSvglLogo = ComponentType<SVGProps<SVGSVGElement>>
+export const agentSvglLogos: Record<string, readonly [AgentSvglLogo, AgentSvglLogo?]> = {
   codex: [CodexLight, CodexDark],
   cursor: [CursorLight, CursorDark],
   opencode: [OpenCodeLight, OpenCodeDark],
@@ -38,7 +38,7 @@ const logos: Record<string, readonly [Logo, Logo?]> = {
 const imageLogos: Record<string, string> = { antigravity, claude, devin, kiro }
 // These product marks come from the ACP Registry and follow the current text color.
 const registryLogos: Record<string, string> = { auggie, goose, cline, deepagents, "factory-droid": factoryDroid }
-const aliases: Record<string, string> = {
+export const agentLogoAliases: Record<string, string> = {
   "agy": "antigravity",
   "amp-acp": "amp",
   "antigravity-acp": "antigravity",
@@ -66,8 +66,8 @@ export function AgentIcon({ agent, identity, fallback, compact = false, size: cu
   agent: ProviderKind | "opencode"; identity?: string; fallback?: string; compact?: boolean; size?: number
 }) {
   const key = agent === "acp" ? identity?.split(/[/\\]/).at(-1)?.toLowerCase().replace(/\.exe$/, "").replaceAll(" ", "-") ?? "" : agent
-  const brand = Object.hasOwn(aliases, key) ? aliases[key] : key
-  const [Light, Dark] = Object.hasOwn(logos, brand) ? logos[brand] : []
+  const brand = Object.hasOwn(agentLogoAliases, key) ? agentLogoAliases[key] : key
+  const [Light, Dark] = Object.hasOwn(agentSvglLogos, brand) ? agentSvglLogos[brand] : []
   const registryLogo = Object.hasOwn(registryLogos, brand) ? registryLogos[brand] : undefined
   const imageLogo = Object.hasOwn(imageLogos, brand) ? imageLogos[brand] : undefined
   if (!Light && !registryLogo && !imageLogo && !fallback) return null
