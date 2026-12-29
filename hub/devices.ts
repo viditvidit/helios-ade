@@ -82,11 +82,11 @@ export class Devices {
     return [...dirs].slice(0, 64)
   }
   private healthPath(hostId: string) {
-    let path = "/device/health"
+    let path = "/device/health?resources=1"
     for (const directory of this.registeredDirectories(hostId)) {
       const query = new URLSearchParams({ path: directory }).toString()
       if (path.length + query.length > 8192) continue
-      path += (path.includes("?") ? "&" : "?") + query
+      path += "&" + query
     }
     return path
   }

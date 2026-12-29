@@ -42,7 +42,7 @@ async function installService(release) {
   await writeFile(envFile + '.next', settings.join('\n') + '\n', { mode: 0o600 })
   await rename(envFile + '.next', envFile)
   const service = [
-    '[Unit]', 'Description=Helios device runtime', '[Service]', 'Type=simple', 'EnvironmentFile=' + envFile.replaceAll('%', '%%'),
+    '[Unit]', 'Description=Helios device runtime', '[Service]', 'Type=simple', 'OOMPolicy=continue', 'EnvironmentFile=' + envFile.replaceAll('%', '%%'),
     ...Object.entries(env).map(([key, value]) => 'Environment=' + quote(key + '=' + value)),
     'UnsetEnvironment=HELIOS_SSH_PASSWORD OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN',
     'ExecStart=' + args.map(value => quote(value).replaceAll('$', () => '$$')).join(' '), 'Restart=on-failure', 'RestartSec=5',
@@ -86,7 +86,7 @@ try {
     if (error.code !== 'ENOENT') throw error
     return false
   })
-  const managed = bootAvailable()
+  let managed = (!health || !input.detectOnly) && bootAvailable()
   const migrate = health && !health.autoStart && managed && !replace && !health.active
   if (health && ((!input.detectOnly && replace) || migrate)) {
     if (health.autoStart || installed) systemctl('show', unit, '--property=ActiveState')
@@ -141,8 +141,7 @@ try {
     const temporary = join(root, 'connection.next')
     await writeFile(temporary, JSON.stringify(config), { mode: 0o600 }); await rename(temporary, join(root, 'connection.json'))
     let child
-    if (managed) await installService(release)
-    else {
+    async function startDetached() {
       const log = await open(join(root, 'runtime.log'), 'a', 0o600)
       const env = { ...process.env, HELIOS_DEVICE_SYSTEMD: '0', HELIOS_DEVICE: '1', HELIOS_DEVICE_RELEASE: input.release, HELIOS_HUB_TOKEN: config.token, HELIOS_HUB_PORT: String(config.port), HELIOS_DEVICE_CONNECTION: join(root, 'connection.json') }
       for (const key of ['HELIOS_SSH_PASSWORD', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN']) delete env[key]
@@ -150,8 +149,22 @@ try {
       child = spawn(process.execPath, [join(release, 'hub/server.js'), '--data-dir', join(root, 'data')], { detached: true, stdio: ['ignore', log.fd, log.fd], env })
       child.unref(); await log.close()
     }
+    // An unsuccessful start can still leave a live unit. Never start a second runtime alongside it.
+    async function fallback() {
+      const state = systemctl('show', unit, '--property=ActiveState', '--value')
+      if (state !== 'inactive' && state !== 'failed') return false
+      systemctl('disable', '--now', unit)
+      managed = false
+      await startDetached()
+      return true
+    }
+    if (managed) {
+      try { await installService(release) }
+      catch (error) { if (!await fallback()) throw error }
+    } else await startDetached()
     for (let n = 0; n < 450; n++) {
       await new Promise(r => setTimeout(r, 100))
+      if (managed && n > 0 && n % 50 === 0) await fallback()
       if (child && (child.exitCode !== null || child.signalCode !== null)) break
       config = JSON.parse(await readFile(join(root, 'connection.json'), 'utf8'))
       if (!config.port) continue

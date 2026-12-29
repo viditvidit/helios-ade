@@ -251,6 +251,7 @@ store.runtimeTurns = threadId => runtime.recordedRuns(threadId)
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
+let samplingResources = false
 let updatingDevice = false
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
@@ -268,19 +269,30 @@ const server = createServer(async (request, response) => {
   if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
+  // Keep long Git operations within the move deadline even on clients with a shorter header timeout.
+  const progress = devicePost && /^\/device\/(workspace$|moves\/)/.test(request.url ?? "")
+    ? setInterval(() => { if (!response.destroyed && !response.headersSent) response.writeProcessing() }, 120_000)
+    : undefined
   try {
     if (updatingDevice && request.method === "POST") throw new Error("The device runtime is restarting for an update.")
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") {
       const update = deviceUpdateBlockers()
-      const projectDirs = store.db.prepare("SELECT directory FROM projects WHERE host_id='local'").all().map(row => String(row.directory))
-      const checkoutPaths = [...url.searchParams.getAll("path"), ...projectDirs, ...update.openTerminals.map(t => t.directory)]
-      const owners = [
-        ...runtime.activeProcesses().map(item => ({ kind: "run" as const, id: item.runId, pid: item.pid, directory: item.directory })),
-        ...deviceTerminals.terminalProcesses().map(item => ({ kind: "terminal" as const, id: item.sessionId, pid: item.pid, directory: item.directory })),
-      ]
-      const resources = await collectDeviceResources({ checkoutPaths, dataDirectory: directory, owners }).catch(() => undefined)
+      let resources
+      // Only background polls scan mounts. A stalled scan must not consume another worker on each poll.
+      if (url.searchParams.has("resources") || url.searchParams.has("path")) {
+        if (samplingResources) throw new Error("Device resource scan still in progress")
+        const projectDirs = store.db.prepare("SELECT directory FROM projects WHERE host_id='local'").all().map(row => String(row.directory))
+        const checkoutPaths = [...url.searchParams.getAll("path"), ...projectDirs, ...update.openTerminals.map(t => t.directory)]
+        const owners = [
+          ...runtime.activeProcesses().map(item => ({ kind: "run" as const, id: item.runId, pid: item.pid, directory: item.directory })),
+          ...deviceTerminals.terminalProcesses().map(item => ({ kind: "terminal" as const, id: item.sessionId, pid: item.pid, directory: item.directory })),
+        ]
+        samplingResources = true
+        try { resources = await collectDeviceResources({ checkoutPaths, dataDirectory: directory, owners }) }
+        finally { samplingResources = false }
+      }
       result = { ...update, autoStart, deviceQueue: !!runtime.deviceQueue, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0, ...(resources ? { resources } : {}) }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
@@ -631,7 +643,10 @@ const server = createServer(async (request, response) => {
       ...(error instanceof WorktreePreparationRejected ? { code: "worktree_preparation_rejected" } : {}),
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
-  } finally { if (devicePost) deviceRequests-- }
+  } finally {
+    clearInterval(progress)
+    if (devicePost) deviceRequests--
+  }
 })
 // A large file upload is one long request. Every request is still authenticated before its body is read.
 server.requestTimeout = 6 * 3_600_000
