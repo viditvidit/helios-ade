@@ -57,6 +57,7 @@ export function AddAgentDialog({ client, hostId, disabled, allowAcp, onAdded }: 
           <SelectItem value="codex">Codex</SelectItem>
           <SelectItem value="cursor">Cursor</SelectItem>
           <SelectItem value="antigravity">Antigravity</SelectItem>
+          {allowAcp && <SelectItem value="claude">Claude Code (API key)</SelectItem>}
           {allowAcp && <SelectItem value="acp">Other ACP agents</SelectItem>}
         </SelectContent>
       </Select>
@@ -65,7 +66,11 @@ export function AddAgentDialog({ client, hostId, disabled, allowAcp, onAdded }: 
           event.preventDefault()
           void addAccount(new FormData(event.currentTarget))
         }}>
-          {kind === "cursor" && <Input name="key" aria-label="Cursor API key" type="password" autoComplete="off" placeholder="API key (optional with CLI sign-in)" />}
+          {kind === "cursor" && <Input key="cursor-key" name="key" aria-label="Cursor API key" type="password" autoComplete="off" placeholder="API key (optional with CLI sign-in)" />}
+          {kind === "claude" && <>
+            <Input key="claude-key" name="key" aria-label="Anthropic API key" type="password" autoComplete="off" required placeholder="sk-ant-..." />
+            <p className="text-xs text-muted-foreground">Billed to your Anthropic API account, not your Claude plan. Uses a separate profile, so ~/.claude settings, skills, and sessions are not loaded.</p>
+          </>}
           {local && kind === "codex" && <>
             <Label htmlFor="new-codex-home">Existing Codex home folder (optional)</Label>
             <Input name="home" id="new-codex-home" autoComplete="off" placeholder="/Users/name/.codex" />

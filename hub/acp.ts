@@ -26,7 +26,7 @@ export class Acp {
   private closing?: Promise<void>
 
   constructor(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, handleLine?: (line: string) => boolean, handleStderr?: (line: string) => void) {
-    const secrets = [env.CURSOR_API_KEY, env.GEMINI_API_KEY, env.GOOGLE_API_KEY, ...(acpSecrets.get(env) ?? [])].filter(
+    const secrets = [env.CURSOR_API_KEY, env.GEMINI_API_KEY, env.GOOGLE_API_KEY, env.ANTHROPIC_API_KEY, ...(acpSecrets.get(env) ?? [])].filter(
       (key): key is string => Boolean(key),
     )
     const redact = (value: string) => secrets.reduce((result, key) => result.replaceAll(key, "[redacted]"), value)
@@ -58,7 +58,7 @@ export class Acp {
           if (!waiter) return
           this.requests.delete(frame.id)
           if (frame.error) waiter.reject(Object.assign(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")), { code: record(frame.error).code, data: safePayload(record(frame.error).data) }))
-          else waiter.resolve(frame.result)
+          else waiter.resolve(safePayload(frame.result))
         }
       } catch {
         disconnect()

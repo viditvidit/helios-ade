@@ -42,10 +42,13 @@ function PullWatch({ route, repo, number, read, revision, reload }: { route: Git
     finally { setBusy(false) }
   }
   const note = error ?? watch.value?.note
+  const hint = "Wake this chat’s agent when CI fails, the branch conflicts, or someone comments. Polls GitHub every 30 s and can start up to 8 unattended turns using this chat’s account allowance or incurring API charges."
+  const hintId = `watch-hint-${repo}-${number}`
   return <>
-    <Button size="xs" variant="ghost" aria-pressed={on} disabled={busy || (!watch.value && watch.loading)} onClick={() => void toggle()}
-      title={on ? "Stop watching this pull request" : "Wake this chat's agent when CI fails, the branch conflicts, or someone comments"}
+    <Button size="xs" variant="ghost" aria-pressed={on} aria-describedby={hintId} disabled={busy || (!watch.value && watch.loading)} onClick={() => void toggle()}
+      title={on ? "Stop watching this pull request" : hint}
       className={on ? "text-foreground" : "text-muted-foreground"}><Icon icon={ViewIcon} size={14} />{on ? "Watching" : "Watch"}</Button>
+    <span id={hintId} className="sr-only">{hint}</span>
     {note && <span role={error ? "alert" : "status"} className={`max-w-64 truncate text-xs ${error ? "text-destructive" : "text-muted-foreground"}`} title={note}>{note}</span>}
   </>
 }
