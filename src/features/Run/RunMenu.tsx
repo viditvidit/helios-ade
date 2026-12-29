@@ -5,7 +5,7 @@ import type { HugeiconsIconProps } from "@hugeicons/react"
 import { Icon } from "@/components/ui/icon"
 import { projectName, type FileRoot } from "@/features/Sessions"
 import { sameProjectFolder, type CustomProjectScript } from "@/shared/hub"
-import type { ProjectScript } from "./projectScripts"
+import { scriptLabel, type ProjectScript } from "./projectScripts"
 import { readScriptFolder, refreshScriptFolders, type ScriptDiscovery, type ScriptFolder } from "./scriptDiscovery"
 
 type Rows = { inMenu?: boolean; rowClassName: string }
@@ -62,8 +62,7 @@ function ScriptRows({ loaded, custom, run, inMenu, rowClassName }: Rows & {
     {folder.error && <p role="alert" className="px-2 py-1 text-xs text-destructive wrap-anywhere">{folder.error}</p>}
     {[...folder.custom.map(script => ({ ...script, source: "Custom script" })), ...folder.scripts].map(script => {
       const key = "id" in script ? `custom:${script.id}` : script.source + ":" + script.name
-      const subfolder = script.source.slice(0, Math.max(0, script.source.lastIndexOf("/")))
-      const label = subfolder ? `${subfolder}/${script.name}` : script.name
+      const label = scriptLabel(script)
       const start = () => run(folder.root, script)
       const item = {
         className: rowClassName,

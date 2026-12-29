@@ -15,6 +15,7 @@ import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { replyIndex } from "./Transcript/liveTurns"
 import { MessageFiles } from "./Transcript/MessageText"
+import { ReplyChat } from "./GenerativeUi/replyTargets"
 import { StableChatContexts } from "./Transcript/StableChatContexts"
 import { ComposerSlot } from "./composerSlot"
 import { PromptMentions } from "./Composer/PromptMentions"
@@ -815,6 +816,10 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     </div>, slot, "full-view-composer")
   }
 
+  const scriptsAllowed = Boolean(runner && !session.importInfo && session.mode === "build" && childTask?.policy?.mode !== "read-only"
+    && agentMode?.toLowerCase() !== "plan" && !updatingFiles && !loading)
+  const replyChat = useMemo(() => ({ threadId: session.id, projectId: computer?.projectId, runner, scriptsAllowed }),
+    [session.id, computer?.projectId, runner, scriptsAllowed])
   if (empty) return <div data-chat-workspace data-chat-id={session.id} data-quick-inset onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
     {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
@@ -860,7 +865,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
-        <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
+        <ReplyChat.Provider value={replyChat}><StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
           openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt) => { latest(); return editFrom(turnId, prompt) } : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
@@ -872,7 +877,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void sendPrompt(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void sendPrompt(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts></ReplyChat.Provider>
         {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />

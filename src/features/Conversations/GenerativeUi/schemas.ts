@@ -78,6 +78,9 @@ const form = { name: "Form", description: "Collects a few values and sends them 
 const picker = { name: "Picker", description: "Segmented choice bound to a $variable. Picking an option changes the $variable instantly, with no message to you.",
   props: z.object({ options: z.array(z.string()).describe("Two to six short options"), value: reactive(z.string()), label: z.string().optional() }) }
 
+const actions = { name: "Actions", description: "Workbench buttons. Use file with a checkout path, diff for this reply (no target), pr with owner/repo#123, or script with an exact Run menu name (never a command).",
+  props: z.object({ items: z.array(z.object({ kind: z.enum(["file", "diff", "pr", "script"]), target: z.string().optional() })) }) }
+
 const gitHubItem = { name: "GitHubItem", description: "A pull request, issue, or commit on GitHub. Clicking opens it in the workbench. Use for items you worked on or are discussing.",
   props: z.object({ ref: z.string().describe("owner/repo#123 or a github.com URL"), title: z.string().optional(), detail: z.string().optional().describe("Status or why it matters") }) }
 
@@ -86,7 +89,7 @@ const diffSummary = { name: "DiffSummary", description: "Files of a pull request
 
 // A child slot lists the props schemas it accepts; OpenUI resolves each to its component by name.
 const leaves = [text.props, callout.props, stats.props, table.props, barChart.props, lineChart.props, breakdown.props, steps.props, tags.props,
-  findings.props, checks.props, compare.props, checklist.props, choices.props, form.props, picker.props, gitHubItem.props, diffSummary.props] as const
+  findings.props, checks.props, compare.props, checklist.props, choices.props, form.props, picker.props, actions.props, gitHubItem.props, diffSummary.props] as const
 
 const card = { name: "Card", description: "Groups related content under a title.",
   props: z.object({ title: z.string(), children: z.array(z.union(leaves)), description: z.string().optional(), color: accent.optional() }) }
@@ -98,7 +101,7 @@ const tabs = { name: "Tabs", description: "Switches between two to five alternat
 const stack = { name: "Stack", description: "The root. Lays out its children vertically.",
   props: z.object({ children: z.array(z.union([tabs.props, card.props, ...leaves])) }) }
 
-export const generativeUiSchemas = { stack, tabs, card, text, callout, stats, table, barChart, lineChart, breakdown, steps, tags, findings, checks, compare, checklist, choices, form, picker, gitHubItem, diffSummary }
+export const generativeUiSchemas = { stack, tabs, card, text, callout, stats, table, barChart, lineChart, breakdown, steps, tags, findings, checks, compare, checklist, choices, form, picker, actions, gitHubItem, diffSummary }
 export const generativeUiRoot = stack.name
 
 export const generativeUiExamples = [`Review results with what was checked:

@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom"
 import { useCallback, useContext, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { createLibrary, defineComponent, useStateField, type ComponentRenderProps } from "@openuidev/react-lang"
-import { GitPullRequestIcon, AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { scaleLinear, scalePoint } from "d3-scale"
 import { area, curveMonotoneX, line } from "d3-shape"
 import { cn } from "cn"
@@ -16,10 +16,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
 import { ChatGitHubLinks } from "@/shared/githubLinks"
 import { PreviewLinkRun } from "@/shared/previewLinks"
-import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
-import { GitHubLink } from "../Transcript/GitHubLink"
 import { FileMention } from "../Transcript/MessageText"
+import { ActionsView } from "./ActionsView"
 import { readTicks, saveTick } from "./checklistTicks"
+import { GitHubItemView, gitHubRef } from "./GitHubItemView"
 import { accent, focusRing, Inline, number, surface, type Accent } from "./parts"
 import { ChecksView, CompareView, FindingsView } from "./ReviewViews"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
@@ -409,23 +409,6 @@ function PickerView({ props }: Props<typeof schemas.picker>) {
   </div>
 }
 
-function gitHubRef(value: string): GitHubRef | undefined {
-  const short = /^([\w.-]+\/[\w.-]+)#([1-9]\d{0,9})$/.exec(value.trim())
-  return short ? { repo: short[1].toLowerCase(), number: Number(short[2]) } : gitHubRefFromUrl(value.trim())
-}
-
-function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
-  const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
-  const label = props.ref?.replace(/^https:\/\/github\.com\//, "").replace(/\/(?:pull|issues)\//, "#")
-  return <div className={cn(surface, "flex min-w-0 items-start gap-2.5 px-3 py-2.5")}>
-    <Icon icon={GitPullRequestIcon} size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
-    <div className="min-w-0">
-      <p className="min-w-0 text-pretty">{reference ? <GitHubLink reference={reference}>{label}</GitHubLink> : <span>{label}</span>}{props.title && <span className="font-medium"> · {props.title}</span>}</p>
-      {props.detail && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.detail}</p>}
-    </div>
-  </div>
-}
-
 function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
   const openGitHub = useContext(ChatGitHubLinks)
   const runId = useContext(PreviewLinkRun)
@@ -468,6 +451,7 @@ export const generativeUiLibrary = createLibrary({
     defineComponent({ ...schemas.compare, component: CompareView }),
     defineComponent({ ...schemas.checklist, component: ChecklistView }), defineComponent({ ...schemas.choices, component: ChoicesView }),
     defineComponent({ ...schemas.form, component: FormView }), defineComponent({ ...schemas.picker, component: PickerView }),
+    defineComponent({ ...schemas.actions, component: ActionsView }),
     defineComponent({ ...schemas.gitHubItem, component: GitHubItemView }), defineComponent({ ...schemas.diffSummary, component: DiffSummaryView }),
   ],
 })

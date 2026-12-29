@@ -15,3 +15,5 @@ export { ScratchpadMentionCatalog, FlushScratchpads } from "./Composer/scratchpa
 export { ModelMentionCatalog } from "./Composer/modelMentionCatalog"
 export { AddToChat, AskInSideChat } from "./Selection/SelectionToChat"
 export { ComposerSlot } from "./composerSlot"
+export { ReplyWorkspace } from "./GenerativeUi/replyTargets"
+export { useStableFn } from "./Transcript/StableChatContexts"

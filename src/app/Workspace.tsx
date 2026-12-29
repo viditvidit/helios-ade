@@ -20,10 +20,11 @@ import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit, SidebarMedia, TurnReview } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions"
-import type { ProjectFolder } from "@/shared/hub"
+import type { ProjectScript } from "@/features/Run"
+import type { CustomProjectScript, ProjectFolder } from "@/shared/hub"
 import { activeWorkbenchTab, openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench"
-import { OpenMedia, OpenPlan, OpenedPlans } from "@/features/Conversations"
+import { OpenMedia, OpenPlan, OpenedPlans, ReplyWorkspace, useStableFn } from "@/features/Conversations"
 import { ComposerSlot, MessageFiles } from "@/features/Conversations"
 
 import type { TerminalTabs } from "@/features/Terminal"
@@ -41,6 +42,8 @@ type WorkspaceProps = {
   directory: string
   projectFolders?: ProjectFolder[]
   projectId: string
+  runScript: (root: FileRoot, script: ProjectScript) => void
+  customScripts?: CustomProjectScript[]
   prWritingModelId?: string
   projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   projectSelector?: ReactNode
@@ -138,7 +141,7 @@ export function isWorkbenchOpen(
   return Boolean(chatId && hasTabs && (preferences.chatContextVisible?.[chatId] ?? preferences.contextVisible) && splitFits)
 }
 
-export function Workspace({ computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, movesCode, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ runScript, customScripts, computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, movesCode, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const tabs = workbenchTabs(session, sideChats)
   const hasTabs = tabs.length > 0
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, session.id, hasTabs, splitFits))
@@ -169,6 +172,8 @@ export function Workspace({ computer, switchingComputer, openDelegation, delegat
       },
     }
   }, [accessSplitRoot, activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
+  const run = useStableFn(runScript)!
+  const replyWorkspace = useMemo(() => ({ projectId, roots, custom: customScripts, run }), [projectId, roots, customScripts, run])
   const openTabAndShow = useEffectEvent((tab: Parameters<typeof openWorkbenchTab>[1]) => {
     edit(current => openWorkbenchTab(current, tab))
     showWorkbench()
@@ -370,7 +375,7 @@ export function Workspace({ computer, switchingComputer, openDelegation, delegat
       split.resize(0.5)
     }} />
 
-  return <ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenMedia.Provider value={openMedia}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
+  return <ReplyWorkspace.Provider value={replyWorkspace}><ProjectRoots.Provider value={projectRootsValue}><MessageFiles.Provider value={messageFilesValue}><GitHubLinks.Provider value={openGitHub}><OpenMedia.Provider value={openMedia}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={(layout, meta) => {
       terminalLayout.onLayoutChanged(layout, meta)
       if (!meta.isUserInteraction || !dock) return
@@ -437,5 +442,5 @@ export function Workspace({ computer, switchingComputer, openDelegation, delegat
         </div>
       </ResizablePanel>
     </ResizableGroup>
-  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></OpenMedia.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></OpenMedia.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider></ReplyWorkspace.Provider>
 }

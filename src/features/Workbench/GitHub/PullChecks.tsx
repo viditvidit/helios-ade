@@ -10,7 +10,7 @@ const order: GitHubCheck["state"][] = ["failure", "pending", "success", "neutral
 const words: Record<GitHubCheck["state"], string> = { failure: "failed", pending: "running", success: "passed", neutral: "skipped" }
 
 /** "2 failed, 5 passed" with the worst state first, and that worst state. */
-function summarize(checks: GitHubCheck[]) {
+export function summarizeChecks(checks: GitHubCheck[]) {
   const counts = order.flatMap(state => {
     const count = checks.filter(check => check.state === state).length
     return count ? [`${count} ${words[state]}`] : []
@@ -21,7 +21,7 @@ function summarize(checks: GitHubCheck[]) {
 /** The worst check state as one icon for the PR header, naming the counts for pointer and screen reader. */
 export function ChecksIndicator({ checks }: { checks: GitHubCheck[] }) {
   if (!checks.length) return null
-  const { text, worst } = summarize(checks)
+  const { text, worst } = summarizeChecks(checks)
   return <span role="img" aria-label={text} title={text} className="inline-flex items-center"><CheckIcon state={worst} /></span>
 }
 
@@ -41,7 +41,7 @@ export function PullChecks({ repo, checks, canRerun, send }: { repo: string; che
   const [message, setMessage] = useState<{ text: string; error?: boolean }>()
   const list = useId()
   if (!checks.length) return null
-  const { text, worst } = summarize(checks)
+  const { text, worst } = summarizeChecks(checks)
   const sorted = [...checks].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))
   const failedRuns = [...new Set(checks.flatMap(check => check.state === "failure" && check.runId ? [check.runId] : []))]
 

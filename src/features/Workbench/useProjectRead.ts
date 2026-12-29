@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string; revision?: number } & ({ data: T } | { error: string })
-type ReadOptions = { branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean; notebook?: boolean }
+type ReadOptions = { exact?: boolean; branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean; notebook?: boolean }
 
 // File previews, diffs, directory listings, and branch lists survive tab and chat unmounts, so reopening shows the last result while the read refreshes.
 // The native file read caps each preview at 128 KB, or 16 MiB for notebooks.
