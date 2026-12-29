@@ -14,7 +14,7 @@ Use folders from the same repository to share changes through Git. You can also 
 
 ## Move files to and from a device
 
-In **Files**, drop files or folders from this computer onto a device folder, or use the upload button on a folder’s row. Helios asks before replacing a file and preserves its regular permissions. New uploads start without execute permission. Downloads preserve the owner’s execute permission. **Download** on a row saves a file or folder to Downloads on this computer. Links inside a downloaded folder are skipped. Uploads wait for agent and Git work on that checkout to finish.
+In **Files**, drop files or folders from this computer onto a device folder, or use the upload button on a folder’s row. Helios asks before replacing a file and preserves its regular permissions. New uploads start without execute permission. Downloads preserve the owner’s execute permission. **Download** on a row saves a file or folder to Downloads on this computer. Only regular files and folders can be downloaded. Helios skips links and special files inside folders and waits for SSH to finish before saving the download. Uploads wait for agent and Git work on that checkout to finish.
 
 ## Set environment values for one computer
 

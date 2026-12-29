@@ -89,8 +89,10 @@ export class DeviceTransfers {
           manifest = validManifest(await reader.manifest())
           if (!manifest.name) throw new Error("The device returned no file name.")
           this.active.get(input.id)!.total = manifest.files.reduce((sum, file) => sum + file.size, 0)
+          await mkdir(downloads, { recursive: true })
           await mkdir(staging, { mode: 0o700 })
           await reader.save(manifest, staging)
+          if (await closed !== 0) throw new Error(interrupted)
         } catch (error) {
           child.kill(); await closed
           throw new Error(failure() ?? ((error as NodeJS.ErrnoException).code === "ENOSPC" ? "There is not enough free disk space on this computer." : "Download stopped. Nothing was saved."), { cause: error })

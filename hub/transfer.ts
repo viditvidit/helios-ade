@@ -143,7 +143,8 @@ export async function send(root: string, path: unknown, output: Writable) {
     if (info.isFile()) manifest.files.push({ path: name, size: info.size, executable: Boolean(info.mode & 0o100) })
     else if (info.isDirectory()) {
       for (const entry of (await readdir(file)).sort()) if (entry.toLowerCase() !== ".git") await visit(join(file, entry), `${name}/${entry}`)
-    } else manifest.skipped!++
+    } else if (file === target) throw new Error("Helios can only download regular files and folders.")
+    else manifest.skipped!++
     if (manifest.files.length > maxFiles) throw new Error(`This folder has more than ${maxFiles.toLocaleString("en")} files.`)
   }
   await visit(target, manifest.name!)

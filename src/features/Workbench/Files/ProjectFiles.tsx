@@ -302,9 +302,13 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
     setExpanded(previous => new Set([...previous, ...segments.map((_, index) => segments.slice(0, index + 1).join("/"))]))
   }, [reveal])
 
-  const transfers = useFileTransfers(useWorkspaceAccess()?.transfers, directory, () => { setRevision(value => value + 1); onRefresh?.() })
+  const access = useWorkspaceAccess()
+  const transfers = useFileTransfers(offline ? undefined : access?.transfers, directory, () => { setRevision(value => value + 1); onRefresh?.() })
   const [dropFolder, setDropFolder] = useState<string>()
-  const dropTarget = (event: DragEvent<HTMLElement>) => (event.target as Element).closest<HTMLElement>("[data-upload-folder]")?.dataset.uploadFolder ?? ""
+  const dropTarget = ({ target }: DragEvent<HTMLElement>) => {
+    const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+    return element?.closest<HTMLElement>("[data-upload-folder]")?.dataset.uploadFolder ?? ""
+  }
   const showTree = !grouped || rootOpen
   return <section aria-label={location ? `${directory} on ${location}` : directory}
     className={dropFolder === undefined ? undefined : "rounded-md bg-accent/40 outline-1 -outline-offset-1 outline-ring"}
@@ -328,7 +332,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
           </button>
         : <span className="flex-1 truncate px-2 text-xs" title={directory}>{projectName(directory)}</span>}
       {location && <small className="truncate text-muted-foreground" title={location}>{location}{offline && " · Offline"}</small>}
-      {transfers && !offline && <UploadButton transfers={transfers} folder="" name={projectName(directory)} />}
+      {transfers && <UploadButton transfers={transfers} folder="" name={projectName(directory)} />}
       <IconButton label={`Refresh ${projectName(directory)}`} title="Refresh folder" size="icon-xs" onClick={() => {
         setRevision(value => value + 1)
         onRefresh?.()
