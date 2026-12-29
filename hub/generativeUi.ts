@@ -6,7 +6,7 @@ import type { VisualReplies } from "../src/shared/runtime.ts"
 export const uiGuideTool = {
   name: "helios_ui_guide",
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  description: "Return the component language for rich Helios replies: tables, stats, charts, checklists, clickable choices, and GitHub and file links rendered natively in the chat. Pass section \"interactive\" for filters and switches, or \"mockups\" for static html-preview and svg-preview fences.",
+  description: "Return the component language for rich Helios replies: review findings, check results, before and after, tables, stats, charts, checklists, clickable choices, and GitHub and file links rendered natively in the chat. Pass section \"interactive\" for filters and switches, \"mockups\" for static html-preview and svg-preview fences, or \"more\" for forms, tags, and pull request files.",
   inputSchema: { type: "object", properties: { section: { type: "string", enum: Object.keys(generativeUiSections) } }, additionalProperties: false },
 }
 
@@ -18,7 +18,7 @@ export function uiGuideResult(args: unknown) {
   throw new Error(`Unknown guide section. Choose one of: ${Object.keys(generativeUiSections).join(", ")}`)
 }
 
-const preferNote = "The user prefers visual replies without having to ask. When a reply explains how something works, an architecture or flow, compares options, reports status or metrics, or ends with next steps, lead with an openui-lang fence (or a mermaid fence for a branching diagram) and keep the surrounding prose to a few sentences. Use plain Markdown for code, short answers, and anything that is not structured."
+const preferNote = "The user prefers visual replies without having to ask. When a reply explains how something works, an architecture or flow, compares options, reports review findings (Findings), test and build results (Checks), a before and after (Compare), status or metrics, or ends with next steps, lead with an openui-lang fence (or a mermaid fence for a branching diagram) and keep the surrounding prose to a few sentences. Pick the component that fits the content, and leave out a visual that only repeats the prose. When the user is still settling a design, show an html-preview mockup (helios_ui_guide section \"mockups\"), update it for each change, and build only when they say so. Use plain Markdown for code, short answers, and anything that is not structured."
 
 /**
  * Turn context for the user's Visual replies setting. A new native session gets the full guide once;
