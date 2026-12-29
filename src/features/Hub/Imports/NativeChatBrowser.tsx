@@ -19,7 +19,7 @@ const shown = 200
 const agentGroups = (accounts: AccountView[]) => {
   const groups = new Map<string, AccountView[]>()
   for (const account of accounts) {
-    const id = `${account.providerKind ?? "codex"}\0${account.providerKind === "acp" ? account.id : account.identity ?? account.id}`
+    const id = `${account.providerKind ?? "codex"}\0${account.providerKind === "acp" || (account.providerKind === "claude" && account.source !== "detected") ? account.id : account.identity ?? account.id}`
     groups.set(id, [...(groups.get(id) ?? []), account])
   }
   return [...groups.values()]

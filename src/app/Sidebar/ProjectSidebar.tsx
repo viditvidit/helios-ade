@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Cancel01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  MoreHorizontalIcon, PinIcon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon,
+  MoreHorizontalIcon, PinIcon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { SidebarHeader } from "../DesktopChrome"
 import { ChatHoverDetails } from "./ChatHoverDetails"
@@ -257,6 +257,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     const selected = selection.selected.has(session.id)
     const bulk = selected && selection.selected.size > 1
     const activityRow = rowsByChat.get(session.id)
+    const showComplete = Boolean(activityRow?.canComplete && (activityRow.status === "Working" || activityRow.status === "Pinned"))
     const pinned = pins.has(session.id)
     const temporary = isTemporary(session)
     const showProject = Boolean(entry) || pinned || (temporary && !archived.has(session.id))
@@ -352,9 +353,13 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[44px] group-data-show-project/chat:py-1.5 group-data-show-project/chat:leading-[1.3]",
           rowCount === 3 && "group-data-show-project/chat:min-h-[60px]",
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
-          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (entry
-            ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
-            : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7"),
+          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (showComplete && !temporary
+            ? (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-15 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-15 group-has-[[data-thread-menu-open]]/chat:pe-15"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-14 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-14 group-has-[[data-thread-menu-open]]/chat:pe-14")
+            : (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7")),
         )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter ${mac ? "Meta" : "Control"}+Shift+Enter Shift+F10`}
           onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, closeChatPreview) : undefined}
           onKeyDown={event => {
@@ -389,17 +394,19 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         </Button>
       </ThreadMenu>
       {shortcut && <Kbd className="absolute end-2 top-1/2 -translate-y-1/2 bg-sidebar-accent text-foreground">{mac ? "⌘" : "Ctrl"}{shortcut}</Kbd>}
-      {!temporary && <span className={cn(
+      {(!temporary || showComplete) && <span className={cn(
         "flex shrink-0 text-muted-foreground",
         "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
         actionsOverTime && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
         entry && actionsOverTime && "[@media(hover:hover)]:end-1",
         actionsBesideStatus && "relative col-start-3 row-start-1 me-1 self-center",
         inlineActions && "overflow-hidden [@media(hover:hover)]:w-0",
-        inlineActions && !shortcut && "in-[html:not([data-preview-pointer])]:group-hover/chat:w-7 group-has-[:focus-visible]/chat:w-7 group-has-[[data-thread-menu-open]]/chat:w-7",
+        inlineActions && !shortcut && (showComplete && !temporary
+          ? "in-[html:not([data-preview-pointer])]:group-hover/chat:w-14 group-has-[:focus-visible]/chat:w-14 group-has-[[data-thread-menu-open]]/chat:w-14"
+          : "in-[html:not([data-preview-pointer])]:group-hover/chat:w-7 group-has-[:focus-visible]/chat:w-7 group-has-[[data-thread-menu-open]]/chat:w-7"),
         !shortcut && "in-[html:not([data-preview-pointer])]:group-hover/chat:pointer-events-auto in-[html:not([data-preview-pointer])]:group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 group-has-[[data-thread-menu-open]]/chat:opacity-100",
       )}>
-        <IconButton className="shrink-0 hover:bg-transparent focus-visible:ring-inset group-data-pinned/chat:[&>svg]:fill-current"
+        {!temporary && <IconButton className="shrink-0 hover:bg-transparent focus-visible:ring-inset group-data-pinned/chat:[&>svg]:fill-current"
           data-slot="sidebar-pin" label={`${pinned ? "Unpin" : "Pin"} ${title}`} title={pinned ? "Unpin" : "Pin"}
           onClick={event => {
             const keyboard = event.detail === 0
@@ -409,7 +416,10 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
               const target = row?.querySelector<HTMLButtonElement>('[data-slot="sidebar-pin"]') ?? document.getElementById(`${id}-toggle-${projectKey(item)}`) ?? selection.sidebar.current
               target?.focus()
             })
-          }}><Icon icon={PinIcon} size={14} /></IconButton>
+          }}><Icon icon={PinIcon} size={14} /></IconButton>}
+        {showComplete && <IconButton className="shrink-0 hover:bg-transparent focus-visible:ring-inset"
+          data-slot="sidebar-complete" label={`Mark as completed · ${title}`} title="Mark as completed"
+          onClick={event => complete([session.id], session.id, event.detail === 0)}><Icon icon={Tick02Icon} size={14} /></IconButton>}
       </span>}
     </li>}}</ChatHoverDetails>
   }
