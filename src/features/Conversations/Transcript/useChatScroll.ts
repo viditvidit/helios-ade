@@ -1,21 +1,19 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 
-// Preserves non-bottom scroll positions in memory when navigating away and back between chats.
-const savedScrollPositions = new Map<string, { scrollTop: number; following: boolean }>()
-
 export function useChatScroll(id: string, empty: boolean, reply?: string, expanded = false, historyLoading = false) {
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const footer = useRef<HTMLDivElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const lastChatId = useRef(id)
   const lastTop = useRef(0)
   const lastScrollHeight = useRef(0)
-  const restoreTop = useRef<number | undefined>(undefined)
+  const lastProgrammaticAt = useRef(0)
   const pauseAutoFollow = useCallback(() => {
-    restoreTop.current = undefined
     following.current = false
   }, [])
+  const isFollowing = useCallback(() => following.current, [])
   const pending = useRef<number | undefined>(undefined)
   const scrollFrame = useRef<number | undefined>(undefined)
   const [atLatest, setAtLatest] = useState(true)
@@ -28,8 +26,8 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     else if (!node.hasAttribute("data-fade-top")) node.dataset.fadeTop = ""
   }
   const latest = useCallback(() => {
-    restoreTop.current = undefined
     following.current = true
+    lastProgrammaticAt.current = performance.now()
     const scroll = scroller.current
     if (scroll) {
       scroll.scrollTop = scroll.scrollHeight
@@ -41,6 +39,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     pending.current = requestAnimationFrame(() => {
       const node = scroller.current
       if (following.current && node) {
+        lastProgrammaticAt.current = performance.now()
         node.scrollTop = node.scrollHeight
         lastTop.current = node.scrollTop
         lastScrollHeight.current = node.scrollHeight
@@ -53,10 +52,11 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
   useLayoutEffect(() => {
     const scroll = scroller.current, content = transcript.current, dock = footer.current
     if (!scroll || !content || (!expanded && !dock)) return
-    const saved = savedScrollPositions.get(id)
-    following.current = saved ? saved.following : true
-    setUnread(false)
-    restoreTop.current = saved && !saved.following ? saved.scrollTop : undefined
+    if (lastChatId.current !== id) {
+      lastChatId.current = id
+      following.current = true
+      setUnread(false)
+    }
     let lastFooterHeight: number | undefined
     const applyFooterHeight = (height: number) => {
       const px = `${height}px`
@@ -82,12 +82,8 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       const height = scroll.scrollHeight
       const client = scroll.clientHeight
       let top = scroll.scrollTop
-      const pendingTop = restoreTop.current
-      if (pendingTop !== undefined && (!historyLoading || height - client >= pendingTop)) {
-        restoreTop.current = undefined
-        top = Math.min(pendingTop, Math.max(0, height - client))
-        scroll.scrollTop = top
-      } else if (following.current && height - top - client > 0.5) {
+      if (following.current && height - top - client > 0.5) {
+        lastProgrammaticAt.current = performance.now()
         scroll.scrollTop = height
         top = Math.max(0, height - client)
       }
@@ -103,7 +99,6 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     observer.observe(content); observer.observe(scroll)
     if (dock && !expanded) observer.observe(dock)
     return () => {
-      savedScrollPositions.set(id, { scrollTop: restoreTop.current ?? scroll.scrollTop, following: following.current })
       observer.disconnect()
       if (pending.current !== undefined) cancelAnimationFrame(pending.current)
       if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current)
@@ -117,22 +112,22 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     if (previous.id === id && reply && reply !== previous.reply && !following.current && scroll &&
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24) setUnread(true)
   }, [id, reply])
-  return { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, events: {
+  return { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, isFollowing, events: {
     onScroll: (scroll: HTMLDivElement, _top: number) => {
-      if (restoreTop.current !== undefined) return
       if (scrollFrame.current !== undefined) return
       scrollFrame.current = requestAnimationFrame(() => {
         scrollFrame.current = undefined
-        if (!scroll.isConnected || restoreTop.current !== undefined) return
+        if (!scroll.isConnected) return
         const currentTop = scroll.scrollTop
         const height = scroll.scrollHeight
         const gap = height - currentTop - scroll.clientHeight
         const bottom = gap < 24
         const up = currentTop < lastTop.current - 0.5 && height >= lastScrollHeight.current - 0.5
         const down = currentTop > lastTop.current + 0.5
+        const settled = performance.now() - lastProgrammaticAt.current >= 250
         lastTop.current = currentTop
         lastScrollHeight.current = height
-        if (up) following.current = false
+        if (up && settled) following.current = false
         // A nudge up and back within one frame shows no movement, so resting at the very bottom also resumes following.
         else if (bottom && down || gap < 1) {
           following.current = true
@@ -143,7 +138,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       })
     },
     onWheel: (event: React.WheelEvent) => {
-      if (event.deltaY < 0 || (restoreTop.current !== undefined && event.deltaY > 0)) pauseAutoFollow()
+      if (event.deltaY < 0) pauseAutoFollow()
     },
     // Only real scroll gestures stop the follow. Clicks on transcript controls, and keys pressed on them, must not.
     onTouchMove: pauseAutoFollow,
