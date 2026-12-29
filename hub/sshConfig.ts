@@ -16,7 +16,9 @@ export function sshAliases(file = join(homedir(), ".ssh/config"), depth = 0): st
     if (keyword.toLowerCase() !== "include") return []
     return names.flatMap(name => {
       const path = name.replace(/^~(?=\/)/, homedir())
-      return globSync(isAbsolute(path) ? path : join(homedir(), ".ssh", path)).sort().flatMap(path => sshAliases(path, depth + 1))
+      let files: string[]
+      try { files = globSync(isAbsolute(path) ? path : join(homedir(), ".ssh", path)) } catch { return [] }
+      return files.sort().flatMap(path => sshAliases(path, depth + 1))
     })
   })
   return [...new Set(found)]

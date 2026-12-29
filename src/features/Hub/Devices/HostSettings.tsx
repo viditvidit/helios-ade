@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowDown01Icon, Add01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -36,6 +36,15 @@ export function HostSettings({client,changed,devices,onDevicesChange,focusHost}:
   const [editing,setEditing]=useState(''),[formOpen,setFormOpen]=useState(false),[newPassword,setNewPassword]=useState('')
   const [checking, setChecking] = useState(true)
   const [aliases, setAliases] = useState<string[]>([])
+  const activeSignIn = useRef<string | null>(null)
+  useEffect(() => {
+    activeSignIn.current = ''
+    return () => {
+      const id = activeSignIn.current
+      activeSignIn.current = null
+      if (id) void client.api('/hosts/sign-in', { id, action: 'cancel' }).catch(() => {})
+    }
+  }, [client])
   const [signIn, setSignIn] = useState<{ id: string; name: string; isNew?: boolean }>()
   const edited = catalog.hosts.find(host => host.id === editing)
   const moving = Boolean(edited && (target.trim() !== edited.target || sshPort !== String(edited.sshPort ?? '')))
@@ -62,11 +71,15 @@ export function HostSettings({client,changed,devices,onDevicesChange,focusHost}:
   }
   async function action(path:string,input:unknown){setBusy(true);setPending(`${(input as {id?:string}).id??''}:${path}`);setError('');try{await client.api(path,input,AbortSignal.timeout(70_000));if(path==='/hosts/remove'&&(input as {id?:string}).id===editing)resetHostForm();await refreshDevices()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false);setPending('')}}
   async function startSignIn(host: { id: string; name: string; isNew?: boolean }, address?: ReturnType<typeof parseSshAddress>) {
+    // The connection probe can finish after the user leaves Settings.
+    if (activeSignIn.current === null) return
+    activeSignIn.current = host.id
     await client.api('/hosts/sign-in', { id: host.id, action: 'start', address })
-    setSignIn(host)
+    if (activeSignIn.current === host.id) setSignIn(host)
   }
   async function finishSignIn(outcome: 'connected' | 'cancelled' | 'failed') {
     const host = signIn
+    activeSignIn.current = ''
     setSignIn(undefined)
     // Cancelling the first contact leaves nothing behind.
     if (host?.isNew && outcome === 'cancelled') await action('/hosts/remove', { id: host.id })

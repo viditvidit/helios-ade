@@ -46,7 +46,7 @@ export class SshSignIns {
   state(id: string): SshSignInState { return this.sessions.get(id)?.state ?? { state: "failed", message: "Sign-in ended. Start it again." } }
 
   /** keep holds the connection open even if it needed no secret, so connected() talks to the machine the user just approved. */
-  start(host: Host, password: string | undefined, keep: boolean, connected: (releaseProbe: () => void) => Promise<void>) {
+  start(host: Host, password: string | undefined, keep: boolean, connected: (releaseProbe: () => void, current: () => boolean) => Promise<void>) {
     this.cancel(host.id)
     const directory = mkdtempSync(join(tmpdir(), "helios-ssh-"))
     const askpass = join(directory, "askpass")
@@ -85,8 +85,10 @@ export class SshSignIns {
     child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4096) })
     child.stdout.on("data", async chunk => {
       stdout = (stdout + chunk).slice(-1024)
-      if (ready || !stdout.includes("helios-ssh-ready\n")) return
+      if (ready || this.sessions.get(host.id) !== session || !stdout.includes("helios-ssh-ready\n")) return
       ready = true
+      server.close()
+      password = undefined
       clearTimeout(timer)
       session.state = { state: "connecting" }
       this.drop(host)
@@ -95,7 +97,7 @@ export class SshSignIns {
       try {
         await connected(() => {
           if (keep && !secret && this.control(host) === controlPath(directory)) this.drop(host)
-        })
+        }, () => this.sessions.get(host.id) === session && this.control(host) === controlPath(directory))
         session.state = { state: "connected" }
       } catch (error) {
         session.state = { state: "failed", message: error instanceof Error ? error.message : String(error) }
@@ -104,7 +106,8 @@ export class SshSignIns {
     })
     const ended = () => {
       clearTimeout(timer)
-      server.close(); session.waiting?.destroy()
+      if (server.listening) server.close()
+      session.waiting?.destroy()
       rmSync(directory, { recursive: true, force: true })
       const current = this.shared.get(address(host))?.path === controlPath(directory)
       if (current) this.shared.delete(address(host))

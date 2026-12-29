@@ -24,7 +24,7 @@ Open **Project settings → Agents** and expand **Environment** for a folder and
 
 When a device shows **Sign in needed**, choose **Sign in**. A connection that needed a code or passphrase stays open and is shared by Helios until it drops or you quit. Helios never asks for a code in the background and never saves one. If a device’s host key changes, Helios refuses to connect and shows both fingerprints.
 
-To move a device to a new address, choose **Edit** and enter the address. **Auto** uses your SSH configuration. Switching between **Auto** and an explicit port, even 22, requires verification. Helios connects there and keeps the change only if it finds the same device, so its folders, accounts and chats stay attached.
+Leaving **Devices** cancels an unfinished sign-in. To move a device to a new address, choose **Edit** and enter the address. **Auto** uses your SSH configuration. Switching between **Auto** and an explicit port, even 22, requires verification. Helios connects there and keeps the change only if it finds the same device, so its folders, accounts and chats stay attached.
 
 ## Create a project from local or SSH folders
 

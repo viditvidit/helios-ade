@@ -121,9 +121,10 @@ export class Hosts {
     if(address)this.checkAddress(address,host.id)
     const next: Host=address?{...host,target:address.target,sshPort:address.sshPort}:host
     // A saved password never goes to an address whose identity is unverified.
-    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async releaseProbe=>{
+    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async (releaseProbe,current)=>{
       if(address){
         const paired = await this.verifyMove(next)
+        if (!current()) throw new Error("The SSH connection ended before the address could be saved.")
         if (!paired && this.host(host.id).passwordSaved) this.password(host.id, "")
         for(const [key,tunnel] of this.tunnels)if(key.startsWith(host.id+":")){tunnel.close();this.tunnels.delete(key)}
         this.persist({...this.host(host.id),target:next.target,sshPort:next.sshPort})
