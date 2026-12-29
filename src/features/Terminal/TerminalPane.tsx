@@ -346,7 +346,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
             if (!exited) {
               setStatus("")
               const { command } = attachmentState()
-              if (command && !resumeOnly) {
+              if (command) {
                 // Clear at dispatch. A disposed attachment leaves the command pending, and an uncertain write is never replayed.
                 record({ command: undefined })
                 void control(sessionId, id, { kind: "write", bytes: Array.from(encoder.encode(command + "\r")) }).catch(report)
