@@ -1,9 +1,10 @@
 import type { ComponentType, SVGProps } from "react"
 import {
   AMP, CodexDark, CodexLight, CursorDark, CursorLight, Gemini, GitHubCopilotDark, GitHubCopilotLight,
-  GoogleAntigravity, IBM, JetBrainsColorful, KiloCodeDark, KiloCodeLight, Kimi, Meta, MistralAI,
+  IBM, JetBrainsColorful, KiloCodeDark, KiloCodeLight, Kimi, Meta, MistralAI,
   OpenClaw, OpenCodeDark, OpenCodeLight, QwenDark, QwenLight, Warp,
 } from "@ridemountainpig/svgl-react"
+import antigravity from "@/assets/antigravity.svg?no-inline"
 import claude from "@/assets/claude-code.svg?no-inline"
 import auggie from "@/assets/auggie-acp.svg?no-inline"
 import goose from "@/assets/goose-acp.svg?no-inline"
@@ -18,7 +19,6 @@ type Logo = ComponentType<SVGProps<SVGSVGElement>>
 const logos: Record<string, readonly [Logo, Logo?]> = {
   codex: [CodexLight, CodexDark],
   cursor: [CursorLight, CursorDark],
-  antigravity: [GoogleAntigravity],
   opencode: [OpenCodeLight, OpenCodeDark],
   copilot: [GitHubCopilotLight, GitHubCopilotDark],
   gemini: [Gemini],
@@ -34,6 +34,8 @@ const logos: Record<string, readonly [Logo, Logo?]> = {
   amp: [AMP],
 }
 
+// Standalone image assets keep filter/clip IDs isolated per icon document.
+const imageLogos: Record<string, string> = { antigravity, claude, devin, kiro }
 // These product marks come from the ACP Registry and follow the current text color.
 const registryLogos: Record<string, string> = { auggie, goose, cline, deepagents, "factory-droid": factoryDroid }
 const aliases: Record<string, string> = {
@@ -67,7 +69,8 @@ export function AgentIcon({ agent, identity, fallback, compact = false, size: cu
   const brand = Object.hasOwn(aliases, key) ? aliases[key] : key
   const [Light, Dark] = Object.hasOwn(logos, brand) ? logos[brand] : []
   const registryLogo = Object.hasOwn(registryLogos, brand) ? registryLogos[brand] : undefined
-  if (!Light && !registryLogo && brand !== "claude" && brand !== "devin" && brand !== "kiro" && !fallback) return null
+  const imageLogo = Object.hasOwn(imageLogos, brand) ? imageLogos[brand] : undefined
+  if (!Light && !registryLogo && !imageLogo && !fallback) return null
 
   const size = customSize ?? (compact ? 20 : 24)
   return <span className={`flex shrink-0 items-center justify-center ${compact ? "size-5" : "size-9"}`}
@@ -76,7 +79,7 @@ export function AgentIcon({ agent, identity, fallback, compact = false, size: cu
       <Light width={size} height={size} focusable="false" className={Dark ? "shrink-0 dark:hidden" : "shrink-0"} style={{ width: size, height: size }} />
       {Dark && <Dark width={size} height={size} focusable="false" className="hidden shrink-0 dark:block" style={{ width: size, height: size }} />}
     </> : registryLogo ? <span className="block shrink-0 bg-current" style={{ width: size, height: size, mask: `url(${registryLogo}) center / contain no-repeat` }} />
-      : brand === "claude" || brand === "devin" || brand === "kiro" ? <img src={brand === "claude" ? claude : brand === "devin" ? devin : kiro} alt="" width={size} height={size} draggable={false} className="object-contain" />
+      : imageLogo ? <img src={imageLogo} alt="" width={size} height={size} draggable={false} className="object-contain" />
       : <span className="text-[10px] font-medium leading-none">{fallback}</span>}
   </span>
 }
