@@ -29,6 +29,7 @@ export function FileTransferStatus({ transfers }: { transfers: FileTransferActio
   const { view } = transfers
   if (!view) return null
   const text = "min-w-0 flex-1 wrap-anywhere text-xs"
+  if (view.state === "checking") return <div role="status" className="mx-2 my-1 p-2 text-xs">Checking files…</div>
   if (view.state === "confirm") {
     const { existing, files } = view.pending
     return <div role="alertdialog" aria-label="Replace existing files" className="mx-2 my-1 flex flex-col gap-2 rounded-md border border-border/30 p-2 text-xs">

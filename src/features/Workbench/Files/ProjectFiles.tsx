@@ -15,7 +15,7 @@ import { FilePath, FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
 import { OpenInEditor } from "./OpenInEditor"
 import { DownloadButton, FileTransferStatus, UploadButton, type FileTransferActions } from "./FileTransferControls"
-import { droppedFiles, useFileTransfers } from "./useFileTransfers"
+import { useFileTransfers } from "./useFileTransfers"
 import { DiffSource, useFileDiff } from "./FileDiff"
 import { workingTreeFileRevision } from "../Git/Changes"
 import type { GitChanges } from "../Git/projectGit"
@@ -319,7 +319,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
       if (!event.dataTransfer.types.includes("Files")) return
       event.preventDefault()
       setDropFolder(undefined)
-      void transfers.upload(dropTarget(event), droppedFiles(event.dataTransfer))
+      void transfers.upload(dropTarget(event), event.dataTransfer)
     } : undefined}>
     <div className="mx-2 flex min-h-[30px] items-center rounded-md group/file-root hover:bg-accent focus-within:bg-accent">
       {grouped && !searching

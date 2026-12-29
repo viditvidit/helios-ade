@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { FileTransfers, UploadFile } from "@/shared/hosts"
 
 type Pending = { folder: string; files: UploadFile[]; existing: string[] }
 export type TransferView =
+  | { state: "checking" }
   | { state: "running"; id: string; label: string; total?: number; percent?: number }
   | { state: "confirm"; pending: Pending }
   | { state: "done" | "failed"; message: string }
 
+const busy = (state?: TransferView["state"]) => state === "checking" || state === "running" || state === "confirm"
 const count = (files: number) => files === 1 ? "1 file" : `${files.toLocaleString()} files`
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /** Reads dropped files and folders. Entries must be taken before the drop event ends. */
-export function droppedFiles(data: DataTransfer): Promise<UploadFile[]> {
+function droppedFiles(data: DataTransfer): Promise<UploadFile[]> {
   const entries = [...data.items].flatMap(item => item.kind === "file" ? item.webkitGetAsEntry() ?? [] : [])
   async function read(entry: FileSystemEntry): Promise<UploadFile[]> {
     if (entry.name === ".git" || entry.name === ".DS_Store") return []
@@ -33,6 +35,12 @@ export function droppedFiles(data: DataTransfer): Promise<UploadFile[]> {
 
 export function useFileTransfers(transfers: FileTransfers | undefined, directory: string, changed: () => void) {
   const [view, setView] = useState<TransferView>()
+  // Drop and picker events can arrive before the disabled controls render.
+  const active = useRef<TransferView["state"] | undefined>(undefined)
+  function show(next?: TransferView) {
+    active.current = next?.state
+    setView(next)
+  }
   const running = view?.state === "running" ? view.id : undefined
   useEffect(() => {
     if (!running || !transfers) return
@@ -49,35 +57,41 @@ export function useFileTransfers(transfers: FileTransfers | undefined, directory
 
   async function send({ folder, files }: Pending, replace: boolean) {
     const id = crypto.randomUUID()
-    setView({ state: "running", id, label: `Uploading ${count(files.length)}`, total: files.reduce((sum, { file }) => sum + file.size, 0) })
+    show({ state: "running", id, label: `Uploading ${count(files.length)}`, total: files.reduce((sum, { file }) => sum + file.size, 0) })
     try {
       await transfers!.upload(id, directory, folder, files, replace)
-      setView({ state: "done", message: `Uploaded ${count(files.length)}` })
-    } catch (error) { setView({ state: "failed", message: message(error) }) }
+      show({ state: "done", message: `Uploaded ${count(files.length)}` })
+    } catch (error) { show({ state: "failed", message: message(error) }) }
     changed()
   }
   return {
     view,
-    busy: view?.state === "running" || view?.state === "confirm",
-    dismiss: () => setView(undefined),
+    busy: busy(view?.state),
+    dismiss: () => show(),
     cancel: () => { if (running) void transfers.cancel(running) },
-    replace: (pending: Pending) => void send(pending, true),
-    async upload(folder: string, reading: Promise<UploadFile[]> | UploadFile[]) {
+    replace(pending: Pending) {
+      if (active.current !== "confirm") return
+      void send(pending, true)
+    },
+    async upload(folder: string, reading: DataTransfer | UploadFile[]) {
+      if (busy(active.current)) return
+      show({ state: "checking" })
       try {
-        const files = await reading
-        if (!files.length) { setView({ state: "failed", message: "There are no files to upload." }); return }
+        const files = Array.isArray(reading) ? reading : await droppedFiles(reading)
+        if (!files.length) { show({ state: "failed", message: "There are no files to upload." }); return }
         const pending = { folder, files, existing: await transfers.existing(directory, folder, files) }
-        if (pending.existing.length) setView({ state: "confirm", pending })
+        if (pending.existing.length) show({ state: "confirm", pending })
         else await send(pending, false)
-      } catch (error) { setView({ state: "failed", message: message(error) }) }
+      } catch (error) { show({ state: "failed", message: message(error) }) }
     },
     async download(path: string) {
+      if (busy(active.current)) return
       const id = crypto.randomUUID()
-      setView({ state: "running", id, label: `Downloading ${path.split("/").at(-1) ?? path}` })
+      show({ state: "running", id, label: `Downloading ${path.split("/").at(-1) ?? path}` })
       try {
         const { name, skipped } = await transfers.download(id, directory, path)
-        setView({ state: "done", message: `Saved ${name} to Downloads${skipped ? `. Skipped ${skipped === 1 ? "1 link or special file" : `${skipped} links or special files`}` : ""}` })
-      } catch (error) { setView({ state: "failed", message: message(error) }) }
+        show({ state: "done", message: `Saved ${name} to Downloads${skipped ? `. Skipped ${skipped === 1 ? "1 link or special file" : `${skipped} links or special files`}` : ""}` })
+      } catch (error) { show({ state: "failed", message: message(error) }) }
     },
   }
 }
