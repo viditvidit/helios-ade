@@ -89,7 +89,7 @@ Hover or focus the ring beside the model to see how much of the current session�
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM by choosing an alias from your SSH config or entering its address. **Sign in** asks for a host key, passphrase, password or code in Helios when the connection needs one. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
+In **Settings → Devices**, connect a Linux computer or VM by choosing an alias from your SSH config or entering its address. Switching between **Auto** and a specific SSH port requires a new sign-in. **Sign in** asks for a host key, passphrase, password or code in Helios when the connection needs one. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
 
 To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. The dialog closes when the folders are saved. For a new device, **Set up checkout** defaults to cloning the selected local folder’s Git origin into `~/Projects/<folder>` on the device. Choose **Link existing folder** to use a directory already on that computer. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the composer dock to change the execution computer. [Device setup](docs/device-workspaces.md)
 

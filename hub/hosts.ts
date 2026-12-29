@@ -137,7 +137,7 @@ export class Hosts {
   private checkAddress(address: { target: string; sshPort?: number }, id: string) {
     if(typeof address.target!=="string"||!addressPattern.test(address.target))throw new Error("Enter an SSH alias or user@host.")
     if(address.sshPort!==undefined&&(!Number.isInteger(address.sshPort)||address.sshPort<1||address.sshPort>65535))throw new Error("Invalid SSH port")
-    if(this.hosts().some(h=>h.id!==id&&h.target===address.target&&(h.sshPort??22)===(address.sshPort??22)))throw new Error("This SSH address is already saved. Edit its existing connection.")
+    if(this.hosts().some(h=>h.id!==id&&h.target===address.target&&h.sshPort===address.sshPort))throw new Error("This SSH address is already saved. Edit its existing connection.")
   }
   /** Reads the new address's identity before anything is saved. Reading never installs or starts a service there. */
   private async verifyMove(host: Host) {
@@ -158,8 +158,8 @@ export class Hosts {
     if (!/^[\w-]{1,100}$/.test(input.id) || typeof input.name!=="string" || !input.name.trim() || input.name.length>80 || !addressPattern.test(input.target) || ![input.node,input.codex].every(p=>typeof p==="string"&&(p===""||p==="node"||p==="codex"||p.startsWith("/"))&&!/[\r\n\0]/.test(p))) throw new Error("Enter an SSH alias and valid port; executable overrides must be absolute paths")
     if(input.sshPort!==undefined&&(!Number.isInteger(input.sshPort)||input.sshPort<1||input.sshPort>65535))throw new Error("Invalid SSH port")
     const old = this.hosts().find(h=>h.id===input.id)
-    if(old && (old.target!==input.target || (old.sshPort??22)!==(input.sshPort??22))) throw new Error("Sign in at the new address to change it.")
-    if(!old && this.hosts().some(h=>h.target===input.target&&(h.sshPort??22)===(input.sshPort??22))) throw new Error("This SSH address is already saved. Edit its existing connection.")
+    if(old && (old.target!==input.target || old.sshPort!==input.sshPort)) throw new Error("Sign in at the new address to change it.")
+    if(!old && this.hosts().some(h=>h.target===input.target&&h.sshPort===input.sshPort)) throw new Error("This SSH address is already saved. Edit its existing connection.")
     this.persist({passwordSaved:old?.passwordSaved,deviceCodex:old?.codex===input.codex ? old?.deviceCodex : undefined,id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
   }
   private persist(host: Host) { this.store.db.prepare("INSERT INTO hosts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(host.id,JSON.stringify(host)) }

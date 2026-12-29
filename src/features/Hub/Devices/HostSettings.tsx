@@ -38,7 +38,7 @@ export function HostSettings({client,changed,devices,onDevicesChange,focusHost}:
   const [aliases, setAliases] = useState<string[]>([])
   const [signIn, setSignIn] = useState<{ id: string; name: string; isNew?: boolean }>()
   const edited = catalog.hosts.find(host => host.id === editing)
-  const moving = Boolean(edited && (target.trim() !== edited.target || (sshPort || '22') !== String(edited.sshPort ?? 22)))
+  const moving = Boolean(edited && (target.trim() !== edited.target || sshPort !== String(edited.sshPort ?? '')))
   useEffect(() => {
     if (!formOpen || editing) return
     let live = true
