@@ -462,10 +462,7 @@ export class Delegations {
         task.state = "queued"
         this.save(task)
       }
-      if (this.runtime.setup?.lock(task.directory, task.computerId)) {
-        if (!task.waitReason) { task.waitReason = "Preparing worktree…"; this.save(task) }
-        return
-      }
+      if (this.runtime.setup?.lock(task.directory, task.computerId)) return
       this.runtime.start(task.target, { parentRunId: task.parentRunId })
       if (task.waitReason) { task.waitReason = undefined; this.save(task) }
     } catch (error) {

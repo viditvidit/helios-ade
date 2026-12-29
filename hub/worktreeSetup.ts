@@ -146,7 +146,7 @@ export class WorktreeSetup {
     let launched = false
     try {
       const { request, ...view } = job
-      const starting = local ? launch(this.terminals, job) : this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
+      const starting = local ? launch(this.terminals, job, this.runtime.environment) : this.runtime.devices!.call(job.computerId, "/device/setup", { job: view })
       // A failed local launch started nothing. A device may have started the command without confirming it.
       const settled = starting.catch(error => { if (!local) throw error })
       settled.catch(() => {})

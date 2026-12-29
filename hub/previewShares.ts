@@ -110,14 +110,15 @@ export class PreviewShares {
     }
     signal.throwIfAborted()
     const host = this.hosts.host(share.hostId)
-    const ssh = this.hosts.ssh(host)
     const socket = `/tmp/helios-preview-${share.id}.sock`
     // A remote Unix socket lets the device helper own the loopback TCP bind even under GatewayPorts=yes.
     const target = address === "::1" ? "[::1]" : address
     const forward = source === "local" ? ["-R", `${socket}:${target}:${port}`] : ["-L", `127.0.0.1:${receiverPort}:127.0.0.1:${port}`]
+    const ssh = this.hosts.forward(host, forward)
     const command = remoteRuntime(host.node, ["--input-type=module", "-e", helper, source, String(port), String(receiverPort), socket, String(Boolean(share.automatic))])
     const keepAlive = share.automatic ? ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "-o", "ConnectTimeout=10"] : []
-    const child = spawn("ssh", ["-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes", ...keepAlive, ...forward, ...ssh.args, command], { env: ssh.env, signal })
+    const child = spawn("ssh", ["-T", ...keepAlive, ...ssh.args, command], { env: ssh.env, signal })
+    child.once("close", ssh.release)
     let detail = ""
     const startup = share.automatic ? setTimeout(() => {
       detail = "Preview forwarding timed out."

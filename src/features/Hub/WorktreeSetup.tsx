@@ -1,19 +1,59 @@
 import { useEffect, useState } from "react"
+import { projectName } from "@/features/Sessions"
+import { usePublishNotices } from "@/shared/ChatNotices"
 import { Button } from "@/components/ui/button"
-import type { SetupView } from "@/shared/runtime"
+import type { RuntimeView, SetupView } from "@/shared/runtime"
 import type { HubClient } from "./client"
+
+function locationLabel(client: HubClient, computerId: string, checkout: string) {
+  const computer = computerId === "local" ? "this computer" : client.computerName(computerId) ?? computerId
+  return `${projectName(checkout)} on ${computer}`
+}
+
+export function WorktreeActivity({ view, client, owns }: { view: RuntimeView; client: HubClient; owns: (id: string) => boolean }) {
+  const creating = (id: string, computerId: string, checkout: string) => ({
+    id: `creating-${id}`, busy: true, tone: "info" as const,
+    text: `Creating a worktree for ${locationLabel(client, computerId, checkout)}…`,
+  })
+  usePublishNotices("worktree-creation", [
+    ...(view.worktrees ?? []).filter(tree => tree.state === "preparing" && owns(tree.threadId))
+      .map(tree => creating(tree.threadId, tree.computerId, tree.checkout)),
+    ...(view.delegations ?? []).filter(task => task.state === "preparing" && owns(task.parentThreadId))
+      .map(task => creating(task.id, task.computerId, task.directory)),
+  ])
+  return view.setups?.filter(job => (job.state === "checking" || job.state === "running") && owns(job.parent ?? job.threadId))
+    .map(job => <SetupProgress key={job.attempt} job={job} client={client} />)
+}
+
+function SetupProgress({ job, client }: { job: SetupView; client: HubClient }) {
+  const [error, setError] = useState("")
+  const [stopping, setStopping] = useState(false)
+  const activity = job.state === "checking" ? "Checking worktree setup" : stopping ? "Stopping setup" : "Running worktree setup"
+  usePublishNotices(`setup:${job.attempt}`, [{
+    id: job.attempt, busy: true, tone: error ? "error" : "info",
+    text: error || `${activity} for ${locationLabel(client, job.computerId, job.checkout)} · ${projectName(job.directory)}`,
+    action: job.state === "running" ? { label: "Stop", disabled: stopping, run: async () => {
+      setError("")
+      setStopping(true)
+      try { await client.api("/worktrees/setup", { action: "Stop", threadId: job.threadId, attempt: job.attempt }) }
+      catch (e) { setError(String(e)); setStopping(false) }
+    } } : undefined,
+  }])
+  return null
+}
 
 export function SetupRequest({ job, client, compact }: { compact?: boolean; job: SetupView; client: HubClient }) {
   const [error, setError] = useState("")
-  const actions = { approval: ["Approve", "Skip"], checking: [], running: ["Stop"], uncertain: ["Reconcile"], failed: ["Retry", "Skip"], dispatch: ["Resume"], done: [] }
+  if (job.state === "checking" || job.state === "running") return null
   if (job.state === "done") return <p className="text-xs text-muted-foreground">Worktree setup · Exit {job.code ?? "unknown"} · {job.duration} ms</p>
   if (compact && !job.error) return null
+  const actions = { approval: ["Approve", "Skip"], uncertain: ["Reconcile"], failed: ["Retry", "Skip"], dispatch: ["Resume"] }
   return <aside className="mb-2 rounded-lg border border-border/30 bg-background p-3 text-xs wrap-anywhere">
-    <strong>{job.state === "approval" ? "Approve worktree setup" : job.error ? "Needs attention" : "Preparing worktree…"}</strong>
+    <strong>{job.state === "approval" ? "Approve worktree setup" : "Needs attention"}</strong>
     {!compact && <><div>{client.computerName(job.computerId) ?? job.computerId} · {job.checkout} → {job.directory}</div>
     <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{job.setup}</pre>
     {job.copy.map(path => <div key={path}>Copy {path}</div>)}
-    {job.state !== "running" && job.output && <pre className="max-h-40 overflow-auto">{job.output}</pre>}
+    {job.output && <pre className="max-h-40 overflow-auto">{job.output}</pre>}
     {job.duration !== undefined && <div>Exit {job.code ?? "unknown"} · {job.duration} ms</div>}
     </>}<div role="alert">{error || job.error}</div>
     {job.state === "uncertain" && <div>Reconcile only after verifying the terminal has stopped on this computer.</div>}

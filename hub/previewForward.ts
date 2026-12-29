@@ -57,12 +57,11 @@ export class PreviewForward {
 
   private async bind(port: number) {
     if (this.closed) throw new Error("Forward stopped.")
-    const ssh = this.hosts.ssh(this.hosts.host(this.hostId))
     const destination = this.address === "::1" ? "[::1]" : "127.0.0.1"
-    const child = spawn("ssh", ["-T", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-      "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "-o", "ExitOnForwardFailure=yes",
-      "-L", `127.0.0.1:${port}:${destination}:${this.remotePort}`, ...ssh.args,
+    const ssh = this.hosts.forward(this.hosts.host(this.hostId), ["-L", `127.0.0.1:${port}:${destination}:${this.remotePort}`])
+    const child = spawn("ssh", ["-T", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", ...ssh.args,
       "printf 'helios-preview-ready\\n'; cat >/dev/null"], { env: { ...ssh.env, LC_ALL: "C" } })
+    child.once("close", ssh.release)
     this.child = child
     child.stdin.on("error", () => {})
     return new Promise<number>((resolve, reject) => {
@@ -71,7 +70,9 @@ export class PreviewForward {
       const exited = () => {
         clearTimeout(timer)
         if (this.child === child) { this.child = undefined; this.port = undefined }
-        reject(/bind .*: (Address already in use|Permission denied)/i.test(stderr) ? new UnavailableLocalPort() : new Error("Could not forward this port through SSH. Check the connection and retry."))
+        const bindFailed = /bind .*: (Address already in use|Permission denied)/i.test(stderr) ||
+          (ssh.shared && /Master refused forwarding request: Port forwarding failed/i.test(stderr))
+        reject(bindFailed ? new UnavailableLocalPort() : new Error("Could not forward this port through SSH. Check the connection and retry."))
       }
       child.once("error", exited)
       child.once("close", exited)

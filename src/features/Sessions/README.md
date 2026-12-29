@@ -1,6 +1,6 @@
 # Sessions
 
-Session list and menu views live in [components](components). The current chat’s sidebar and title menus omit **Open in split view** and **Move to New Window**. The split picker and sidebar menus exclude both visible panes as split targets.
+Session list and menu views live in [components](components). The current chat’s sidebar and title menus omit **Open in split view** and **Move to New Window**. The split picker and sidebar menus exclude both visible panes as split targets. The composer’s computer selector handles moving a chat with its code.
 
 The project sidebar expands projects independently of the active chat. Select a chat to open it, or use the project menu to delete a project and its saved Helios chats after confirmation. New session uses Command+N on macOS and Control+N elsewhere. The new-session heading shows the current project and lets you select another project for the draft.
 

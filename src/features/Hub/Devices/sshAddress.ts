@@ -24,6 +24,8 @@ export function parseSshAddress(input: string, defaultPort: string) {
     target = user ? `${user}@${destination}` : destination
   }
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,200}$/.test(target)) throw new Error('Enter an SSH alias, user@host, SSH URI or ssh command.')
+  // Without a port, the SSH configuration decides.
+  if (!port.trim()) return { target, sshPort: undefined }
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('SSH port must be between 1 and 65535.')
   return { target, sshPort: Number(port) }
 }

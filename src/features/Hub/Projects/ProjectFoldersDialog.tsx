@@ -45,7 +45,6 @@ export function CreateProjectDialog(props: DialogProps & { projects: Project[]; 
 export function ProjectFoldersDialog({ project, update, ...props }: DialogProps & {
   project: Project
   editing?: ProjectFolder
-  initialHostId?: string
   onGitSignIn?: (hostId: string) => void
   update: (folders: ProjectFolder[]) => void | Promise<void>
 }) {
@@ -56,17 +55,16 @@ export function ProjectFoldersDialog({ project, update, ...props }: DialogProps 
   }} />
 }
 
-function FolderDialog({ project, projects = [], editing, initialHostId, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
+function FolderDialog({ project, projects = [], editing, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
-  initialHostId?: string
   onGitSignIn?: (hostId: string) => void
   submit: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void>
 }) {
   const id = project ? projectKey(project) : ""
   const [catalog, setCatalog] = useState<Awaited<ReturnType<ProjectFolderClient["folderCatalog"]>>>()
-  const [hostId, setHostId] = useState(editing?.hostId ?? initialHostId ?? "local")
+  const [hostId, setHostId] = useState(editing?.hostId ?? "local")
   const [folders, setFolders] = useState<ProjectFolder[]>([])
   const [remoteFolder, setRemoteFolder] = useState<ProjectFolder>()
   const [removedRemote, setRemovedRemote] = useState<ProjectFolder>()

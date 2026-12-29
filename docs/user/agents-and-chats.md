@@ -41,9 +41,9 @@ The handoff contains bounded, attributed excerpts and a summary of Git changes. 
 | Another model under the current participant's account | Uses the selected model in that participant's existing native session. |
 | An account already used by another participant | Resumes that participant's native session and includes relevant intervening work. |
 | A new account in this chat | Creates a participant and starts its native session when you send. Shared context includes earlier work from the chat. |
-| A device with another account | Uses that account and the device's mapped checkout. Earlier turns retain the account and folder recorded at execution. |
+| A device with another account | Uses a signed-in account there and the new verified worktree. Earlier turns retain the account and folder recorded at execution. |
 
-For the login example, a good first Codex message is “Apply Cursor's fix to token refresh. Read its diagnosis if you need the trace, then compare it with the current code.” Codex can see working-tree changes when it runs in the same checkout. On a different computer, the file changes need to reach that checkout separately through Git or a reviewed worker patch.
+For the login example, a good first Codex message is “Apply Cursor's fix to token refresh. Read its diagnosis if you need the trace, then compare it with the current code.” Codex can see working-tree changes when it runs in the same checkout. Selecting another project computer in an idle top-level chat [copies the working checkout’s changes](../device-workspaces.md#continue-a-chat-on-another-computer-with-its-code) into a new worktree there.
 
 ## Choose a mode
 

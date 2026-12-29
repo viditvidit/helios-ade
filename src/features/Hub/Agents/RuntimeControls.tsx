@@ -65,7 +65,7 @@ function controlRun({ turn, sequence: _, ...metadata }: RunView) {
 function sameControls(previous: RuntimeView, next: RuntimeView) {
   return previous.runs.length === next.runs.length && next.runs.every((run, index) =>
     run === previous.runs[index] || controlRun(run) === controlRun(previous.runs[index])) &&
-    (["approvals", "queued", "setups", "worktrees", "removedTrees", "delegations", "delegationsVersion"] as const)
+    (["approvals", "queued", "setups", "worktrees", "removedTrees", "delegations", "delegationsVersion", "moves"] as const)
       .every(key => previous[key] === next[key] || JSON.stringify(previous[key]) === JSON.stringify(next[key]))
 }
 

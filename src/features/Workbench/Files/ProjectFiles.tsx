@@ -2,9 +2,10 @@ import { FileViewKey, useWorkbenchViewState } from "../useWorkbenchViewState"
 import { ArrowRight01Icon, ReloadIcon, TextWrapIcon } from "@hugeicons/core-free-icons"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { useReducedMotion } from "motion/react"
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react"
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useRef, useState, type DragEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { cn } from "cn"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import {
   TreeExpander, TreeIcon, TreeLabel, TreeNode, TreeNodeContent, TreeNodeTrigger,
@@ -13,6 +14,8 @@ import {
 import { FilePath, FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
 import { OpenInEditor } from "./OpenInEditor"
+import { DownloadButton, FileTransferStatus, UploadButton, type FileTransferActions } from "./FileTransferControls"
+import { useFileTransfers } from "./useFileTransfers"
 import { DiffSource, useFileDiff } from "./FileDiff"
 import { workingTreeFileRevision } from "../Git/Changes"
 import type { GitChanges } from "../Git/projectGit"
@@ -173,8 +176,8 @@ export const ProjectFile = memo(function ProjectFile({ tabId, active, directory,
   </>
 })
 
-function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded }: {
-  directory: string; folder?: string; level?: number; openFile: (path: string) => void; expanded: ReadonlySet<string>
+function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded, transfers }: {
+  transfers?: FileTransferActions; directory: string; folder?: string; level?: number; openFile: (path: string) => void; expanded: ReadonlySet<string>
 }) {
   const { data, error, refresh } = useProjectRead<FileList>("project_files", directory, folder)
   const noteStyle = { paddingInlineStart: `min(${12 + level * 14}px, 35%)` }
@@ -187,15 +190,21 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded }
       {data.entries.map((entry) => {
         const path = folder ? `${folder}/${entry.name}` : entry.name
         return <TreeNode key={path} nodeId={path} level={level}>
-          <TreeNodeTrigger className="rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--background))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
-            onClick={entry.directory ? undefined : () => openFile(path)}>
-            <TreeExpander hasChildren={entry.directory} className="text-muted-foreground" />
-            <TreeIcon hasChildren={entry.directory} className="text-muted-foreground" icon={entry.directory ? undefined : <FileTypeIcon path={path} />} />
-            <TreeLabel>{entry.name}</TreeLabel>
-          </TreeNodeTrigger>
+          <div className="group/file relative" data-upload-folder={entry.directory ? path : folder}>
+            <TreeNodeTrigger className={cn(transfers && "group-hover/file:pr-14 group-focus-within/file:pr-14", "rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--background))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit")} data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
+              onClick={entry.directory ? undefined : () => openFile(path)}>
+              <TreeExpander hasChildren={entry.directory} className="text-muted-foreground" />
+              <TreeIcon hasChildren={entry.directory} className="text-muted-foreground" icon={entry.directory ? undefined : <FileTypeIcon path={path} />} />
+              <TreeLabel>{entry.name}</TreeLabel>
+            </TreeNodeTrigger>
+            {transfers && <span className="absolute inset-y-0 right-1 flex items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100">
+              {entry.directory && <UploadButton transfers={transfers} folder={path} name={entry.name} />}
+              <DownloadButton transfers={transfers} path={path} name={entry.name} />
+            </span>}
+          </div>
           {entry.directory && <TreeNodeContent hasChildren className={folderContentClass} data-expanded={expanded.has(path) || undefined}>
             <div className="min-h-0 overflow-hidden">
-              <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} expanded={expanded} />
+              <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} expanded={expanded} transfers={transfers} />
             </div>
           </TreeNodeContent>}
         </TreeNode>
@@ -293,8 +302,29 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
     setExpanded(previous => new Set([...previous, ...segments.map((_, index) => segments.slice(0, index + 1).join("/"))]))
   }, [reveal])
 
+  const access = useWorkspaceAccess()
+  const transfers = useFileTransfers(offline ? undefined : access?.transfers, directory, () => { setRevision(value => value + 1); onRefresh?.() })
+  const [dropFolder, setDropFolder] = useState<string>()
+  const dropTarget = ({ target }: DragEvent<HTMLElement>) => {
+    const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+    return element?.closest<HTMLElement>("[data-upload-folder]")?.dataset.uploadFolder ?? ""
+  }
   const showTree = !grouped || rootOpen
-  return <section aria-label={location ? `${directory} on ${location}` : directory}>
+  return <section aria-label={location ? `${directory} on ${location}` : directory}
+    className={dropFolder === undefined ? undefined : "rounded-md bg-accent/40 outline-1 -outline-offset-1 outline-ring"}
+    onDragOver={transfers && !transfers.busy ? event => {
+      if (!event.dataTransfer.types.includes("Files")) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = "copy"
+      setDropFolder(dropTarget(event))
+    } : undefined}
+    onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropFolder(undefined) }}
+    onDrop={transfers && !transfers.busy ? event => {
+      if (!event.dataTransfer.types.includes("Files")) return
+      event.preventDefault()
+      setDropFolder(undefined)
+      void transfers.upload(dropTarget(event), event.dataTransfer)
+    } : undefined}>
     <div className="mx-2 flex min-h-[30px] items-center rounded-md group/file-root hover:bg-accent focus-within:bg-accent">
       {grouped && !searching
         ? <button type="button" className="group-hover/file-root:bg-transparent group-hover/file-root:text-foreground group-focus-within/file-root:bg-transparent group-focus-within/file-root:text-foreground flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-[inherit] px-[7px] text-start text-[12px] font-medium text-muted-foreground hover:text-foreground aria-expanded:[&>svg]:rotate-90" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
@@ -302,11 +332,14 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
           </button>
         : <span className="flex-1 truncate px-2 text-xs" title={directory}>{projectName(directory)}</span>}
       {location && <small className="truncate text-muted-foreground" title={location}>{location}{offline && " · Offline"}</small>}
+      {transfers && <UploadButton transfers={transfers} folder="" name={projectName(directory)} />}
       <IconButton label={`Refresh ${projectName(directory)}`} title="Refresh folder" size="icon-xs" onClick={() => {
         setRevision(value => value + 1)
         onRefresh?.()
       }}><Icon icon={ReloadIcon} /></IconButton>
     </div>
+      {dropFolder !== undefined && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Drop to upload to {dropFolder || projectName(directory)}</p>}
+      {transfers && <FileTransferStatus transfers={transfers} />}
       {searching ? <>
         {results.pending && <p role="status" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Searching files…</p>}
         {results.error && <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{results.error}</p>}
@@ -328,7 +361,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
         <TreeProvider className="flex flex-1 flex-col" showLines={false} indent={14} animateExpand={!reduceMotion}
           selectable={false} expandedIds={expanded} onExpandedChange={setExpanded}>
           <TreeView role="group" aria-label="Project files" className="flex flex-1 flex-col px-1.5 py-0.5">
-            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} expanded={expanded} />
+            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} expanded={expanded} transfers={transfers} />
           </TreeView>
         </TreeProvider>
       </>}

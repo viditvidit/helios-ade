@@ -67,12 +67,12 @@ export type HubRunView = { contextUsage?: { usedTokens: number; maxTokens?: numb
 /** A run as the desktop receives it. A snapshot leaves out the turn of a settled run, since its transcript loads with the chat; unfinished runs and deltas keep it. The other fields carry what the desktop reads without the turn: `commands` only on the latest run of a native session, `fileChanges` only on completed runs. */
 export type RunView = Omit<HubRunView, "turn"> & { replacesTurnId?: string; turn?: SavedTurn; providerKind?: ProviderKind; continuationOf?: string; finishedAt?: number; reasoningEffort?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; commands?: AgentCommand[] }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
-export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
+export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; unavailable?: boolean; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
 export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
-export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
+export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[]; moves?: import("./chatMove.js").ChatMoveView[] }
 type CommandRef = { commandSet?: number }
 export type RuntimeSnapshot = Omit<RuntimeView, "runs"> & {
   runs: (RunView & CommandRef & { turn?: SavedTurn & CommandRef })[]

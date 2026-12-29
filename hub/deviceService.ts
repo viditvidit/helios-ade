@@ -9,6 +9,7 @@ import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { git, prepareWorkspace, retainedIgnored, WorktreePreparationRejected } from './gitWorktree.ts'
 import { importChatAttachments, importVerifiedArtifacts } from './chatAttachments.ts'
 import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
+import { MoveWorker, type MoveCommand } from './moveWorker.ts'
 
 export class DeviceService {
   private store: Store
@@ -16,12 +17,14 @@ export class DeviceService {
   private directory: string
   private locks = new Set<string>()
   private answers = new Map<string, (response: { result?: unknown; error?: string }) => void>()
+  readonly moves: MoveWorker
   constructor(store: Store, runtime: Runtime, directory: string) {
     this.store = store; this.runtime = runtime; this.directory = directory
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_rejected(id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_context(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,path TEXT NOT NULL,input TEXT NOT NULL,expires INTEGER NOT NULL,response TEXT);
       CREATE TABLE IF NOT EXISTS device_operations(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,result TEXT);`)
+    this.moves = new MoveWorker(store, runtime, directory)
     const lockState = runtime.workspaceLockState
     runtime.workspaceLockState = directory => {
       const inherited = lockState(directory)
@@ -32,7 +35,7 @@ export class DeviceService {
     }
   }
   busy() { return this.locks.size > 0 || Boolean(this.store.db.prepare("SELECT 1 FROM device_operations WHERE result IS NULL").get()) }
-  owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
+  owns(runId: string) { return this.runtime.deviceQueue?.owns(runId) || Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
@@ -107,6 +110,7 @@ export class DeviceService {
     return { runtime: this.runtime.view(after), requests: this.store.db.prepare('SELECT id,run_id AS runId,path,input,expires FROM device_context WHERE response IS NULL AND expires>? LIMIT 32').all(Date.now()).map(r => ({ id: String(r.id), runId: String(r.runId), remainingMs: Math.max(0, Number(r.expires) - Date.now()), path: r.path as 'read' | 'team', input: JSON.parse(String(r.input)) })) }
   }
   async context(runId: string, path: 'read' | 'team', input: unknown) {
+    if (path === "team" && (input as { tool?: string })?.tool === "helios_delegate_task") this.runtime.deviceQueue?.waitForResults(runId)
     const id = randomUUID(), expires = Date.now() + 25_000
     this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
     // The coordinating hub is told at once and answers through reply(), which settles this wait.
@@ -201,6 +205,7 @@ export class DeviceService {
       await git(directory, ['worktree', 'remove', worktree])
       return { removed: true }
     }
+    if (/^move[A-Z]/.test(input.command)) return this.moves.run(input as unknown as MoveCommand, directory)
     if (input.command !== 'prepare' || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
     if (input.parentRunId !== undefined && (typeof input.parentRunId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentRunId))) throw new WorktreePreparationRejected('Invalid parent run')
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')

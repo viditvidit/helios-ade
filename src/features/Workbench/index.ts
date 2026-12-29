@@ -1,3 +1,4 @@
+export { decodeBase64 } from "./Files/workspaceBytes"
 export { Workbench } from "./Workbench"
 export { GitMenu } from "./Git/GitMenu"
 export { requestPullRequest } from "./Git/pullRequestRequests"

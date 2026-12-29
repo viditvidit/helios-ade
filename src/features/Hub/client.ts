@@ -4,7 +4,7 @@ import { accountDevice } from "@/shared/devices"
 import { delegatedResponseInProgress, delegationWait } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
-import type { ComputerReadinessInfo, HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { ComputerReadinessInfo, HostCatalog, UploadFile, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { RunStream, type WireRuntime } from "@/shared/runDelta"
@@ -20,6 +20,8 @@ import { overlappingDirectories, projectRelativePath, type ProjectReference } fr
 class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
 class HubHttpError extends Error {}
+
+const noMoves: readonly import("@/shared/chatMove").ChatMoveView[] = []
 
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
@@ -55,7 +57,7 @@ export class HubClient implements WorkspaceRunner {
   }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
-    (await this.folderCatalog(projectId, checkHostId)).computers
+    (await this.folderCatalog(projectId, checkHostId)).computers.filter(computer => computer.folders?.length)
 
   // Calls that overlap share one /devices and /hosts read, since several views ask for the computer list together.
   private catalogReads = new Map<string, Promise<DeviceCatalog>>()
@@ -249,7 +251,7 @@ export class HubClient implements WorkspaceRunner {
     // A chat worktree is pinned to its computer. Its registered source folder still routes the turn.
     const worktree = child ? undefined : this.chatWorktree(threadId)
     const targetId = child?.computerId ?? worktree?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
-    const computers = await this.computers(project?.id ?? "")
+    const { computers } = await this.folderCatalog(project?.id ?? "")
     const target = computers.find(computer => computer.id === targetId)
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.projectFolder }
@@ -320,6 +322,18 @@ export class HubClient implements WorkspaceRunner {
     },
     judgePrompt: (threadId, groupId) => this.api<{ prompt: string }>("/compare/judge-prompt", { threadId, groupId }),
   }
+  chatMoves: import("@/shared/chatMove").ChatMoveAccess = {
+    views: () => this.runtime.moves ?? noMoves,
+    start: (threadId, destinationId, modelId) => this.moveAction<{ missingEnvironment: string[] }>({ action: "start", threadId, destinationId, modelId }),
+    check: id => this.moveAction({ action: "check", id }),
+    keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
+    dismiss: id => this.moveAction({ action: "dismiss", id }),
+  }
+  private async moveAction<T = void>(input: object) {
+    const result = await this.api<T>("/chats/move", input, AbortSignal.timeout(600_000))
+    await this.refreshRuntime()
+    return result
+  }
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
   private reconnect?: ReturnType<typeof setTimeout>
@@ -330,11 +344,17 @@ export class HubClient implements WorkspaceRunner {
   private queueRemovalRevision = 0
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
+  /** Streams files from disk to a device checkout. The first line of the body lists them. */
+  upload<T>(input: Record<string, unknown>, files: UploadFile[], check = false): Promise<T> {
+    const manifest = JSON.stringify({ files: files.map(({ path, file }) => ({ path, size: file.size })) }) + "\n"
+    return this.api("/devices/upload?input=" + encodeURIComponent(JSON.stringify({ ...input, check })),
+      new Blob([manifest, ...(check ? [] : files.map(({ file }) => file))]), check ? undefined : null)
+  }
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
     const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal,
+      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), signal,
     })
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
@@ -435,7 +455,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }

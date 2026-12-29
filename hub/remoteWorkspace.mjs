@@ -5,6 +5,7 @@ import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { constants } from 'node:fs'
+import { homedir } from 'node:os'
 const execute = promisify(execFile)
 class UnconfirmedPush extends Error {}
 const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
@@ -239,6 +240,14 @@ async function main() {
     if (process.platform !== 'linux') throw Error('This workspace adapter supports Linux devices')
     await run('git', ['--version'])
     return {}
+  }
+  if (input.command === 'deviceIdentity') {
+    const file = join(homedir(), '.helios', 'devices', input.coordinatorId, 'connection.json')
+    const config = await readFile(file, 'utf8').then(JSON.parse, () => null)
+    if (!config?.port) return null
+    const health = await fetch(`http://127.0.0.1:${config.port}/device/health`, { headers: { Authorization: `Bearer ${config.token}` }, signal: AbortSignal.timeout(5000) })
+      .then(response => response.ok ? response.json() : null, () => null)
+    return health?.deviceId ?? null
   }
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')

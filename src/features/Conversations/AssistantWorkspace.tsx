@@ -82,7 +82,6 @@ export type RuntimeComposerPanels = {
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
-  commandComputer?: import("@/shared/hosts").WorkspaceComputer
   projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
@@ -112,27 +111,28 @@ type Props = {
   stop: () => void
   reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
-  /** Switches this chat's next turn to another computer, as the dock's computer selector does. */
+  movesCode?: boolean
+  /** Switches computers through the same action as the dock. */
   chooseComputer?: (computer: import("@/shared/hosts").WorkspaceComputer) => void
   isSideChat?: boolean
   splitPane?: boolean
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, commandComputer = computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, chooseComputer, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, movesCode, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
     const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
-    const root = recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }
+    const root = recorded || { computerId: computer?.id ?? "local", directory: computer?.directory ?? directory }
     openPreview?.({ ...root, url })
   }
   const openGitHub = useContext(GitHubLinks)
   // Shorthand like `PR #42` resolves through the checkout of the response that wrote it.
   function openGitHubLink(ref: GitHubRef, runId?: string) {
     const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
-    openGitHub?.(ref, recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }, session.id)
+    openGitHub?.(ref, recorded || { computerId: computer?.id ?? "local", directory: computer?.directory ?? directory }, session.id)
   }
   const approvals = useContext(PendingApprovals)
   const approvalActivity = approvals.get(session.id)
@@ -180,7 +180,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const conversationId = useId()
   const historyLoading = historyPending || Boolean(sourceLoading && !session.turns.length)
   const { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, isFollowing, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
-  const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
+  const models = computer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const olderPending = useRef(false)
@@ -307,7 +307,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const compareModelIds = useMemo(() => compareSelection.filter(id => compareModels.some(item => item.id === id)), [compareSelection, compareModels])
   const canCompare = Boolean(preferences.allowParallelThreads && sendCompare && !sideChat && !childTask && !sourceOnly && compareModels.length >= 2)
   const comparing = canCompare && compareActive
-  const commandModel = commandComputer?.available === false ? undefined :
+  const commandModel = computer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const files = session.draftAttachments ?? []
   const [sendingFollowUp, setSendingFollowUp] = useState(false)
@@ -399,7 +399,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const picker = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
-  const currentComputerId = commandComputer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
+  const currentComputerId = computer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
   // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
   const prompt = files.length ? draft : nativeCommandPrompt(draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
@@ -423,9 +423,9 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   }, [session.autoSend, canSend, draft, prompt, edit, sendPrompt])
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
-  const skillComputer = commandComputer?.id
-  const skillFolder = commandComputer?.projectFolder
-  const skillProject = commandComputer?.projectId
+  const skillComputer = computer?.id
+  const skillFolder = computer?.projectFolder
+  const skillProject = computer?.projectId
   // Codex lists native skills; every agent can use the project's Helios plugin skills.
   const nativeSkills = Boolean(commandModel?.capabilities?.skills)
   const listApps = runner?.apps
@@ -437,17 +437,17 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const [, setCommandRevision] = useState(0)
   const latestSessionCommands = useRef<AgentCommand[] | undefined>(undefined)
   const sessionCommands = native && commandModel
-    ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+    ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, computer)
     : undefined
   latestSessionCommands.current = sessionCommands
   // Refresh the slash menu immediately if a live session publishes available_commands_update.
   useEffect(() => {
     if (!native || !commandModel || !runner?.subscribe || !runner.commandsFor) return
     return runner.subscribe(() => {
-      const next = runner.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+      const next = runner.commandsFor?.(directory, session.id, commandModel.id, session.participantId, computer)
       if (next !== latestSessionCommands.current) setCommandRevision(revision => revision + 1)
     })
-  }, [native, runner, directory, session.id, commandModel, session.participantId, commandComputer])
+  }, [native, runner, directory, session.id, commandModel, session.participantId, computer])
   const agentGroup = commandModel
     ? participantDisplayLabel(commandModel.providerKind === "acp" ? commandModel.provider : undefined, commandModel.providerKind)
     : undefined
@@ -460,14 +460,14 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   // `/pr` acts on the chat's own worktree when it has one, otherwise on the checkout the next turn uses.
   const chatTree = runner?.chatWorktree?.(session.id)
   const prRoot = chatTree?.state === "ready" ? { computerId: chatTree.computerId, directory: chatTree.directory }
-    : commandComputer?.directory ? { computerId: commandComputer.id, directory: commandComputer.directory } : undefined
+    : computer?.directory ? { computerId: computer.id, directory: computer.directory } : undefined
   const prWork = preferences.chatGitWork[session.id]
   const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
-  const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && commandComputer?.projectId ? async () => {
+  const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && computer?.projectId ? async () => {
     editComposer({ draft: "" })
     const { repo, number } = watchedRef
     try {
-      await runner.readGitHub!({ projectId: commandComputer.projectId!, threadId: session.id, hostId: prWork.computerId, directory: prWork.directory, write: { kind: "watch", repo: repo!, number, enabled: true } })
+      await runner.readGitHub!({ projectId: computer.projectId!, threadId: session.id, hostId: prWork.computerId, directory: prWork.directory, write: { kind: "watch", repo: repo!, number, enabled: true } })
       setComposerNotice({ text: `Watching ${repo}#${number}. Helios wakes this chat when CI fails, the branch conflicts, or someone comments.` })
     } catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
   } : undefined
@@ -487,8 +487,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const permission = turnPermission(commandModel, session.permission)
   const modeOptions = composerModes(providerKind, nativeModes, commandModel?.capabilities?.autoReview)
   const modeValue = composerModeValue(providerKind, { mode: session.mode, permission, agentMode }, commandModel?.capabilities?.autoReview)
-  const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
-    computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
+  const queueSettings: QueuedTurnSettings | undefined = commandModel && (computer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
+    computerId: currentComputerId, projectFolder: computer?.projectFolder, modelId: commandModel.id,
     mode: native ? "build" : session.mode, agentMode: native ? selectedNativeMode : undefined,
     permission: readOnlyPlan ? undefined : permission, ...modelTurnSettings(commandModel, session),
   } : undefined
@@ -716,12 +716,12 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
-        <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
+        <PromptMentions chatId={session.id} directory={directory} projectId={computer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
           commands={menuCommands} agentLabel={agentGroup} models={compareModels} usage={runner?.usage}
           switchModel={models.length && !sourceOnly ? { models, current: memberModel, choose: modelId => { if (modelId !== session.modelId) chooseModel(modelId) } } : undefined}
           switchReasoning={selectedModel && reasoningEffortOptions(selectedModel).length > 1 ? { model: selectedModel, current: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) } : undefined}
-          chooseComputer={chooseComputer} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          chooseComputer={chooseComputer} movesCode={movesCode} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
@@ -764,7 +764,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
+          {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, computer)}
             send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? sendPrompt : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
