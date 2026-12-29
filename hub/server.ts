@@ -29,6 +29,7 @@ import { PreviewPorts } from "./previewPorts.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
+import { nativeModesByAccount } from "./modelCommandContext.ts"
 import { Delegations } from "./delegations.ts"
 import { WorktreeCleanup } from "./worktreeCleanup.ts"
 import { ProjectEnvironment } from "./projectEnvironment.ts"
@@ -220,11 +221,12 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
     return { delegations: delegations.list(caller.threadId, caller.id), policy: store.delegationPolicy(projectId) ?? { mode: "off" }, targets: hosts.map(id => {
+      const models = catalog.models.filter(model => modelRunsOn(model.id, id))
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {
         id, name: projectAccess.name(id), available: online && !reason, reason, folders: store.projectFolders(projectId, id),
-        defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
+        defaultModelId: defaults[id], nativeModesByAccount: nativeModesByAccount(models), models: models
           .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", supportsReadOnlyPlan: model.capabilities?.readOnlyPlan === true })),
       }
     }) }

@@ -26,7 +26,7 @@ export function participantDisplayLabel(name?: string, provider?: ProviderKind) 
   return participantLabel(name, provider).replace(/^(Codex|Cursor|Antigravity|Claude Code) [1-9]\d*$/, "$1")
 }
 
-export type AgentMode = { id: string; name: string }
+export type AgentMode = { id: string; name: string; description?: string }
 export type AgentCommand = { name: string; description: string; hint?: string }
 export const agentCommandName = /^[\w-](?:[\w.:-]{0,78}[\w-])?$/
 export function leadingSlashCommand(prompt: string): { name: string; text: string } | undefined {

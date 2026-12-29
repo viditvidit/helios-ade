@@ -17,7 +17,7 @@ import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivi
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
-import { resolveAcpMode } from "../src/shared/acpMode.ts"
+import { cursorAgentMode, resolveAcpMode } from "../src/shared/acpMode.ts"
 import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
 import { modelCommandContext } from "./modelCommandContext.ts"
 import { projectCommandContext, projectCommands } from "./projectCommands.ts"
@@ -1899,7 +1899,9 @@ export class Runtime {
       if (reason !== "end_turn" || run.turn.providerKind !== "cursor" || stopping()) return reason
       const plan = this.store.orchestration.lastRequest(run.id, cursorPlanRequest, "answered")
       if (plan?.decision !== "accept" || plan.id === run.turn.implementationPlanId) return reason
-      const mode = await agent.setMode("agent", true)
+      const agentMode = cursorAgentMode(agent.capabilities.modes)
+      if (!agentMode) throw new Error("Cursor did not advertise Agent mode to implement the approved plan")
+      const mode = await agent.setMode(agentMode, true)
       if (stopping()) return "cancelled"
       run.agentMode = mode
       run.turn.implementationPlanId = plan.id

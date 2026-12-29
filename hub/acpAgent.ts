@@ -72,11 +72,12 @@ export async function verifyAcp(binary: string, env: NodeJS.ProcessEnv) {
   return stdout.trim() || stderr.trim()
 }
 
-type Choice = { id: string; name: string }
-function choices(value: unknown): Choice[] {
-  return records(value).flatMap(option => Array.isArray(option.options) ? choices(option.options) : (() => {
+type Choice = { id: string; name: string; description?: string }
+function choices(value: unknown, describe = false): Choice[] {
+  return records(value).flatMap(option => Array.isArray(option.options) ? choices(option.options, describe) : (() => {
     const id = string(option.id) ?? string(option.value) ?? string(option.modelId)
-    return id ? [{ id, name: string(option.name) ?? id }] : []
+    const description = describe && string(option.description)?.slice(0, 400)
+    return id ? [{ id, name: string(option.name) ?? id, ...(description && { description }) }] : []
   })())
 }
 
@@ -264,7 +265,7 @@ export class AcpAgent {
   get capabilities(): ProviderCapabilities {
     const prompt = record(record(this.init.agentCapabilities).promptCapabilities)
     return {
-      modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes), currentMode: this.currentMode, commands: this.commands,
+      modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes, true), currentMode: this.currentMode, commands: this.commands,
       steer: this.account.providerKind === "claude" || (this.account.providerKind === "antigravity" && antigravitySteering(record(this.init.agentInfo).version)),
       images: prompt.image === true, audio: prompt.audio === true, embeddedContext: prompt.embeddedContext === true,
     }

@@ -403,7 +403,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
             // Run turns keep their object identity until the hub reports a newer sequence, so a reference check replaces serializing every transcript.
             if (!enterAgent && turns.length === session.turns.length && turns.every((turn, index) => turn === session.turns[index])) return session
             changed = true
-            return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }, session.turns)
+            return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: latest.agentMode } : { ...session, turns }, session.turns)
           }) }
         })
         return changed ? { ...state, projects } : state
