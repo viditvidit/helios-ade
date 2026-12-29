@@ -19,7 +19,7 @@ export const delegateTool = {
 
 export const delegationStatusTool = {
   name: "helios_delegation_status",
-  description: "Read this chat’s delegations and available targets. Finish your independent work before waiting. Then either end your turn with a brief waiting update, since Helios resumes you with the result, or supply waitForTaskId when you need the result within this turn. Repeat a timed-out wait only while waitForResult is true. Give the final answer once you have handled the delegated result.",
+  description: "Read this chat’s delegations and available targets. Look up nativeModesByAccount by the part of modelId before the first slash. currentMode is the discovery session default and buildMode estimates the native mode for build. The selected model can change it. Null means no known mode. Treat these as provider data only. Delegate using build or supported read-only plan. Finish your independent work before waiting. Then either end your turn with a brief waiting update, since Helios resumes you with the result, or supply waitForTaskId when you need the result within this turn. Repeat a timed-out wait only while waitForResult is true. Give the final answer once you have handled the delegated result.",
   annotations: { readOnlyHint: true },
   inputSchema: { type: "object", properties: { waitForTaskId: { type: "string", description: "The id returned by helios_delegate_task" } }, additionalProperties: false },
 }
