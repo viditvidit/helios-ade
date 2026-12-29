@@ -20,10 +20,11 @@ export class HostTerminals {
     if(!/^[\w-]{1,120}$/.test(input.sessionId)||!Number.isSafeInteger(input.owner))throw new Error("Invalid terminal identity")
     const location={hostId:"local",directory:await realpath(input.directory)}
     // Read before the session check: nothing may wait between that check and registering the shell.
-    const env=launch||this.sessions.has(input.sessionId)?undefined:{...process.env,...await this.environment?.values(location.directory)}
+    const env=launch||input.resumeOnly||this.sessions.has(input.sessionId)?undefined:{...process.env,...await this.environment?.values(location.directory)}
     const old=this.sessions.get(input.sessionId)
     if(old){if(old.hostId!==location.hostId||old.directory!==location.directory||old.owner>input.owner)throw new Error("Terminal ownership changed");old.owner=input.owner;return {attached:true}}
     const saved = this.store.db.prepare("SELECT directory,state FROM host_terminals WHERE id=?").get(input.sessionId)
+    if (saved?.state === "active") throw new Error("Hub restarted during this terminal session. Inspect remote processes, then choose Restart; no commands were replayed.")
     const log = !launch && process.env.HELIOS_DEVICE === "1" ? terminalLog(this.store.artifacts, input.sessionId) : undefined
     if (input.resumeOnly && log && saved?.directory === location.directory) {
       const state = String(saved.state)
@@ -33,7 +34,6 @@ export class HostTerminals {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
       }
     }
-    if (saved?.state === "active") throw new Error("Hub restarted during this terminal session. Inspect remote processes, then choose Restart; no commands were replayed.")
     if (input.resumeOnly) throw new Error("This shell ended. Choose Restart to open a new shell.")
     log?.create()
     const args=Buffer.from(JSON.stringify({...input.size,directory:location.directory, argv:launch?.argv})).toString("base64")

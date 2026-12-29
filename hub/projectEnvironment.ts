@@ -67,7 +67,9 @@ export class ProjectEnvironment {
     if (!this.store.db.prepare("SELECT 1 FROM project_environment LIMIT 1").get()) return {}
     const project = await this.project(directory)
     const entries = await Promise.all(this.rows(project).map(async ({ name, storage }) => {
-      const value = storage === "file" ? await readFile(this.file(project, name), "utf8") : await this.vault.readAsync(`${project}:${name}`)
+      const value = storage === "file" ? await readFile(this.file(project, name), "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error
+      }) : await this.vault.readAsync(`${project}:${name}`)
       if (value === undefined) throw new Error(`The saved value for ${name} is missing. Set it again in project settings.`)
       return [name, value] as const
     }))

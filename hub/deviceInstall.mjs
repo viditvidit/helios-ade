@@ -19,9 +19,11 @@ const userCommand = (command, ...args) => execFileSync(command, args, {
   env: { ...process.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || '/run/user/' + uid },
 }).trim()
 const systemctl = (...args) => userCommand('systemctl', '--user', '--no-ask-password', ...args)
+function hasUserManager() {
+  try { systemctl('show', '--property=Version'); return true } catch { return false }
+}
 function bootAvailable() {
   try {
-    systemctl('show', '--property=Version')
     const linger = () => userCommand('loginctl', 'show-user', uid, '--property=Linger', '--value') === 'yes'
     if (!linger()) userCommand('loginctl', '--no-ask-password', 'enable-linger', uid)
     return linger()
@@ -86,10 +88,11 @@ try {
     if (error.code !== 'ENOENT') throw error
     return false
   })
-  let managed = (!health || !input.detectOnly) && bootAvailable()
+  const manager = (!health || !input.detectOnly) && hasUserManager()
+  let managed = manager && bootAvailable()
   const migrate = health && !health.autoStart && managed && !replace && !health.active
   if (health && ((!input.detectOnly && replace) || migrate)) {
-    if (health.autoStart || installed) systemctl('show', unit, '--property=ActiveState')
+    if (health.autoStart || (installed && manager)) systemctl('show', unit, '--property=ActiveState')
     if (health.catalogVersion > input.catalogVersion) throw new Error('This computer runs a newer Helios runtime. Update the desktop build first.')
     if (health.active && input.stopProcesses === true) {
       if (health.canStopForUpdate === false) throw new Error(health.blockers?.join(' ') || 'Resolve pending device work before updating.')
@@ -124,7 +127,9 @@ try {
     if (health) throw new Error('Previous device runtime has not stopped')
   }
   if (!health) {
-    if (installed) {
+    // Without a user bus, a leftover unit file cannot tell us whether a service is running.
+    // The runtime still requires exclusive ownership of the device database.
+    if (installed && manager) {
       // Never kill a service that came back during recovery without checking its work.
       const state = systemctl('show', unit, '--property=ActiveState', '--value')
       if (!['inactive', 'failed', 'deactivating'].includes(state)) throw new Error('The device service is starting or still active. Check the connection again.')

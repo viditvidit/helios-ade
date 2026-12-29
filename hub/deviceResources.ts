@@ -114,9 +114,8 @@ async function readMemory(): Promise<DeviceMemoryReading | undefined> {
   const cgroupText = await readText("/proc/self/cgroup")
   if (cgroupText) {
     const { v2, v1Memory } = parseCgroupPaths(cgroupText)
-    const path = v2 ?? v1Memory
-    if (path !== undefined) {
-      const modern = v2 !== undefined
+    for (const [path, modern] of [[v2, true], [v1Memory, false]] as const) {
+      if (path === undefined || cgroupLimited) continue
       const root = modern ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory"
       const limitFile = modern ? "memory.max" : "memory.limit_in_bytes"
       const usageFile = modern ? "memory.current" : "memory.usage_in_bytes"
