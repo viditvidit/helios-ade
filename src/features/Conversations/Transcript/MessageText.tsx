@@ -83,7 +83,7 @@ function filePath(href: string) {
   try { return decodeURIComponent(href.replace(/^file:\/\//i, "")) } catch { return href }
 }
 
-function FileMention({ path, preview }: { path: string; preview?: boolean }) {
+export function FileMention({ path, preview }: { path: string; preview?: boolean }) {
   const files = useContext(MessageFiles)
   const project = useContext(ProjectRoots)
   const runId = useContext(PreviewLinkRun)
