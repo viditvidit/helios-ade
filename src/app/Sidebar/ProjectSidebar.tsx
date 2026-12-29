@@ -290,9 +290,9 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     const showExpiry = Boolean(expiry) && (!entry || entry.status === "Temporary")
     const timeNode = !timeAllowed ? null : showExpiry ? <SessionExpiry timestamp={expiry} />
       : <SessionTime sidebar timestamp={entry ? entry.updatedAt || undefined : session.updatedAt} />
-    const actionsBesideStatus = !!entry && (!timeAllowed || showComplete)
-    const actionsOverTime = !showComplete && (!entry || timeAllowed)
-    const inlineActions = actionsBesideStatus || showComplete
+    const actionsBesideStatus = !!entry && !timeAllowed
+    const actionsOverTime = !entry || timeAllowed
+    const inlineActions = actionsBesideStatus
     // Pinning moves a manually completed chat out of Completed and into Pinned.
     const togglePin = () => update(current => {
       if (pinned) return { pinnedChats: current.pinnedChats.filter(id => id !== session.id) }
@@ -319,12 +319,11 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       const trailing = !shortcut && (trailingFirst || trailingRest.length > 0) ? <span className={cn(sidebarTrailingClass,
         actionsBesideStatus && "ms-2 col-start-2")}>
         {trailingFirst && <span className={cn(sidebarTrailingLineClass,
-          trailingTimeOnly && "@max-[185px]:hidden",
-          trailingTimeOnly && actionsOverTime && "in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>
+          trailingTimeOnly && "@max-[185px]:hidden in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>
           {statusDot}{temporaryIcon}{cue}{timeNode}
         </span>}
         {trailingRest.length > 0 && <span className={cn(sidebarTrailingLineClass,
-          actionsOverTime && "in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>{trailingRest.map(({ element, node }) => <Fragment key={element}>{node}</Fragment>)}</span>}
+          "in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden group-has-[[data-thread-menu-open]]/chat:hidden")}>{trailingRest.map(({ element, node }) => <Fragment key={element}>{node}</Fragment>)}</span>}
       </span> : null
       const rowCount = lines.filter(line => line.length > 0).length
       const isMultiRow = rowCount > 1 || (trailingFirst && trailingRest.length > 0)
@@ -354,9 +353,13 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[44px] group-data-show-project/chat:py-1.5 group-data-show-project/chat:leading-[1.3]",
           rowCount === 3 && "group-data-show-project/chat:min-h-[60px]",
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
-          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (entry
-            ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
-            : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7"),
+          shortcut ? (mac ? "pe-9" : "pe-12") : actionsOverTime && (showComplete && !temporary
+            ? (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-15 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-15 group-has-[[data-thread-menu-open]]/chat:pe-15"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-14 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-14 group-has-[[data-thread-menu-open]]/chat:pe-14")
+            : (entry
+              ? "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-8 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-8 group-has-[[data-thread-menu-open]]/chat:pe-8"
+              : "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7")),
         )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter ${mac ? "Meta" : "Control"}+Shift+Enter Shift+F10`}
           onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, closeChatPreview) : undefined}
           onKeyDown={event => {
