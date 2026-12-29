@@ -46,7 +46,7 @@ export class SshSignIns {
   state(id: string): SshSignInState { return this.sessions.get(id)?.state ?? { state: "failed", message: "Sign-in ended. Start it again." } }
 
   /** keep holds the connection open even if it needed no secret, so connected() talks to the machine the user just approved. */
-  start(host: Host, password: string | undefined, keep: boolean, connected: (releaseProbe: () => void, current: () => boolean) => Promise<void>) {
+  start(host: Host, password: string | undefined, keep: boolean, connected: (finishProbe: () => void, current: () => boolean) => Promise<void>) {
     this.cancel(host.id)
     const directory = mkdtempSync(join(tmpdir(), "helios-ssh-"))
     const askpass = join(directory, "askpass")
@@ -96,6 +96,8 @@ export class SshSignIns {
       else stop()
       try {
         await connected(() => {
+          // A key-only probe can outlive the login process and even a cancelled sign-in.
+          if (this.sessions.get(host.id) !== session) throw new Error("SSH sign-in was cancelled.")
           if (keep && !secret && this.control(host) === controlPath(directory)) this.drop(host)
         }, () => this.sessions.get(host.id) === session && this.control(host) === controlPath(directory))
         session.state = { state: "connected" }

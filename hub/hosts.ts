@@ -121,7 +121,7 @@ export class Hosts {
     if(address)this.checkAddress(address,host.id)
     const next: Host=address?{...host,target:address.target,sshPort:address.sshPort}:host
     // A saved password never goes to an address whose identity is unverified.
-    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async (releaseProbe,current)=>{
+    return this.signIns.start(next,address?undefined:this.savedPassword(host),Boolean(address),async (finishProbe,current)=>{
       if(address){
         const paired = await this.verifyMove(next)
         if (!current()) throw new Error("The SSH connection ended before the address could be saved.")
@@ -130,7 +130,7 @@ export class Hosts {
         this.persist({...this.host(host.id),target:next.target,sshPort:next.sshPort})
         this.signIns.drop(host)
       }
-      await this.probe(host.id, releaseProbe)
+      await this.probe(host.id, finishProbe)
       const { status,error }=this.host(host.id)
       if(status!=="connected")throw new Error(error??"The connection could not be confirmed.")
     })
@@ -283,13 +283,13 @@ export class Hosts {
     }
   }
   reconcile(id:string) { if (this.runningGit.has(id)) throw new Error("Wait for the Git action to finish"); const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
-  async probe(id: string, releaseProbe?: () => void) {
+  async probe(id: string, finishProbe?: () => void) {
     const host=this.host(id)
     try { await this.call(id, { command: "health" }); host.status = "connected"; host.error = undefined; host.attention = undefined }
     catch(error){host.status="unavailable";host.attention=sshAttention(String(error));host.error=host.attention?attentionMessages[host.attention]:String(error)}
+    // Reject stale sign-ins and release any temporary control socket before publishing the result.
+    finishProbe?.()
     this.persist(host)
-    // Discovery must not borrow a control socket that only lives for the address check.
-    releaseProbe?.()
     if (host.status === "connected") this.connected(id)
     return this.catalog()
   }
