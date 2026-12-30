@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router"
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { View } from "react-native"
 import { Composer } from "@/chat"
 import { hub, useInbox } from "@/hub"
@@ -12,7 +12,30 @@ export default function NewChat() {
   const { computer } = useLocalSearchParams<{ computer?: string }>()
   const { projects, computers } = useInbox()
   const [projectId, setProjectId] = useState(projects[0]?.id)
-  const [computerId, setComputerId] = useState((computers.find(item => item.id === computer && item.available) ?? computers.find(item => item.available))?.id)
+  const selectedProject = useMemo(() => projects.find(item => item.id === projectId) ?? projects[0], [projectId, projects])
+  const projectComputers = useMemo(() => {
+    if (!selectedProject?.computerIds.length) return computers
+    const allowed = new Set(selectedProject.computerIds)
+    const filtered = computers.filter(item => allowed.has(item.id))
+    return filtered.length ? filtered : computers
+  }, [computers, selectedProject])
+
+  const [computerId, setComputerId] = useState(
+    (projectComputers.find(item => item.id === computer && item.available) ?? projectComputers.find(item => item.available))?.id,
+  )
+
+  useEffect(() => {
+    if (selectedProject && selectedProject.id !== projectId) setProjectId(selectedProject.id)
+  }, [projectId, selectedProject])
+
+  useEffect(() => {
+    const valid = projectComputers.some(item => item.id === computerId && item.available)
+    if (!valid) {
+      const next = (projectComputers.find(item => item.id === computer && item.available) ?? projectComputers.find(item => item.available))?.id
+      setComputerId(next)
+    }
+  }, [computer, computerId, projectComputers])
+
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen.Title>New chat</Stack.Screen.Title>
@@ -22,13 +45,18 @@ export default function NewChat() {
       <FloatingBar above={
         <View style={{ gap: 4, paddingBottom: 12 }}>
           <PillTabs label="Project" items={projects} selected={projectId} onSelect={setProjectId} />
-          <ComputerTabs label="Computer" computers={computers} selected={computerId} onSelect={setComputerId} requireAvailable />
+          <ComputerTabs label="Computer" computers={projectComputers} selected={computerId} onSelect={setComputerId} requireAvailable />
         </View>
       }>
-        <Composer autoFocus placeholder="Plan, ask, build" onSend={prompt => {
-          if (!projectId || !computerId) return
-          router.replace(`/chat/${hub.startChat({ projectId, computerId, prompt })}`)
-        }} />
+        <Composer
+          autoFocus
+          placeholder="Plan, ask, build"
+          disabled={!projectId || !computerId}
+          onSend={prompt => {
+            if (!projectId || !computerId) return
+            router.replace(`/chat/${hub.startChat({ projectId, computerId, prompt })}`)
+          }}
+        />
       </FloatingBar>
     </View>
   )

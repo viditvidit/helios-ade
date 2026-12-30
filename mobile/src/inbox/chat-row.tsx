@@ -2,10 +2,11 @@ import { ArrowTurnBackwardIcon, Delete02Icon, Folder01Icon, PinIcon, PinOffIcon,
 import type { IconSvgElement } from "@hugeicons/react-native"
 import * as Haptics from "expo-haptics"
 import { useRouter } from "expo-router"
-import { useRef } from "react"
-import { Pressable, StyleSheet, Text, View } from "react-native"
+import { memo, useRef, useState } from "react"
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable"
 import { hub, type Computer, type InboxChat } from "@/hub"
+import { errorMessage } from "@/pairing/pair-link"
 import { HeliosMark } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { useTheme, type Theme } from "@/ui/theme"
@@ -20,12 +21,28 @@ export function closeOpenRow() {
   openRow = null
 }
 
-export function ChatRow({ chat, computer, showFolder = true, last }: { chat: InboxChat; computer?: Computer; showFolder?: boolean; last?: boolean }) {
+type ChatRowProps = {
+  chat: InboxChat
+  computer?: Computer
+  showFolder?: boolean
+  last?: boolean
+  live?: boolean
+}
+
+export const ChatRow = memo(function ChatRow({ chat, computer, showFolder = true, last, live = true }: ChatRowProps) {
   const theme = useTheme()
   const router = useRouter()
   const swipe = useRef<SwipeableMethods>(null)
+  // Key transient state by chat.id so FlashList cell recycling never leaks state across rows.
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [errorState, setErrorState] = useState<{ chatId: string; message: string } | null>(null)
+  const deletingRef = useRef(false)
+
+  const deleting = deletingId === chat.id
+  const deleteError = errorState?.chatId === chat.id ? errorState.message : undefined
   const working = chat.status === "working"
   const completed = chat.status === "completed"
+  const canDelete = live && !deleting
 
   const act = (run: () => void) => () => {
     swipe.current?.close()
@@ -34,12 +51,26 @@ export function ChatRow({ chat, computer, showFolder = true, last }: { chat: Inb
   }
   const pin = act(() => hub.setPinned(chat.id, !chat.pinned))
   const complete = act(() => hub.setCompleted(chat.id, !completed))
-  const remove = act(() => confirmDelete(chat, () => hub.deleteChat(chat.id)))
+  const remove = act(() => {
+    if (!canDelete || deletingRef.current) return
+    confirmDelete(chat, () => {
+      if (deletingRef.current) return
+      deletingRef.current = true
+      setDeletingId(chat.id)
+      setErrorState(null)
+      void hub.deleteChat(chat.id).catch(err => {
+        setErrorState({ chatId: chat.id, message: errorMessage(err, "Couldn’t delete chat.") })
+      }).finally(() => {
+        deletingRef.current = false
+        setDeletingId(current => current === chat.id ? null : current)
+      })
+    })
+  })
   const pinLabel = chat.pinned ? "Unpin" : "Pin"
   const completeLabel = completed ? "Reopen" : "Complete"
 
   return (
-    <Swipeable ref={swipe} friction={1.6} overshootLeft={false} overshootRight={false}
+    <Swipeable ref={swipe} friction={1.6} overshootLeft={false} overshootRight={false} enabled={!deleting}
       onSwipeableWillOpen={() => {
         if (openRow !== swipe.current) closeOpenRow()
         openRow = swipe.current
@@ -49,18 +80,35 @@ export function ChatRow({ chat, computer, showFolder = true, last }: { chat: Inb
       renderRightActions={() => (
         <View style={{ flexDirection: "row" }}>
           {!working && <SwipeAction label={completeLabel} icon={completed ? ArrowTurnBackwardIcon : Tick02Icon} color="success" onPress={complete} />}
-          <SwipeAction label="Delete" icon={Delete02Icon} color="destructive" onPress={remove} />
+          <SwipeAction label="Delete" icon={Delete02Icon} color="destructive" disabled={!canDelete} onPress={remove} />
         </View>
       )}>
-      <Pressable onPress={() => { closeOpenRow(); router.push(`/chat/${chat.id}`) }} accessibilityRole="button"
+      <Pressable
+        disabled={deleting}
+        onPress={() => {
+          closeOpenRow()
+          if (deleteError) setErrorState(null)
+          router.push(`/chat/${chat.id}`)
+        }}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: deleting, busy: deleting }}
         accessibilityLabel={[chat.title, chat.action ?? (working ? "Working" : undefined), computer?.name, chat.folder].filter(Boolean).join(", ")}
-        accessibilityActions={[{ name: "pin", label: pinLabel }, ...(working ? [] : [{ name: "complete", label: completeLabel }]), { name: "delete", label: "Delete" }]}
+        accessibilityActions={[
+          { name: "pin", label: pinLabel },
+          ...(working ? [] : [{ name: "complete", label: completeLabel }]),
+          ...(canDelete ? [{ name: "delete", label: "Delete" }] : []),
+        ]}
         onAccessibilityAction={({ nativeEvent }) => ({ pin, complete, delete: remove } as Record<string, () => void>)[nativeEvent.actionName]?.()}
-        style={({ pressed }) => ({ paddingHorizontal: 20, backgroundColor: pressed ? theme.card : theme.background })}>
+        style={({ pressed }) => ({
+          paddingHorizontal: 20,
+          backgroundColor: pressed ? theme.card : theme.background,
+          opacity: deleting ? 0.55 : 1,
+        })}>
         <View style={{ gap: 5, paddingVertical: 13, borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderColor: theme.border }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, color: completed ? theme.muted : theme.foreground }}>{chat.title}</Text>
-            {working ? <HeliosMark size={16} />
+            {deleting ? <ActivityIndicator size="small" color={theme.muted} />
+              : working ? <HeliosMark size={16} />
               : <Text style={{ fontSize: 14, color: chat.action ? theme.attention : theme.muted, fontVariant: ["tabular-nums"] }}>
                   {chat.action ? "Needs you" : age(chat.updatedAt)}
                 </Text>}
@@ -74,17 +122,41 @@ export function ChatRow({ chat, computer, showFolder = true, last }: { chat: Inb
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.muted }}>{chat.folder}</Text>
             </>}
           </View>
+          {deleteError && (
+            <Text accessibilityRole="alert" style={{ fontSize: 13, lineHeight: 18, color: theme.destructive, paddingTop: 2 }}>
+              {deleteError}
+            </Text>
+          )}
         </View>
       </Pressable>
     </Swipeable>
   )
-}
+})
 
-function SwipeAction({ label, icon, color, onPress }: { label: string; icon: IconSvgElement; color: keyof Theme; onPress: () => void }) {
+function SwipeAction({ label, icon, color, disabled, onPress }: {
+  label: string
+  icon: IconSvgElement
+  color: keyof Theme
+  disabled?: boolean
+  onPress: () => void
+}) {
   const theme = useTheme()
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
-      style={({ pressed }) => ({ width: 82, alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: theme.secondary, opacity: pressed ? 0.6 : 1 })}>
+    <Pressable
+      disabled={disabled}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      accessibilityHint={disabled ? "Requires a live connection" : undefined}
+      style={({ pressed }) => ({
+        width: 82,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 5,
+        backgroundColor: theme.secondary,
+        opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
+      })}>
       <Icon icon={icon} size={20} color={color} />
       <Text style={{ fontSize: 12, color: theme[color] }}>{label}</Text>
     </Pressable>
