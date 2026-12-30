@@ -3,10 +3,12 @@ import { hostname } from "node:os"
 import { basename } from "node:path"
 import { groupActivity, rootChat, type ChatPreferences } from "../src/shared/chatActivity.ts"
 import { delegationWait } from "../src/shared/delegation.ts"
+import { accountDevice } from "../src/shared/devices.ts"
 import { projectVisible, type SavedProject, type SavedThread } from "../src/shared/hub.ts"
-import type { PhoneChat, PhoneComputer, PhoneCursor, PhoneInbox, PhoneServerMessage } from "../src/shared/phone.ts"
+import type { PhoneChat, PhoneChatAgent, PhoneComputer, PhoneCursor, PhoneInbox, PhoneModel, PhoneServerMessage } from "../src/shared/phone.ts"
 import type { PhoneDesktop } from "../src/shared/phoneSettings.ts"
-import { activeRun } from "../src/shared/runtime.ts"
+import { previewText } from "../src/shared/previewText.ts"
+import { activeRun, participantLabel } from "../src/shared/runtime.ts"
 import type { Delegations } from "./delegations.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -52,9 +54,33 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
           (!turn.providerKind || turn.providerKind === "codex")) plans.add(chat.id)
       chat.updatedAt = Math.max(chat.updatedAt ?? 0, turn?.startedAt ?? 0, turn?.finishedAt ?? 0)
     }
+    const roots = store.projectRoots(project.id)
     return { id: project.id, name: project.name || basename(project.directory),
-      computerIds: [...new Set(store.projectRoots(project.id).map(folder => folder.hostId))] }
+      computerIds: [...new Set(roots.map(folder => folder.hostId))],
+      folders: roots.map(folder => ({ computerId: folder.hostId, name: basename(folder.directory), directory: folder.directory })),
+      ...(project.agentDefaults && Object.keys(project.agentDefaults).length ? { defaultModels: project.agentDefaults } : {}),
+      ...(project.defaultMode ? { defaultMode: project.defaultMode } : {}) }
   })
+  const models: PhoneModel[] = runtime.catalogModels.map(model => ({
+    id: model.id, name: model.name,
+    computerId: accountDevice(model.id.split("/")[0])?.hostId ?? "local",
+    ...(model.providerKind ? { providerKind: model.providerKind } : {}),
+    ...(model.provider ? { provider: model.provider } : {}),
+    ...(model.agentId ? { agentId: model.agentId } : {}),
+    ...(model.capabilities?.autoReview ? { autoReview: true } : {}),
+    ...(model.capabilities?.modes?.length ? { modes: model.capabilities.modes } : {}),
+    ...(model.reasoningEfforts?.length ? { reasoningEfforts: model.reasoningEfforts } : {}),
+    ...(model.reasoningEffortLabels ? { reasoningEffortLabels: model.reasoningEffortLabels } : {}),
+    ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
+  }))
+  const modelById = new Map(models.map(item => [item.id, item]))
+  const chatById = new Map(saved.flatMap(project => project.sessions.map(chat => [chat.id, chat])))
+  const tasksByParent = new Map<string, typeof tasks>()
+  for (const task of tasks) {
+    const group = tasksByParent.get(task.parentThreadId)
+    if (group) group.push(task)
+    else tasksByParent.set(task.parentThreadId, [task])
+  }
   const { rows, nextDeadline } = groupActivity<SavedThread, SavedProject>(saved, archived, running, approvals, plans,
     tasks, view.queued ?? [], state, completed, chat => temporary.has(chat.id) ? "Temporary" : pinned.has(chat.id) ? "Pinned" : undefined, Date.now(),
     sessions => sessions, chat => chat.summary!, id => !!id && paused.has(id), false)
@@ -63,10 +89,49 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
     const last = chat.summary?.lastTurn
     const run = last && runtime.recordedRun(last.id)
     const computerId = tree?.computerId ?? (run ? run.hostId ?? "local" : chat.importInfo?.sourceHost ?? project.hostId)
+    const modelId = run?.request.modelId ?? last?.modelId ?? chat.modelId
+    const catalog = modelId ? modelById.get(modelId) : undefined
+    const providerKind = run?.turn.providerKind ?? last?.providerKind ?? catalog?.providerKind ?? (modelId || last ? "codex" : undefined)
+    const agentId = catalog?.agentId ?? catalog?.provider
+    const mode = run?.request.mode ?? chat.mode
+    const permission = run?.request.permission ?? chat.permission
+    const agentMode = run?.agentMode ?? run?.request.agentMode ?? chat.agentMode
+    const reasoningEffort = run?.request.reasoningEffort ?? chat.reasoningEffort
+    const preview = chat.summary?.preview ? previewText(chat.summary.preview).slice(0, 240) : undefined
+    const branch = tree?.branch ?? run?.branch ?? chat.summary?.runBranch ?? chat.summary?.branch
+    const familyIds = families.get(chat.id) ?? new Set([chat.id])
+    let worktrees = 0
+    const seenAgents = new Set<string>()
+    const agents: PhoneChatAgent[] = []
+    // Parent chat first, then side chats and delegations, matching desktop ChatHoverDetails.
+    const orderedFamily = [chat.id, ...[...familyIds].filter(id => id !== chat.id)]
+    for (const memberId of orderedFamily) {
+      if (trees.has(memberId)) worktrees++
+      for (const task of tasksByParent.get(memberId) ?? []) if (task.worktree) worktrees++
+      const member = chatById.get(memberId)
+      if (!member) continue
+      const memberLast = member.summary?.lastTurn
+      const memberRun = memberLast && runtime.recordedRun(memberLast.id)
+      const memberModelId = memberRun?.request.modelId ?? memberLast?.modelId ?? member.modelId
+      const memberCatalog = memberModelId ? modelById.get(memberModelId) : undefined
+      const memberProvider = memberRun?.turn.providerKind ?? memberLast?.providerKind ?? memberCatalog?.providerKind ?? member.importInfo?.providerKind ?? (memberModelId || memberLast ? "codex" : undefined)
+      if (!memberProvider) continue
+      const memberAgentId = memberCatalog?.agentId ?? memberCatalog?.provider ?? memberLast?.participantName
+      const key = memberProvider === "acp" ? `acp:${memberAgentId ?? ""}` : memberProvider
+      if (seenAgents.has(key)) continue
+      seenAgents.add(key)
+      agents.push({ providerKind: memberProvider, ...(memberAgentId ? { agentId: memberAgentId } : {}), label: participantLabel(memberLast?.participantName, memberProvider) })
+    }
+    const pullRequests = chat.summary?.pullRequests?.length ? chat.summary.pullRequests.slice(0, 6) : undefined
     return { id: chat.id, title: (!chat.titleRenamed && last?.nativeTitle) || chat.title, projectId: project.id, computerId, pinned: pinned.has(chat.id), updatedAt,
       folder: basename(tree?.directory ?? run?.executionDirectory ?? run?.request.directory ?? chat.importInfo?.sourceDirectory ?? project.directory),
       status: status === "Needs Attention" ? "attention" : status === "Completed" ? "completed" : active ? "working" : status === "Review" ? "review" : "idle",
-      ...(status === "Needs Attention" ? { action } : {}) }
+      ...(status === "Needs Attention" ? { action } : {}),
+      ...(preview ? { preview } : {}), ...(branch ? { branch } : {}), ...(tree ? { inWorktree: true } : {}),
+      ...(worktrees > 0 ? { worktrees } : {}), ...(agents.length ? { agents } : {}), ...(pullRequests ? { pullRequests } : {}),
+      ...(modelId ? { modelId } : {}), ...(mode ? { mode } : {}), ...(permission ? { permission } : {}),
+      ...(agentMode ? { agentMode } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...(providerKind ? { providerKind } : {}), ...(agentId ? { agentId } : {}) }
   })
   const devices = runtime.devices!.catalog().devices
   const computers: PhoneComputer[] = [{ id: "local", name: hubName, kind: "laptop", available: true }]
@@ -74,7 +139,7 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
     const device = devices.find(item => item.hostId === host.id)
     computers.push({ id: host.id, name: host.name, kind: device?.kind === "laptop" ? "laptop" : "server", available: device?.status === "connected" })
   }
-  return { computers, projects, chats, families, nextDeadline }
+  return { computers, projects, chats, models, defaultModel: context?.defaultModel, sidebarLayout: context?.sidebarLayout, families, nextDeadline }
 }
 
 // Each live row needs just its last change sequence. Bound deletion history and reset stale cursors.
@@ -85,6 +150,8 @@ export class PhoneProjection {
   private removed = new Map<string, number>()
   private computers = 0
   private projects = 0
+  private models = 0
+  private layout = 0
   private latest?: ReturnType<typeof projectInbox>
   private context: PhoneContext
   dirty = true
@@ -111,17 +178,27 @@ export class PhoneProjection {
       }
       if (JSON.stringify(next.computers) !== JSON.stringify(previous?.computers)) this.computers = this.sequence = sequence
       if (JSON.stringify(next.projects) !== JSON.stringify(previous?.projects)) this.projects = this.sequence = sequence
+      if (JSON.stringify([next.models, next.defaultModel]) !== JSON.stringify([previous?.models, previous?.defaultModel])) this.models = this.sequence = sequence
+      if (JSON.stringify(next.sidebarLayout) !== JSON.stringify(previous?.sidebarLayout)) this.layout = this.sequence = sequence
       for (const [id, at] of this.removed) if (at <= this.sequence - 512) this.removed.delete(id)
       this.latest = next
       this.dirty = false
     }
-    const { computers, projects, chats } = this.latest!
-    return { cursor: { stream: this.stream, sequence: this.sequence }, computers, projects, chats }
+    const { computers, projects, chats, models, defaultModel, sidebarLayout } = this.latest!
+    return { cursor: { stream: this.stream, sequence: this.sequence }, computers, projects, chats, models, ...(defaultModel ? { defaultModel } : {}), ...(sidebarLayout ? { sidebarLayout } : {}) }
   }
 
   family(chatId: string) {
     this.read()
     return this.latest!.families.get(chatId) ?? new Set<string>()
+  }
+
+  hasThread(chatId: string) {
+    this.read()
+    for (const members of this.latest!.families.values()) {
+      if (members.has(chatId)) return true
+    }
+    return false
   }
 
   since(after?: PhoneCursor): Extract<PhoneServerMessage, { type: "changes" | "inbox" }> {
@@ -132,6 +209,8 @@ export class PhoneProjection {
       chats: inbox.chats.filter(chat => this.changed.get(chat.id)! > after.sequence),
       removed: [...this.removed].filter(([, at]) => at > after.sequence).map(([id]) => id),
       ...(this.computers > after.sequence && { computers: inbox.computers }),
-      ...(this.projects > after.sequence && { projects: inbox.projects }) }
+      ...(this.projects > after.sequence && { projects: inbox.projects }),
+      ...(this.models > after.sequence && { models: inbox.models, defaultModel: inbox.defaultModel }),
+      ...(this.layout > after.sequence && { sidebarLayout: inbox.sidebarLayout }) }
   }
 }

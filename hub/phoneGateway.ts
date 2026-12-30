@@ -1,11 +1,19 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { open, realpath, stat } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { networkInterfaces } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import type { Socket } from "node:net"
+import { basename, isAbsolute, resolve } from "node:path"
+import { pipeline } from "node:stream/promises"
+import { rasterMimeType } from "../src/shared/chatImages.ts"
+import { containsDirectory } from "../src/shared/projectReference.ts"
 import { phoneNetwork, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
+import { phoneChatChanges } from "./phoneChanges.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
+import { searchPhoneMentions, type MentionDeps } from "./phoneMentions.ts"
 import { PhoneStream } from "./phoneStream.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { Conflict, type Store } from "./store.ts"
@@ -41,6 +49,7 @@ export class PhoneGateway {
   readonly stream: PhoneStream
   private commands: PhoneCommands
   private store: Store
+  private mentions: MentionDeps
   private server?: Server
   private sockets = new Set<Socket>()
   private address?: string
@@ -48,9 +57,11 @@ export class PhoneGateway {
   private error?: string
   private pairing?: { code: string; manualCode: string; expiresAt: number; attempts: number }
   private configuring = false
+  private warmingCatalog?: Promise<void>
 
-  constructor(context: ConstructorParameters<typeof PhoneCommands>[0], port: number) {
+  constructor(context: ConstructorParameters<typeof PhoneCommands>[0] & Partial<Pick<MentionDeps, "hosts" | "devices" | "apps" | "scratchpads" | "skills">>, port: number) {
     this.store = context.store
+    this.mentions = context
     this.stream = new PhoneStream(context)
     this.commands = new PhoneCommands(context, this.stream.inbox)
     this.port = Number(process.env.HELIOS_PHONE_PORT ?? (port === 1422 ? 1424 : 1423))
@@ -157,8 +168,19 @@ export class PhoneGateway {
         })
         server.listen(port, address, resolve)
       })
+      if (this.server?.listening) void this.warmCatalog()
     } catch (error) { this.error = String(error); this.close() }
     finally { this.configuring = false }
+  }
+
+  private warmCatalog() {
+    if (this.mentions.runtime.catalogModels.length) return Promise.resolve()
+    if (!this.warmingCatalog) {
+      this.warmingCatalog = this.mentions.runtime.catalog()
+        .then(() => { this.stream.notify() }, () => {})
+        .finally(() => { this.warmingCatalog = undefined })
+    }
+    return this.warmingCatalog
   }
 
   private authenticate(token: string) {
@@ -198,12 +220,146 @@ export class PhoneGateway {
     }
     if (request.method !== "GET") return missing()
     if (path === PHONE_PATH + "/inbox") {
+      if (!this.mentions.runtime.catalogModels.length) {
+        await Promise.race([this.warmCatalog(), new Promise(resolve => setTimeout(resolve, 3500))])
+      }
       this.stream.inbox.dirty = true
       return reply(response, 200, this.stream.inbox.read())
     }
+    if (path === PHONE_PATH + "/mentions") {
+      const projectId = url.searchParams.get("projectId") ?? ""
+      if (!projectId) throw new Error("Choose a project.")
+      return reply(response, 200, await searchPhoneMentions(this.mentions, {
+        projectId,
+        chatId: url.searchParams.get("chatId") || undefined,
+        query: url.searchParams.get("q") ?? "",
+        kind: url.searchParams.get("kind") || undefined,
+        hostId: url.searchParams.get("hostId") || undefined,
+        directory: url.searchParams.get("directory") || undefined,
+        folder: url.searchParams.get("folder") || undefined,
+      }))
+    }
+    if (path.startsWith(PHONE_PATH + "/artifacts/")) {
+      const digest = path.slice((PHONE_PATH + "/artifacts/").length)
+      if (!/^[a-f0-9]{64}$/.test(digest)) return missing()
+      const file = this.store.artifactPath(digest)
+      const { size } = await stat(file).catch(() => { throw new Error("Artifact not found") })
+      const head = Buffer.alloc(16)
+      const handle = await open(file, "r")
+      try { await handle.read(head, 0, Math.min(16, size), 0) } finally { await handle.close() }
+      const contentType = rasterMimeType(head) ?? "application/octet-stream"
+      response.writeHead(200, { "Content-Type": contentType, "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable", Connection: "close" })
+      await pipeline(createReadStream(file), response).catch(() => response.destroy())
+      return
+    }
+    const imageId = /^\/mobile\/v1\/chats\/([\w-]+)\/image$/.exec(path)?.[1]
+    if (imageId) {
+      if (!this.stream.inbox.hasThread(imageId)) return missing()
+      return this.serveChatImage(imageId, url.searchParams.get("path") ?? "", response)
+    }
+    const changesId = /^\/mobile\/v1\/chats\/([\w-]+)\/changes$/.exec(path)?.[1]
+    if (changesId) {
+      if (!this.stream.inbox.hasThread(changesId)) return missing()
+      return reply(response, 200, await phoneChatChanges(this.store, this.mentions.runtime, changesId))
+    }
     const id = /^\/mobile\/v1\/chats\/([\w-]+)\/turns$/.exec(path)?.[1]
-    if (!id || !this.stream.inbox.family(id).has(id)) return missing()
+    if (!id || !this.stream.inbox.hasThread(id)) return missing()
     const page = this.store.threadTurns(id, url.searchParams.get("before") || null, Number(url.searchParams.get("limit") ?? 50), true, true)
     return reply(response, 200, page)
+  }
+
+  private async serveChatImage(chatId: string, rawPath: string, response: ServerResponse) {
+    const cleaned = rawPath.replace(/^file:\/\//i, "").trim()
+    if (!cleaned || cleaned.length > 4096 || /[\x00-\x1f]/.test(cleaned)) {
+      return reply(response, 400, { error: "Invalid image path." })
+    }
+    const { runtime, hosts } = this.mentions
+    const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(chatId)
+    const projectId = thread ? String(thread.project_id) : ""
+    const roots: { hostId: string; directory: string }[] = []
+    const seen = new Set<string>()
+    const addRoot = (hostId?: string, directory?: string) => {
+      if (!directory) return
+      const host = hostId ?? "local"
+      const key = `${host}\0${directory}`
+      if (seen.has(key)) return
+      seen.add(key)
+      roots.push({ hostId: host, directory })
+    }
+    const tree = runtime.chatWorktree(chatId) ?? runtime.delegatedWorkspace(chatId)
+    if (tree) addRoot(tree.computerId, tree.directory)
+    const runs = runtime.recordedRuns().filter(run => run.threadId === chatId)
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const run = runs[i]
+      addRoot(run.runtimeHostId ?? run.hostId ?? "local", run.executionDirectory ?? run.request.directory)
+    }
+    if (projectId) {
+      for (const root of this.store.projectRoots(projectId)) addRoot(root.hostId, root.directory)
+    }
+
+    const forbidden = (file: string) =>
+      file.split("/").some(part => /^(?:\.git|\.ssh|\.env(?:\..*)?)$/i.test(part))
+
+    const tryLocal = async (candidate: string, allowedRoot: string): Promise<string | undefined> => {
+      if (forbidden(candidate)) return undefined
+      try {
+        const [realRoot, realFile] = await Promise.all([realpath(allowedRoot), realpath(candidate)])
+        if (!containsDirectory(realRoot, realFile) || forbidden(realFile)) return undefined
+        const info = await stat(realFile)
+        return info.isFile() && info.size <= 16 * 1024 * 1024 ? realFile : undefined
+      } catch { return undefined }
+    }
+
+    let localFile: string | undefined
+    const localRoots = roots.filter(root => root.hostId === "local")
+    if (isAbsolute(cleaned)) {
+      for (const root of localRoots) {
+        localFile = await tryLocal(cleaned, root.directory)
+        if (localFile) break
+      }
+      // Also allow Codex clipboard attachments in the system temp directory, matching desktop chat_image.
+      if (!localFile && basename(cleaned).startsWith("codex-clipboard-")) {
+        localFile = await tryLocal(cleaned, tmpdir())
+      }
+    } else {
+      for (const root of localRoots) {
+        localFile = await tryLocal(resolve(root.directory, cleaned), root.directory)
+        if (localFile) break
+      }
+    }
+
+    if (localFile) {
+      const { size } = await stat(localFile)
+      const head = Buffer.alloc(16)
+      const handle = await open(localFile, "r")
+      try { await handle.read(head, 0, Math.min(16, size), 0) } finally { await handle.close() }
+      const contentType = rasterMimeType(head)
+      if (!contentType) return reply(response, 415, { error: "Unsupported image format." })
+      response.writeHead(200, { "Content-Type": contentType, "Content-Length": size, "Cache-Control": "private, max-age=300", Connection: "close" })
+      await pipeline(createReadStream(localFile), response).catch(() => response.destroy())
+      return
+    }
+
+    if (hosts) {
+      for (const root of roots) {
+        if (root.hostId === "local") continue
+        let target = cleaned
+        if (isAbsolute(cleaned)) {
+          const prefix = root.directory.endsWith("/") ? root.directory : `${root.directory}/`
+          if (!cleaned.startsWith(prefix)) continue
+          target = cleaned.slice(prefix.length)
+        }
+        try {
+          const raw = await hosts.at(root, { directory: root.directory, command: "chat_image", path: target }) as number[]
+          const bytes = Buffer.from(raw)
+          const contentType = rasterMimeType(bytes)
+          if (!contentType) continue
+          response.writeHead(200, { "Content-Type": contentType, "Content-Length": bytes.length, "Cache-Control": "private, max-age=300", Connection: "close" })
+          response.end(bytes)
+          return
+        } catch { /* Try next root. */ }
+      }
+    }
+    return reply(response, 404, { error: "Image unavailable." })
   }
 }

@@ -1,6 +1,8 @@
 import type { SavedTurn } from "./hub.ts"
 import type { RunDelta } from "./runDelta.ts"
-import type { Approval, ApprovalAnswer, QueuedRun, RunView } from "./runtime.ts"
+import type { ChatPermission, Mode } from "./runner.ts"
+import type { AgentMode, Approval, ApprovalAnswer, ProviderKind, QueuedRun, RunState, RunView } from "./runtime.ts"
+import type { SidebarRowLayout } from "./sidebarLayout.ts"
 
 // The wire contract between the hub's phone gateway and the phone app. Types only, apart from the constants below.
 // HTTP requests other than `pair` send `Authorization: Bearer <token>`. Errors are `{ error, code? }`; 401 means the phone was removed.
@@ -8,6 +10,9 @@ import type { Approval, ApprovalAnswer, QueuedRun, RunView } from "./runtime.ts"
 //   POST /mobile/v1/pair                                 PhonePairRequest -> PhoneCredential
 //   GET  /mobile/v1/inbox                                -> PhoneInbox
 //   GET  /mobile/v1/chats/:id/turns?before=&limit=       -> PhoneTurnPage
+//   GET  /mobile/v1/chats/:id/changes                    -> PhoneChatChanges
+//   GET  /mobile/v1/mentions?projectId=&q=...            -> PhoneMentionResult
+//   GET  /mobile/v1/artifacts/:hash                      -> binary artifact
 //   POST /mobile/v1/commands                             PhoneCommand -> PhoneReceipt
 //   WS   /mobile/v1/ws                                   PhoneClientMessage / PhoneServerMessage
 export const PHONE_PATH = "/mobile/v1"
@@ -28,10 +33,25 @@ export function phoneNetwork(address: string) {
 export type PhonePairRequest = { protocol: number; code: string; name: string }
 export type PhoneCredential = { hubId: string; hubName: string; phoneId: string; token: string }
 
-export type PhoneComputer = { id: string; name: string; kind: "laptop" | "server"; available: boolean }
-export type PhoneProject = { id: string; name: string; computerIds: string[] }
+export type PhoneComputer = { id: string; name: string; kind: "laptop" | "server"; available: boolean; warning?: string }
+export type PhoneProjectFolder = { computerId: string; name: string; directory: string }
+export type PhoneModel = {
+  id: string
+  name: string
+  computerId: string
+  providerKind?: ProviderKind
+  provider?: string
+  agentId?: string
+  autoReview?: boolean
+  modes?: AgentMode[]
+  reasoningEfforts?: readonly string[]
+  reasoningEffortLabels?: Record<string, string>
+  defaultReasoningEffort?: string
+}
+export type PhoneProject = { id: string; name: string; computerIds: string[]; folders?: PhoneProjectFolder[]; defaultModels?: Record<string, string>; defaultMode?: Mode }
 /** `working` means live work only. An open chat whose replies are all read is `idle`. */
 export type PhoneChatStatus = "attention" | "working" | "review" | "idle" | "completed"
+export type PhoneChatAgent = { providerKind: ProviderKind; agentId?: string; label: string }
 /** A top-level chat. Work in its side and delegated chats shows on this row. */
 export type PhoneChat = {
   id: string; title: string; projectId: string; computerId: string
@@ -42,13 +62,77 @@ export type PhoneChat = {
   action?: string
   pinned: boolean
   updatedAt: number
+  preview?: string
+  branch?: string
+  inWorktree?: boolean
+  worktrees?: number
+  agents?: PhoneChatAgent[]
+  pullRequests?: string[]
+  modelId?: string
+  mode?: Mode
+  permission?: ChatPermission
+  agentMode?: string
+  reasoningEffort?: string
+  providerKind?: ProviderKind
+  agentId?: string
 }
 
 /** A position in one hub process's history. A sequence means nothing without the stream it came from. */
 export type PhoneCursor = { stream: string; sequence: number }
-export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[] }
+export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
 /** Settled turns, oldest first. Long tool output arrives shortened. `before` loads the previous page. */
 export type PhoneTurnPage = { turns: SavedTurn[]; before: string | null }
+export type PhoneChangeFile = {
+  path: string
+  status?: "modified" | "added" | "deleted" | "renamed" | "untracked"
+  additions?: number
+  deletions?: number
+  patch?: string
+  truncated?: boolean
+}
+export type PhoneChatChanges = {
+  computerId: string
+  folder: string
+  branch?: string
+  inWorktree?: boolean
+  files: PhoneChangeFile[]
+  source: "turn" | "git"
+  error?: string
+}
+export type PhoneDelegation = {
+  id: string
+  parentRunId: string
+  childChatId: string
+  title: string
+  prompt?: string
+  computerId: string
+  folder: string
+  branch?: string
+  worktree: boolean
+  providerKind?: ProviderKind
+  agentId?: string
+  modelId?: string
+  state: RunState | "queued" | "preparing"
+  continuation?: "ready" | "held" | "sent" | "discarded" | "stopped"
+  needsAttention?: boolean
+  action?: string
+  result?: string
+  error?: string
+  startedAt?: number
+  finishedAt?: number
+}
+export type PhoneMentionItem = {
+  kind: "file" | "folder" | "app" | "scratchpad" | "skill" | "command"
+  label: string
+  detail: string
+  token: string
+  group?: string
+  hint?: string
+  path?: string
+  change?: string
+  folder?: { hostId: string; directory: string; path: string }
+}
+export type PhoneMentionResult = { items: PhoneMentionItem[]; partial?: boolean }
 
 export type PhoneClientMessage =
   | { type: "auth"; token: string }
@@ -61,15 +145,24 @@ export type PhoneClientMessage =
 export type PhoneServerMessage =
   | { type: "hello"; hubId: string; hubName: string; protocol: number }
   | { type: "inbox"; inbox: PhoneInbox }
-  /** Computers and projects are present only when they changed. */
-  | { type: "changes"; cursor: PhoneCursor; chats: PhoneChat[]; removed: string[]; computers?: PhoneComputer[]; projects?: PhoneProject[] }
+  /** Computers, projects, models, and sidebar layout are present only when they changed. */
+  | { type: "changes"; cursor: PhoneCursor; chats: PhoneChat[]; removed: string[]; computers?: PhoneComputer[]; projects?: PhoneProject[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
   /**
    * The open chat's live state. Frame 1 follows each `chat` message and carries the latest run whole, even when settled.
    * Later frames carry the runs that changed, as deltas readable with RunStream. Approvals and queued are always complete.
    */
-  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[] }
+  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[]; delegations?: PhoneDelegation[] }
   | { type: "pong"; id: number }
   | { type: "heartbeat" }
+
+export type PhoneTurnSettings = {
+  computerId?: string
+  modelId?: string
+  mode?: Mode
+  permission?: ChatPermission
+  agentMode?: string
+  reasoningEffort?: string
+}
 
 /**
  * Every command carries an ID the phone creates once and keeps across retries. The hub records the outcome under that ID
@@ -78,9 +171,9 @@ export type PhoneServerMessage =
  */
 export type PhoneCommand = { id: string } & (
   /** Runs on the chat's saved route, or queues behind its current work. */
-  | { kind: "send"; chatId: string; prompt: string; createdAt: number }
-  /** Creates the chat under the phone's `chatId` with the project's defaults, then sends the prompt. */
-  | { kind: "start"; chatId: string; projectId: string; computerId: string; prompt: string; createdAt: number }
+  | ({ kind: "send"; chatId: string; prompt: string; createdAt: number } & PhoneTurnSettings)
+  /** Creates the chat under the phone's `chatId` with the project's defaults (or selected settings), then sends the prompt. */
+  | ({ kind: "start"; chatId: string; projectId: string; computerId: string; prompt: string; createdAt: number } & Omit<PhoneTurnSettings, "computerId">)
   | { kind: "stop"; chatId: string; runId: string }
   | { kind: "answer"; chatId: string; answer: ApprovalAnswer }
   | { kind: "pin"; chatId: string; pinned: boolean }

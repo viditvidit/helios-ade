@@ -8,8 +8,13 @@ const time = z.number().int().nonnegative()
 const lifecycle = z.object({ state: z.enum(["completed", "reopened"]), at: time, manual: z.boolean().optional(),
   mergedHead: z.string().optional(), branchHead: z.string().optional() })
 const change = z.object({ id: z.string().min(1), pinned: z.boolean().optional(), readAt: time.optional(), lifecycle: lifecycle.nullable().optional() })
+const sidebarSlot = z.array(z.enum(["title", "project", "preview", "agentIcon", "model", "device", "branch", "prStatus", "diffCounts", "timestamp"]))
+const sidebarLayout = z.object({
+  lead: sidebarSlot, context: sidebarSlot, meta: sidebarSlot, trailing: sidebarSlot, hidden: sidebarSlot,
+  device: z.enum(["remote", "always"]), deviceLabel: z.enum(["icon", "name"]), useDefault: z.boolean(),
+})
 const desktop = z.object({ archivedChats: z.array(z.string()), temporary: z.array(z.string()), defaultMode: z.enum(["plan", "build"]),
-  defaultModel: z.string().optional(), visualReplies: z.enum(["off", "auto", "prefer"]) })
+  defaultModel: z.string().optional(), visualReplies: z.enum(["off", "auto", "prefer"]), sidebarLayout: sidebarLayout.optional() })
 const request = z.object({ desktop: desktop.optional(), seed: z.boolean().optional(), reviewStartedAt: time.optional(), changes: z.array(change) })
 
 export class ChatPreferenceStore {
@@ -22,6 +27,13 @@ export class ChatPreferenceStore {
     this.store = store
     this.changed = changed
     store.db.exec("CREATE TABLE IF NOT EXISTS chat_preferences(id TEXT PRIMARY KEY, pinned INTEGER, read_at INTEGER, lifecycle TEXT)")
+    const saved = store.db.prepare("SELECT value FROM metadata WHERE key='phone_desktop'").get()
+    if (saved) {
+      try {
+        const parsed = desktop.safeParse(JSON.parse(String(saved.value)))
+        if (parsed.success) this.context = parsed.data
+      } catch { /* Ignore invalid persisted desktop context. */ }
+    }
   }
 
   read(): ChatPreferences {
@@ -40,7 +52,13 @@ export class ChatPreferenceStore {
   desktop(input: unknown) {
     const { desktop, changes, seed, reviewStartedAt } = request.parse(input)
     if (seed && reviewStartedAt === undefined) throw new Error("Missing read baseline")
-    if (desktop) this.context = desktop
+    if (desktop) {
+      const serialized = JSON.stringify(desktop)
+      if (serialized !== JSON.stringify(this.context)) {
+        this.context = desktop
+        this.store.db.prepare("INSERT OR REPLACE INTO metadata VALUES ('phone_desktop',?)").run(serialized)
+      }
+    }
     if (seed || changes.length) this.write(changes, seed ? reviewStartedAt : undefined)
     return this.read()
   }

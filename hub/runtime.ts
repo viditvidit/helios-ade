@@ -1159,7 +1159,10 @@ export class Runtime {
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account, shouldRefreshLocal(account.id)) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
-    this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    const nextModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    const catalogChanged = JSON.stringify(nextModels) !== JSON.stringify(this.catalogModels)
+    this.catalogModels = nextModels
+    if (catalogChanged) this.touch()
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       // Keep the catalog field for CATALOG_VERSION compatibility.
       removedAccounts: [] }

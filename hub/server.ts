@@ -158,7 +158,7 @@ const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, c
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new ChatPreferenceStore(store, () => { phones?.stream.notify(); push.desktopChanged("preferences") })
-const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations,
+const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations, hosts, devices, apps, scratchpads, skills,
   desktop: () => chatPreferences.context, preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = streaming => { push.notify(); phones?.stream.notify(streaming) }

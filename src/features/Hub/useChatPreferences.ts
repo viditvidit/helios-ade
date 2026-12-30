@@ -33,6 +33,7 @@ export function useChatPreferences(client?: HubClient) {
   const mode = usePreference(state => state.preferences.defaultMode)
   const model = usePreference(state => state.preferences.defaultModel)
   const visual = usePreference(state => state.preferences.visualReplies)
+  const sidebarLayout = usePreference(state => state.preferences.sidebarLayout)
   const sync = useRef<() => void>(undefined)
   const [error, setError] = useState("")
   usePublishNotices("chat-preferences", error ? [{ id: "chat-preferences", tone: "warning", text: error,
@@ -80,14 +81,14 @@ export function useChatPreferences(client?: HubClient) {
       void flush()
     }
     const sendContext = () => {
-      const { archivedChats, expiresAt, defaultMode, defaultModel, visualReplies } = read()
-      desktop = { archivedChats, temporary: Object.keys(expiresAt), defaultMode, defaultModel, visualReplies }
+      const { archivedChats, expiresAt, defaultMode, defaultModel, visualReplies, sidebarLayout } = read()
+      desktop = { archivedChats, temporary: Object.keys(expiresAt), defaultMode, defaultModel, visualReplies, sidebarLayout }
       void flush()
     }
     client.preferencesChanged = sendContext
     return () => { closed = true; client.preferencesChanged = undefined; sync.current = undefined }
   }, [client, read, update])
 
-  useEffect(() => { client?.preferencesChanged?.() }, [client, archived, temporary, mode, model, visual])
+  useEffect(() => { client?.preferencesChanged?.() }, [client, archived, temporary, mode, model, visual, sidebarLayout])
   useEffect(() => { sync.current?.() }, [pins, replies, lifecycle])
 }

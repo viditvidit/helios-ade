@@ -4,7 +4,7 @@ import { modelRunsOn } from "../src/shared/devices.ts"
 import { projectVisible, type SavedThread, type WorkspaceProject } from "../src/shared/hub.ts"
 import type { PhoneCommand, PhoneReceipt } from "../src/shared/phone.ts"
 import { promptTitle } from "../src/shared/previewText.ts"
-import { modelTurnSettings } from "../src/shared/runner.ts"
+import { chatPermissions, modelTurnSettings } from "../src/shared/runner.ts"
 import { activeRun, isAcpKind, turnPermission } from "../src/shared/runtime.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { ChatDeletionBusy, Conflict } from "./store.ts"
@@ -14,9 +14,16 @@ const key = z.string().regex(/^[\w-]{1,120}$/).refine(id => !Object.hasOwn(Objec
 const chat = { id: key, chatId: key }
 const time = z.number().int().nonnegative()
 const message = { prompt: z.string().max(100_000).refine(value => !!value.trim()), createdAt: time }
+const turnSettings = {
+  modelId: z.string().min(1).max(200).optional(),
+  mode: z.enum(["plan", "build"]).optional(),
+  permission: z.enum(chatPermissions).optional(),
+  agentMode: z.string().min(1).max(120).optional(),
+  reasoningEffort: z.string().min(1).max(80).optional(),
+}
 const schema = z.discriminatedUnion("kind", [
-  z.strictObject({ ...chat, kind: z.literal("send"), ...message }),
-  z.strictObject({ ...chat, kind: z.literal("start"), ...message, projectId: key, computerId: key }),
+  z.strictObject({ ...chat, kind: z.literal("send"), ...message, ...turnSettings, computerId: key.optional() }),
+  z.strictObject({ ...chat, kind: z.literal("start"), ...message, projectId: key, computerId: key, ...turnSettings }),
   z.strictObject({ ...chat, kind: z.literal("stop"), runId: key }),
   z.strictObject({ ...chat, kind: z.literal("answer"), answer: z.strictObject({ id: z.string().min(1), decision: z.string().optional(),
     answers: z.record(z.string(), z.strictObject({ answers: z.array(z.string()) })).optional() }) }),
@@ -100,23 +107,48 @@ export class PhoneCommands {
         const last = runtime.recordedRuns(chatId).findLast(run => !run.assignmentId && run.participantId)
         if (!last) throw new Error("Send the first message from the desktop to choose this chat’s account.")
         const tree = runtime.chatWorktree(chatId)
-        const moved = tree && tree.computerId !== (last.hostId ?? "local")
-        if (moved) {
-          const move = runtime.chatMoves().find(move => move.threadId === chatId && move.state === "done")
-          const saved = store.db.prepare("SELECT data FROM threads WHERE id=?").get(chatId)
-          const thread: SavedThread = JSON.parse(String(saved?.data))
-          const modelId = move?.modelId ?? thread.modelId
-          if (!modelId || !modelRunsOn(modelId, tree.computerId)) throw new Error("Choose a model on the new computer in Helios.")
-          await runtime.startInteractive({ id, threadId: chatId, prompt: command.prompt, modelId, directory: last.request.directory,
-            mode: thread.mode, computerId: tree.computerId, projectFolder: tree.checkout,
-            permission: thread.mode === "build" ? turnPermission(runtime.catalogModels.find(m => m.id === modelId), thread.permission) : undefined })
-        } else if ((last.state === "interrupted" || last.state === "failed") && !runtime.hasQueuedFollowUps(chatId)) {
-          // A new prompt after a stop is independent. A queued successor would be held for Resume.
-          const { modelId, mode, permission, reasoningEffort, serviceTier, agentMode, projectFolder, directory, visualReplies } = last.request
-          await runtime.startInteractive({ id, threadId: chatId, prompt: command.prompt, participantId: last.participantId,
-            computerId: last.hostId ?? "local", modelId, mode, permission, reasoningEffort, serviceTier,
-            agentMode, projectFolder, directory, visualReplies })
-        } else runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt })
+        const lastHost = last.hostId ?? "local"
+        const moved = Boolean(tree && tree.computerId !== lastHost)
+        const targetComputer = command.computerId ?? (moved && tree ? tree.computerId : lastHost)
+        if (targetComputer !== "local" && runtime.devices!.connection(targetComputer).status !== "connected") {
+          throw new AdmissionBusyError("Computer unavailable")
+        }
+        const saved = store.db.prepare("SELECT data FROM threads WHERE id=?").get(chatId)
+        const thread: SavedThread | undefined = saved ? JSON.parse(String(saved.data)) : undefined
+        const move = moved ? runtime.chatMoves().find(item => item.threadId === chatId && item.state === "done") : undefined
+        const models = runtime.catalogModels.length ? runtime.catalogModels : (await runtime.catalog()).models
+        const modelId = command.modelId ?? (moved ? move?.modelId ?? thread?.modelId : last.request.modelId)
+        if (!modelId || !modelRunsOn(modelId, targetComputer)) throw new Error("Choose a model on the selected computer.")
+        const catalogModel = models.find(item => item.id === modelId)
+        const sameAccount = targetComputer === lastHost && modelId.split("/")[0] === last.request.modelId.split("/")[0]
+        const mode = isAcpKind(catalogModel?.providerKind) ? "build" : command.mode ?? (moved ? thread?.mode : last.request.mode) ?? "build"
+        const rawPermission = command.permission ?? (moved ? thread?.permission : last.request.permission)
+        const permission = mode === "build" ? turnPermission(catalogModel, rawPermission) : undefined
+        const agentMode = isAcpKind(catalogModel?.providerKind) ? command.agentMode ?? (sameAccount ? last.request.agentMode ?? thread?.agentMode : undefined) : undefined
+        const reasoningEffort = command.reasoningEffort !== undefined
+          ? modelTurnSettings(catalogModel, { reasoningEffort: command.reasoningEffort }).reasoningEffort
+          : sameAccount ? last.request.reasoningEffort : modelTurnSettings(catalogModel, {}).reasoningEffort
+        const projectFolder = tree && tree.computerId === targetComputer ? tree.checkout
+          : targetComputer === lastHost ? last.request.projectFolder : store.threadFolder(chatId, targetComputer)
+        const override = Boolean(command.computerId || command.modelId || command.mode || command.permission || command.agentMode || command.reasoningEffort)
+        const busy = activeRun(last.state) || runtime.hasQueuedFollowUps(chatId)
+
+        if (!busy) {
+          await runtime.startInteractive({
+            id, threadId: chatId, prompt: command.prompt,
+            participantId: sameAccount && !moved ? last.participantId : undefined,
+            computerId: targetComputer, modelId, mode, permission, reasoningEffort,
+            serviceTier: sameAccount ? last.request.serviceTier : undefined,
+            agentMode, projectFolder, directory: last.request.directory,
+            visualReplies: last.request.visualReplies ?? this.context.desktop()?.visualReplies,
+          })
+        } else {
+          const settings = override || moved ? {
+            computerId: targetComputer, projectFolder, modelId, mode, permission, agentMode, reasoningEffort,
+            serviceTier: sameAccount ? last.request.serviceTier : undefined,
+          } : undefined
+          runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt, settings })
+        }
         return
       }
       case "stop": {
@@ -173,18 +205,21 @@ export class PhoneCommands {
     if (computerId !== "local" && runtime.devices!.connection(computerId).status !== "connected") throw new AdmissionBusyError("Computer unavailable")
     const desktop = this.context.desktop()
     const preferred = desktop?.defaultModel
-    const selected = project.agentDefaults?.[computerId] ?? (preferred && models.some(model =>
+    const selected = command.modelId ?? project.agentDefaults?.[computerId] ?? (preferred && models.some(model =>
       model.id === preferred && modelRunsOn(model.id, computerId)) ? preferred : undefined)
     const model = models.find(model => modelRunsOn(model.id, computerId) && (!selected || model.id === selected))
-    if (!model) throw new Error("Choose an available default model for this computer in Project settings.")
+    if (!model) throw new Error(command.modelId ? "Choose an available model on the selected computer." : "Choose an available default model for this computer in Project settings.")
     if (store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(chatId) || runtime.recordedRuns(chatId).length ||
         runtime.chatWorktree(chatId) || store.retainChild(chatId) || /^delegate-/.test(chatId)) throw new Error("Chat ID already used")
-    const mode = isAcpKind(model.providerKind) ? "build" : project.defaultMode ?? desktop?.defaultMode ?? "plan"
-    const settings = { modelId: model.id, mode, permission: mode === "build" ? turnPermission(model) : undefined }
+    const mode = isAcpKind(model.providerKind) ? "build" : command.mode ?? project.defaultMode ?? desktop?.defaultMode ?? "plan"
+    const permission = mode === "build" ? turnPermission(model, command.permission) : undefined
+    const agentMode = isAcpKind(model.providerKind) ? command.agentMode : undefined
+    const turnModel = modelTurnSettings(model, { reasoningEffort: command.reasoningEffort })
+    const settings = { modelId: model.id, mode, permission, ...(agentMode ? { agentMode } : {}), ...(turnModel.reasoningEffort ? { reasoningEffort: turnModel.reasoningEffort } : {}) }
     const thread: SavedThread = { ...settings, id: chatId, title: promptTitle(prompt, undefined, "New session"), updatedAt: Date.now(), turns: [], files: [] }
     this.editChats(chatId, { projectId, thread })
     try {
-      await runtime.startInteractive({ ...settings, ...modelTurnSettings(model, {}), id, threadId: chatId, directory: project.directory,
+      await runtime.startInteractive({ ...settings, ...turnModel, id, threadId: chatId, directory: project.directory,
         computerId, projectFolder, prompt, visualReplies: desktop?.visualReplies, worktree: project.defaultWorktree || undefined })
     } catch (error) {
       if (!runtime.recordedRuns(chatId).length && !runtime.chatWorktree(chatId)) this.editChats(chatId)
