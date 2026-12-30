@@ -5,14 +5,14 @@ import {
 import { ActionIconButton } from "@/components/ActionIconButton"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import type { SimulatorDevice, SimulatorHostCapabilities, SimulatorInputAction } from "@/shared/simulator"
-import { selectionFor, simulatorVersion, type SimulatorSelection } from "./useSimulator"
+import { selectionFor, simulatorGroups, simulatorVersion, type SimulatorSelection } from "./useSimulator"
 
 export function SimulatorToolbar({
-  selection, hosts, agentControlAllowed, updatingAgentControl, shuttingDown, controlsDisabled, inputDisabled,
+  selection, hosts, agentControlAllowed, updatingAgentControl, shuttingDown, controlsDisabled, inputDisabled, rotating,
   onBackToDevices, onSelectDevice, onAction, onRotate, onAttachScreenshot, onToggleAgentControl, onShutdown,
 }: {
   selection: SimulatorSelection
@@ -22,6 +22,7 @@ export function SimulatorToolbar({
   shuttingDown: boolean
   controlsDisabled: boolean
   inputDisabled: boolean
+  rotating: boolean
   onBackToDevices: () => void
   onSelectDevice: (device: SimulatorSelection) => void
   onAction: (action: SimulatorInputAction) => void
@@ -31,7 +32,8 @@ export function SimulatorToolbar({
   onShutdown: () => void
 }) {
   const switchId = useId()
-  const devices = hosts.filter(host => host.online && host.enabled).flatMap(host => host.devices)
+  const available = hosts.filter(host => host.online && host.enabled)
+  const devices = available.flatMap(host => host.devices)
   const current = devices.find(device => device.id === selection.deviceId && device.computerId === selection.computerId)
   const key = (device: SimulatorDevice) => `${device.computerId}:${device.platform}:${device.id}`
   const android = selection.platform === "android"
@@ -52,11 +54,17 @@ export function SimulatorToolbar({
           <SelectValue><span className="truncate">{simulatorVersion(current)}{current.computerId !== "local" && ` · ${current.computerName}`}</span></SelectValue>
         </SelectTrigger>
         <SelectContent align="start" className="max-h-80">
-          {devices.map(device => <SelectItem key={key(device)} value={key(device)} textValue={device.name}
-            disabled={device.state === "shutting-down" || device.state === "booting"}>
-            <span className="truncate">{device.name}</span>
-            <span className="text-xs text-muted-foreground">{simulatorVersion(device)}{hosts.length > 1 && ` · ${device.computerName}`}</span>
-          </SelectItem>)}
+          {available.flatMap(host => simulatorGroups(host.devices).map(({ label, devices }) => {
+            const title = available.length > 1 ? `${host.computerName} · ${label}` : label
+            return <SelectGroup key={`${host.computerId}:${label}`} aria-label={title} className="not-first:mt-1 not-first:border-t not-first:border-border/30">
+              <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">{title}</div>
+              {devices.map(device => <SelectItem key={key(device)} value={key(device)} textValue={device.name}
+                disabled={device.state === "shutting-down" || device.state === "booting"}>
+                <span className="truncate">{device.name}</span>
+                <span className="text-xs text-muted-foreground">{simulatorVersion(device)}</span>
+              </SelectItem>)}
+            </SelectGroup>
+          }))}
         </SelectContent>
       </Select> : <span className="truncate">{selection.deviceName ?? selection.deviceId}</span>}
     </div>
@@ -69,8 +77,8 @@ export function SimulatorToolbar({
         onClick={() => onAction({ kind: "button", button: android ? "back" : "shake" })}>
         <Icon icon={android ? ArrowLeft01Icon : PhoneShakeIcon} />
       </IconButton>
-      <IconButton label="Rotate" title="Rotate" disabled={inputDisabled} onClick={onRotate}>
-        <Icon icon={RotateRightIcon} />
+      <IconButton label="Rotate" title="Rotate" disabled={inputDisabled || rotating} onClick={onRotate}>
+        {rotating ? <Spinner className="size-4" /> : <Icon icon={RotateRightIcon} />}
       </IconButton>
       {onAttachScreenshot && !controlsDisabled && <ActionIconButton icon={Camera01Icon} label="Attach screenshot to chat"
         done="Screenshot attached" failed="Could not attach screenshot" action={onAttachScreenshot} />}

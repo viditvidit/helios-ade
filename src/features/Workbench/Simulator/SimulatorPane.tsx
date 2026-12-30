@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from "react"
-import type { KeyboardEvent, PointerEvent } from "react"
+import { useCallback, useEffect, useState } from "react"
+import type { KeyboardEvent } from "react"
 import {
   Alert02Icon,
-  Cancel01Icon,
   StopIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Spinner } from "@/components/ui/spinner"
@@ -17,6 +15,7 @@ import type {
   SimulatorClient,
   SimulatorPlatform,
 } from "@/shared/simulator"
+import { simulatorGestures } from "./simulatorGestures"
 import { SimulatorDevicePicker } from "./SimulatorDevicePicker"
 import { SimulatorToolbar } from "./SimulatorToolbar"
 import { useSimulator, type SimulatorSelection } from "./useSimulator"
@@ -34,21 +33,7 @@ export type SimulatorPaneProps = {
 const KEY_MAP = new Set(["Backspace", "Enter", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const)
 type SpecialKey = "Backspace" | "Enter" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"
 
-const SWIPE_THRESHOLD_PX = 10
 const RIPPLE_DURATION_MS = 900
-
-function clamp01(value: number) {
-  return Math.min(1, Math.max(0, value))
-}
-
-function normalizedPoint(element: HTMLElement, clientX: number, clientY: number) {
-  const rect = element.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 }
-  return {
-    x: clamp01((clientX - rect.left) / rect.width),
-    y: clamp01((clientY - rect.top) / rect.height),
-  }
-}
 
 export function SimulatorPane({
   visible,
@@ -60,15 +45,6 @@ export function SimulatorPane({
   attachScreenshot,
 }: SimulatorPaneProps) {
   const sim = useSimulator({ visible, threadId, client, selection, binding, onSelect })
-  const imgRef = useRef<HTMLImageElement>(null)
-  const dragRef = useRef<{
-    pointerId: number
-    startClientX: number
-    startClientY: number
-    startX: number
-    startY: number
-  } | null>(null)
-  const [dismissedHelperHosts, setDismissedHelperHosts] = useState<Record<string, boolean>>({})
   const [activeMarker, setActiveMarker] = useState<SimulatorActionMarker>()
 
   const bindingForDevice = sim.effectiveBinding?.computerId === selection?.computerId &&
@@ -81,6 +57,18 @@ export function SimulatorPane({
     const timer = window.setTimeout(() => setActiveMarker(undefined), remaining)
     return () => window.clearTimeout(timer)
   }, [lastAction])
+
+  const inputBlocked = Boolean(sim.stream?.inputBlocked ?? sim.selectedDevice?.inputBlocked)
+  const controlsDisabled = sim.streamPhase !== "ready" || sim.shuttingDown
+  const platform = selection?.platform
+  const inputDisabled = controlsDisabled || inputBlocked || (platform === "ios" && !sim.input)
+  const rotation = sim.screen?.rotation ?? 0
+  const displaySize = Math.abs(rotation) === 90 ? "block h-auto w-auto max-h-[100cqw] max-w-[100cqh]" : "block h-auto w-auto max-h-[100cqh] max-w-[100cqw]"
+  const gestures = useCallback((element: HTMLDivElement | null) => {
+    if (element && platform && !inputDisabled) {
+      return simulatorGestures(element, platform, rotation, Boolean(sim.input), sim.sendInput)
+    }
+  }, [inputDisabled, platform, rotation, sim.input, sim.sendInput])
 
   const disconnectedHost = selection && sim.selectedHost && !sim.selectedHost.online ? sim.selectedHost : undefined
   if (!client || !selection || disconnectedHost) {
@@ -99,50 +87,8 @@ export function SimulatorPane({
     )
   }
 
-  const host = sim.selectedHost
-  const inputBlocked = Boolean(sim.stream?.inputBlocked || sim.selectedDevice?.inputBlocked)
-  const showHelperBanner = Boolean(
-    host &&
-    host.computerId === "local" && host.online &&
-    host.enabled &&
-    !host.tools.deviceHub.installed && !inputBlocked && sim.streamPhase === "ready" &&
-    !dismissedHelperHosts[host.computerId],
-  )
-  const installingHelper = Boolean(host && (sim.installingHostId === host.computerId || host.tools.deviceHub.installing))
   const agentDriving = Boolean(bindingForDevice?.agentDriving)
   const agentControlAllowed = Boolean(bindingForDevice?.agentControlAllowed)
-  const controlsDisabled = sim.streamPhase !== "ready" || sim.shuttingDown
-  const needsInputHelper = selection.platform === "ios" && !sim.stream?.helperRunning
-  const inputDisabled = Boolean(controlsDisabled || inputBlocked || needsInputHelper)
-
-  function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || inputDisabled) return
-    const surface = imgRef.current ?? event.currentTarget
-    const point = normalizedPoint(surface, event.clientX, event.clientY)
-    event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startX: point.x,
-      startY: point.y,
-    }
-  }
-
-  function handlePointerUp(event: PointerEvent<HTMLDivElement>) {
-    const start = dragRef.current
-    dragRef.current = null
-    if (!start || start.pointerId !== event.pointerId || inputDisabled) return
-    const surface = imgRef.current ?? event.currentTarget
-    const end = normalizedPoint(surface, event.clientX, event.clientY)
-    const distance = Math.hypot(event.clientX - start.startClientX, event.clientY - start.startClientY)
-    if (distance > SWIPE_THRESHOLD_PX) {
-      void sim.sendInput({ kind: "swipe", x: start.startX, y: start.startY, endX: end.x, endY: end.y })
-    } else {
-      void sim.sendInput({ kind: "tap", x: end.x, y: end.y })
-    }
-  }
-
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (inputDisabled || event.key === "Tab" || event.metaKey || event.ctrlKey || event.altKey) return
     if (KEY_MAP.has(event.key as SpecialKey)) {
@@ -177,7 +123,8 @@ export function SimulatorPane({
         onBackToDevices={() => void sim.selectDevice()}
         onSelectDevice={device => void sim.selectDevice(device)}
         onAction={action => void sim.sendInput(action)}
-        onRotate={() => void sim.rotate()}
+        rotating={sim.rotating}
+        onRotate={sim.rotate}
         onAttachScreenshot={handleAttachScreenshot}
         onToggleAgentControl={allowed => void sim.setAgentControl(allowed)}
         onShutdown={() => void sim.shutdown()}
@@ -244,23 +191,14 @@ export function SimulatorPane({
           </Alert>
         )}
 
-        {showHelperBanner && host && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/30 bg-(--settings-surface) py-1 pe-1 ps-3 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
-              {host.tools.deviceHub.error || (needsInputHelper
-                ? "View only. Add touch and keyboard input."
-                : "Get smoother video with the streaming helper.")}
-            </span>
-            <Button type="button" variant="outline" size="xs" disabled={installingHelper}
-              onClick={() => void sim.installDeviceHub(host.computerId)}>
-              {installingHelper && <Spinner className="size-3" />}
-              {installingHelper ? "Installing…" : "Install helper"}
-            </Button>
-            <IconButton label="Dismiss helper suggestion" title="Dismiss" size="icon-xs"
-              onClick={() => setDismissedHelperHosts(current => ({ ...current, [host.computerId]: true }))}>
-              <Icon icon={Cancel01Icon} />
-            </IconButton>
-          </div>
+        {sim.inputDisconnected && (
+          <Alert variant="warning" className="items-center py-2">
+            <Icon icon={Alert02Icon} size={15} />
+            <div className="col-start-2 flex items-center justify-between gap-2">
+              <AlertDescription>Simulator input disconnected.</AlertDescription>
+              <Button type="button" variant="outline" size="xs" onClick={sim.retryStream}>Reconnect</Button>
+            </div>
+          </Alert>
         )}
 
         {(sim.actionError || sim.stream?.helperError) && (
@@ -268,9 +206,11 @@ export function SimulatorPane({
             <Icon icon={Alert02Icon} size={15} />
             <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
               <AlertDescription>{sim.actionError || sim.stream?.helperError}</AlertDescription>
-              <Button type="button" variant="ghost" size="xs" onClick={sim.clearActionError}>
-                Dismiss
-              </Button>
+              {sim.actionError ? (
+                <Button type="button" variant="ghost" size="xs" onClick={sim.clearActionError}>Dismiss</Button>
+              ) : (
+                <Button type="button" variant="outline" size="xs" onClick={sim.retryStream}>Retry</Button>
+              )}
             </div>
           </Alert>
         )}
@@ -289,33 +229,35 @@ export function SimulatorPane({
               <Button type="button" variant="outline" size="sm" onClick={() => onSelect(undefined)}>Devices</Button>
             </div>
           </div>
-        ) : sim.streamPhase === "booting" || sim.streamPhase === "connecting" || !sim.activeImageSrc ? (
+        ) : sim.streamPhase === "booting" || sim.streamPhase === "connecting" || (!sim.videoUrl && !sim.activeImageSrc) ? (
           <div role="status" className="flex flex-col items-center gap-2 text-[13px] text-muted-foreground">
             <Spinner className="size-5" />
             <span>
-              {sim.streamPhase === "booting" ? "Starting simulator…" : sim.streamPhase === "connecting" ? "Connecting…" : "Waiting for a frame…"}
+              {sim.streamPhase === "booting" ? "Starting simulator…" : sim.streamPhase === "connecting" ? "Preparing simulator…" : "Waiting for a frame…"}
             </span>
           </div>
         ) : (
           <div
             role={inputDisabled ? "group" : "application"}
             tabIndex={inputDisabled ? undefined : 0}
-            aria-label={`${selection.deviceName ?? selection.deviceId} simulator screen. ${inputDisabled ? "View only." : "Click to tap, drag to swipe, or type when focused."}`}
-            onPointerDown={handlePointerDown}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={() => { dragRef.current = null }}
-            onLostPointerCapture={() => { dragRef.current = null }}
+            aria-label={`${selection.deviceName ?? selection.deviceId} simulator screen. ${inputDisabled ? "View only." : "Click to tap, scroll, drag to swipe, or type when focused."}`}
+            ref={gestures}
             onKeyDown={handleKeyDown}
-            className="relative flex items-center justify-center overflow-hidden rounded-[min(8cqw,5cqh)] bg-muted shadow-md ring-1 ring-border/30 select-none outline-none focus-visible:ring-2 focus-visible:ring-ring [&[role=application]]:cursor-pointer [&[role=application]]:touch-none"
+            style={{ transform: `rotate(${rotation}deg)` }}
+            className={`relative shrink-0 overflow-hidden select-none outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&[role=application]]:cursor-pointer [&[role=application]]:touch-none ${/ipad|tablet/i.test(selection.deviceName ?? "") ? "rounded-[min(3cqw,3cqh)]" : "rounded-[min(8cqw,5cqh)]"}`}
           >
-            <img
-              ref={imgRef}
-              src={sim.activeImageSrc}
-              alt={`${selection.deviceName ?? selection.deviceId} display`}
-              draggable={false}
-              onError={sim.useMjpeg ? sim.markMjpegFailed : undefined}
-              className="block h-auto w-auto max-h-[calc(100cqh-24px)] max-w-[calc(100cqw-24px)] object-contain"
-            />
+            {sim.videoUrl ? (
+              <canvas ref={sim.canvasRef} width={0} height={0} className={displaySize} role="img" aria-label={`${selection.deviceName ?? selection.deviceId} display`} />
+            ) : (
+              <img
+                ref={sim.imgRef}
+                src={sim.activeImageSrc}
+                alt={`${selection.deviceName ?? selection.deviceId} display`}
+                draggable={false}
+                onError={sim.useMjpeg ? sim.markMjpegFailed : undefined}
+                className={displaySize}
+              />
+            )}
 
             {activeMarker && (
               <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -353,14 +295,14 @@ export function SimulatorPane({
                     <span className="block size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-(--running) shadow-sm" />
                   </span>
                 ) : null}
-                {activeMarker.label && (
-                  <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background/90 px-2.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm">
-                    {activeMarker.label}
-                  </span>
-                )}
               </div>
             )}
           </div>
+        )}
+        {activeMarker?.label && (
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-5 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-background/90 px-2.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm">
+            {activeMarker.label}
+          </span>
         )}
       </div>
     </div>

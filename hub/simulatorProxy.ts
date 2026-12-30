@@ -1,7 +1,8 @@
 import { once } from "node:events"
 import { randomBytes } from "node:crypto"
 import { request as httpRequest, type ServerResponse } from "node:http"
-import type { SimulatorInputAction } from "../src/shared/simulator.ts"
+import type { WebSocketPeer } from "./webSocket.ts"
+import { openAndroidSocket } from "./simulatorInput.ts"
 
 export type StreamTicket = {
   id: string
@@ -12,6 +13,8 @@ export type StreamTicket = {
   createdAt: number
   expiresAt: number
   connection?: ServerResponse
+  inputAllowed?: boolean
+  input?: WebSocketPeer
 }
 
 const TICKET_TTL_MS = 30 * 60_000
@@ -44,7 +47,9 @@ export class StreamTicketStore {
   }
 
   revoke(id: string) {
-    this.tickets.get(id)?.connection?.destroy()
+    const ticket = this.tickets.get(id)
+    ticket?.connection?.destroy()
+    ticket?.input?.close()
     this.tickets.delete(id)
   }
 
@@ -76,11 +81,12 @@ export type DeviceHubEndpoint = {
 const simPath = "/vendor/serve-sim"
 
 // Derive the only upstream resource from the ticket. No caller-supplied helper paths.
-export function proxyVideo(endpoint: DeviceHubEndpoint, ticket: StreamTicket, response: ServerResponse) {
+export function proxyVideo(endpoint: DeviceHubEndpoint, ticket: StreamTicket, response: ServerResponse, h264: boolean) {
   ticket.connection?.destroy()
   ticket.connection = response
   response.once("close", () => { if (ticket.connection === response) ticket.connection = undefined })
   if (ticket.platform === "android") {
+    if (h264) return androidH264(endpoint, ticket, response)
     void androidVideo(endpoint, ticket, response).catch(() => {
       if (!response.headersSent) response.writeHead(502).end()
       else response.destroy()
@@ -89,11 +95,11 @@ export function proxyVideo(endpoint: DeviceHubEndpoint, ticket: StreamTicket, re
   }
   const upstream = httpRequest({
     host: "127.0.0.1", port: endpoint.port,
-    path: simPath + "/helper/" + encodeURIComponent(ticket.deviceId) + "/stream.mjpeg",
+    path: simPath + "/helper/" + encodeURIComponent(ticket.deviceId) + (h264 ? "/stream.avcc" : "/stream.mjpeg"),
     headers: { authorization: "Bearer " + endpoint.token },
   }, stream => {
     const type = stream.headers["content-type"]
-    if (stream.statusCode !== 200 || !type?.startsWith("multipart/x-mixed-replace")) {
+    if (stream.statusCode !== 200 || !type?.startsWith(h264 ? "application/octet-stream" : "multipart/x-mixed-replace")) {
       stream.destroy()
       response.writeHead(502).end()
       return
@@ -108,6 +114,26 @@ export function proxyVideo(endpoint: DeviceHubEndpoint, ticket: StreamTicket, re
   })
   response.on("close", () => upstream.destroy())
   upstream.end()
+}
+
+function androidH264(endpoint: DeviceHubEndpoint, ticket: StreamTicket, response: ServerResponse) {
+  const socket = openAndroidSocket(endpoint, ticket.deviceId, true)
+  response.once("close", () => socket.close())
+  socket.onclose = socket.onerror = () => response.destroy()
+  socket.onmessage = event => {
+    // The emulator announces a changed display size in text before its next keyframe.
+    if (typeof event.data === "string") return
+    if (!(event.data instanceof ArrayBuffer) || response.writableLength > 2 * 1024 * 1024) return response.destroy()
+    const bytes = Buffer.from(event.data)
+    const header = bytes[4] === 1 ? 16 : bytes[4] === 2 ? 24 : 0
+    if (!header || bytes.length <= header || bytes.readUInt32BE() !== 0x53454d55) return response.destroy()
+    // Replace SEMU metadata with the iOS length and frame tag, keeping the Annex B payload in place.
+    const packet = bytes.subarray(header - 5)
+    packet.writeUInt32BE(packet.length - 4)
+    packet[4] = bytes[5] & 1 ? 2 : 3
+    if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" })
+    response.write(packet)
+  }
 }
 
 // serve-emu exposes JPEG captures, not serve-sim's multipart endpoint.
@@ -131,74 +157,4 @@ async function androidVideo(endpoint: DeviceHubEndpoint, ticket: StreamTicket, r
     await new Promise(resolve => setTimeout(resolve, 80))
   }
   response.end()
-}
-
-export async function startIosPreview(endpoint: DeviceHubEndpoint, udid: string) {
-  const response = await fetch(`http://127.0.0.1:${endpoint.port}${simPath}/grid/api/start`, {
-    method: "POST", headers: { Authorization: "Bearer " + endpoint.token, "Content-Type": "application/json" },
-    body: JSON.stringify({ udid }), signal: AbortSignal.timeout(20_000),
-  })
-  const status = await response.json() as { ok?: boolean; error?: string }
-  if (!response.ok || status.ok === false) throw new Error(status.error || "Could not start iOS preview.")
-}
-
-// The pinned serve-sim backend uses one binary opcode followed by a JSON HID event.
-export async function iosInput(endpoint: DeviceHubEndpoint, id: string, action: SimulatorInputAction) {
-  const socket = new WebSocket(`ws://127.0.0.1:${endpoint.port}${simPath}/helper/ws?device=${encodeURIComponent(id)}`, "serve-sim.token." + endpoint.token)
-  socket.binaryType = "arraybuffer"
-  const send = (code: number, event: object) => socket.send(Buffer.concat([Buffer.from([code]), Buffer.from(JSON.stringify(event))]))
-  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Simulator input timed out.")), 10_000)
-      socket.onmessage = event => {
-        if (new Uint8Array(event.data)[0] === 131) { clearTimeout(timer); resolve() }
-      }
-      socket.onerror = socket.onclose = () => { clearTimeout(timer); reject(new Error("Simulator input unavailable. Reconnect the preview.")) }
-    })
-    if (action.kind === "tap" || action.kind === "swipe") {
-      const { x, y } = action
-      const swipe = action.kind === "swipe"
-      const endX = swipe ? action.endX : x, endY = swipe ? action.endY : y
-      if (![x,y,endX,endY].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) throw new Error("Invalid touch coordinates.")
-      send(3, { type: "begin", x, y })
-      if (swipe) {
-        const duration = Math.min(5000, Math.max(40, action.durationMs ?? 250))
-        const steps = Math.ceil(duration / 16)
-        for (let step = 1; step <= steps; step++) {
-          await pause(duration / steps)
-          send(3, { type: "move", x: x + (endX - x) * step / steps, y: y + (endY - y) * step / steps })
-        }
-      } else await pause(40)
-      send(3, { type: "end", x: endX, y: endY })
-    } else if (action.kind === "rotate") {
-      send(7, { orientation: action.orientation.replace("-", "_") })
-    } else if (action.kind === "button") {
-      if (action.button !== "home" && action.button !== "lock") throw new Error("Unsupported iOS button.")
-      send(4, action.button === "home" ? { button: "home" } : { button: "power", page: 12, usage: 48 })
-    } else {
-      const events = action.kind === "key" ? [{ usage: { Enter: 40, Escape: 41, Backspace: 42, Tab: 43, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82 }[action.key], shift: false }] : Array.from(action.text, characterKey)
-      for (const { usage, shift } of events) {
-        if (!usage) throw new Error("Unsupported simulator key.")
-        if (shift) send(6, { type: "down", usage: 225 })
-        send(6, { type: "down", usage })
-        await pause(5)
-        send(6, { type: "up", usage })
-        if (shift) send(6, { type: "up", usage: 225 })
-      }
-    }
-    await pause(40)
-    if (socket.readyState !== WebSocket.OPEN) throw new Error("Simulator input disconnected.")
-  } finally {
-    socket.close()
-  }
-}
-
-function characterKey(char: string) {
-  const plain = "abcdefghijklmnopqrstuvwxyz1234567890\n\0\0\t -=[]\\\0;'`,./"
-  const shifted = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()     _+{}| :"~<>?'
-  const index = plain.indexOf(char)
-  const key = index < 0 ? shifted.indexOf(char) : index
-  if (key < 0 || char === "\0") throw new Error("Simulator typing supports US keyboard characters only.")
-  return { usage: key + 4, shift: index < 0 }
 }

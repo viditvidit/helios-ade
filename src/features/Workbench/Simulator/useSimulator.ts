@@ -5,9 +5,13 @@ import type {
   SimulatorDevice,
   SimulatorHostCapabilities,
   SimulatorInputAction,
+  SimulatorInputConnection,
   SimulatorPlatform,
+  SimulatorScreen,
   SimulatorStreamInfo,
+  SimulatorGesture,
 } from "@/shared/simulator"
+import { playSimulatorVideo } from "./simulatorVideo"
 
 export type SimulatorSelection = {
   computerId: string
@@ -21,6 +25,25 @@ const FRAME_POLL_INTERVAL_MS = 500
 export function simulatorVersion({ platform, osVersion }: SimulatorDevice) {
   if (osVersion && !/^\d/.test(osVersion)) return osVersion
   return [platform === "ios" ? "iOS" : "Android", osVersion].filter(Boolean).join(" ")
+}
+
+export function simulatorGroups(devices: SimulatorDevice[]) {
+  const groups = new Map<string, SimulatorDevice[]>([["Running", []], ["iPhone", []], ["iPad", []], ["Android", []]])
+  for (const device of devices) {
+    const label = device.state === "booted" || device.state === "shutting-down" ? "Running"
+      : device.platform === "android" ? "Android"
+      : device.name.startsWith("iPhone") ? "iPhone"
+      : device.name.startsWith("iPad") ? "iPad"
+      : simulatorVersion(device).split(" ")[0]
+    const group = groups.get(label)
+    if (group) group.push(device)
+    else groups.set(label, [device])
+  }
+  return [...groups].filter(([, devices]) => devices.length).map(([label, devices]) => ({
+    label,
+    devices: devices.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+      simulatorVersion(b).localeCompare(simulatorVersion(a), undefined, { numeric: true })),
+  }))
 }
 
 export function selectionFor(device: SimulatorDevice): SimulatorSelection {
@@ -48,6 +71,23 @@ function patchDevice(hosts: SimulatorHostCapabilities[], computerId: string, dev
     : { ...host, devices: host.devices.map(device => device.id === deviceId ? update(device) : device) })
 }
 
+function matchesShutdown(device: SimulatorSelection, pending: SimulatorSelection) {
+  if (device.computerId !== pending.computerId || device.platform !== pending.platform) return false
+  if (device.deviceId === pending.deviceId) return true
+  // Android replaces the emulator serial with its virtual device name when it stops.
+  return device.platform === "android" && device.deviceId.startsWith("avd:") &&
+    device.deviceId.slice(4).replaceAll("_", " ") === pending.deviceName?.replaceAll("_", " ")
+}
+
+function applyPendingShutdowns(hosts: SimulatorHostCapabilities[], pending: SimulatorSelection[]) {
+  if (!pending.length) return hosts
+  return hosts.map(host => ({
+    ...host,
+    devices: host.devices.map(device => pending.some(item => matchesShutdown(selectionFor(device), item))
+      ? { ...device, state: "shutting-down" as const } : device),
+  }))
+}
+
 export function useSimulator({
   visible,
   threadId,
@@ -67,7 +107,6 @@ export function useSimulator({
   const [hostsLoading, setHostsLoading] = useState(false)
   const [hostsError, setHostsError] = useState<string>()
   const [enablingHostId, setEnablingHostId] = useState<string>()
-  const [installingHostId, setInstallingHostId] = useState<string>()
   const [bootingDeviceKey, setBootingDeviceKey] = useState<string>()
   const [stream, setStream] = useState<SimulatorStreamInfo>()
   const [streamPhase, setStreamPhase] = useState<"idle" | "booting" | "connecting" | "ready" | "error">("idle")
@@ -77,17 +116,41 @@ export function useSimulator({
   const [frameSrc, setFrameSrc] = useState<string>()
   const [documentHidden, setDocumentHidden] = useState(() => typeof document !== "undefined" && document.hidden)
   const [streamRetry, setStreamRetry] = useState(0)
-  const [orientation, setOrientation] = useState<"portrait" | "landscape-left">("portrait")
-  const [shuttingDown, setShuttingDown] = useState(false)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [failedVideo, setFailedVideo] = useState<string>()
+  const [input, setInput] = useState<SimulatorInputConnection>()
+  const [screen, setScreen] = useState<SimulatorScreen>()
+  const [inputDisconnected, setInputDisconnected] = useState(false)
+  const [rotateToLandscape, setRotateToLandscape] = useState<boolean>()
+  const [pendingShutdowns, setPendingShutdowns] = useState<SimulatorSelection[]>([])
+  const [shutdownError, setShutdownError] = useState<string>()
   const [repairing, setRepairing] = useState(false)
   const [updatingAgentControl, setUpdatingAgentControl] = useState(false)
   const [takingControl, setTakingControl] = useState(false)
   const [userTookControl, setUserTookControl] = useState(false)
   const [localBinding, setLocalBinding] = useState<SimulatorChatBinding>()
 
-  const hostsRef = useRef(hosts)
-  hostsRef.current = hosts
+  const visibleHosts = useMemo(() => applyPendingShutdowns(hosts, pendingShutdowns), [hosts, pendingShutdowns])
+  const hostsRef = useRef(visibleHosts)
+  hostsRef.current = visibleHosts
+  const clientRef = useRef(client)
+  const refreshRequestIdRef = useRef(0)
+  const refreshing = useRef(false)
+  const selectionOpRef = useRef(0)
   const selectionKey = selection ? `${selection.computerId}:${selection.platform}:${selection.deviceId}` : ""
+  const shuttingDown = Boolean(selection && pendingShutdowns.some(item => matchesShutdown(selection, item)))
+
+  useEffect(() => {
+    clientRef.current = client
+    setPendingShutdowns([])
+    return () => { clientRef.current = undefined }
+  }, [client])
+
+  useEffect(() => {
+    setBootingDeviceKey(undefined)
+    return () => { selectionOpRef.current++ }
+  }, [client, threadId, selectionKey])
 
   useEffect(() => {
     setLocalBinding(undefined)
@@ -106,17 +169,29 @@ export function useSimulator({
     return () => document.removeEventListener("visibilitychange", onVisibility)
   }, [])
 
-  const refreshHosts = useCallback(async () => {
-    if (!client) return
+  const refreshHosts = useCallback(async (background = false) => {
+    if (!client) return false
+    const requestId = ++refreshRequestIdRef.current
+    const current = () => clientRef.current === client && requestId === refreshRequestIdRef.current
+    refreshing.current = true
     setHostsLoading(true)
-    setHostsError(undefined)
+    if (!background) {
+      setHostsError(undefined)
+      setShutdownError(undefined)
+    }
     try {
       const next = await client.list()
+      if (!current()) return false
       setHosts(next)
+      return true
     } catch (error) {
-      setHostsError(errorMessage(error, "Could not load simulators."))
+      if (current()) setHostsError(errorMessage(error, "Could not load simulators."))
+      return false
     } finally {
-      setHostsLoading(false)
+      if (current()) {
+        refreshing.current = false
+        setHostsLoading(false)
+      }
     }
   }, [client])
 
@@ -126,8 +201,8 @@ export function useSimulator({
   }, [visible, client, refreshHosts])
 
   const selectedHost = useMemo(
-    () => selection ? hosts.find(host => host.computerId === selection.computerId) : undefined,
-    [hosts, selection],
+    () => selection ? visibleHosts.find(host => host.computerId === selection.computerId) : undefined,
+    [visibleHosts, selection],
   )
   const selectedDevice = useMemo(
     () => selectedHost && selection ? selectedHost.devices.find(device => device.id === selection.deviceId) : undefined,
@@ -138,7 +213,11 @@ export function useSimulator({
 
   // Open stream when a device is selected (booting first if needed), and close it on unmount/switch without powering off.
   useEffect(() => {
-    if (!client || !selection || hostOffline || !visible || documentHidden) {
+    setInput(undefined)
+    setScreen(undefined)
+    setInputDisconnected(false)
+    setRotateToLandscape(undefined)
+    if (!client || !selection || shuttingDown || hostOffline || !visible || documentHidden) {
       setStream(undefined)
       setStreamPhase("idle")
       setStreamError(undefined)
@@ -148,6 +227,7 @@ export function useSimulator({
     }
 
     let cancelled = false
+    let connection: SimulatorInputConnection | undefined
     let ticketId: string | undefined
     let renew: number | undefined
     const { computerId, deviceId, platform } = selection
@@ -156,7 +236,6 @@ export function useSimulator({
     setActionError(undefined)
     setFrameSrc(undefined)
     setMjpegFailed(false)
-    setOrientation("portrait")
 
     const start = async () => {
       const known = hostsRef.current
@@ -185,6 +264,16 @@ export function useSimulator({
           return
         }
         ticketId = opened.ticketId
+        if (opened.helperRunning && !opened.inputBlocked) {
+          connection = client.connectInput(ticketId, config => {
+            setScreen(config)
+            setInput(connection)
+          }, setActionError, () => {
+            setInput(undefined)
+            setInputDisconnected(platform === "ios")
+            setRotateToLandscape(undefined)
+          })
+        }
         // Continuous video makes no further HTTP requests to refresh the ticket.
         renew = window.setTimeout(() => setStreamRetry(count => count + 1), 25 * 60_000)
         setStream(opened)
@@ -200,12 +289,17 @@ export function useSimulator({
     return () => {
       cancelled = true
       window.clearTimeout(renew)
+      connection?.close()
       if (ticketId) void client.closeStream(ticketId).catch(() => {})
     }
-  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, hostOffline, visible, documentHidden])
+  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, shuttingDown, hostOffline, visible, documentHidden])
 
-  const useMjpeg = Boolean(stream?.helperRunning && stream.mjpegUrl && !mjpegFailed)
-  const shouldPollFrames = Boolean(visible && !documentHidden && stream?.frameUrl && !useMjpeg && streamPhase === "ready")
+  const videoUrl = typeof VideoDecoder === "function" && stream?.h264Url !== failedVideo ? stream?.h264Url : undefined
+  useEffect(() => {
+    if (videoUrl && canvasRef.current) return playSimulatorVideo(canvasRef.current, videoUrl, () => setFailedVideo(videoUrl))
+  }, [videoUrl])
+  const useMjpeg = Boolean(!videoUrl && stream?.mjpegUrl && !mjpegFailed)
+  const shouldPollFrames = Boolean(visible && !documentHidden && stream?.frameUrl && !videoUrl && !useMjpeg && streamPhase === "ready")
 
   // WebKit-safe PNG polling: preload each frame offscreen before swapping to avoid blank flashes.
   useEffect(() => {
@@ -258,84 +352,122 @@ export function useSimulator({
     }
   }, [client])
 
-  const installDeviceHub = useCallback(async (computerId: string) => {
-    if (!client) return
-    setInstallingHostId(computerId)
-    setActionError(undefined)
-    try {
-      const updated = await client.installTools(computerId, "expo-device-hub")
-      setHosts(current => patchHost(current, updated))
-      // Re-open the stream so the pane upgrades to MJPEG once the helper is installed.
-      if (selection?.computerId === computerId) setStreamRetry(count => count + 1)
-    } catch (error) {
-      setActionError(errorMessage(error, "Could not install live stream helper."))
-    } finally {
-      setInstallingHostId(undefined)
+  const selectDevice = useCallback(async (target?: SimulatorSelection, boot?: SimulatorDevice) => {
+    if (!client || (target && pendingShutdowns.some(item => matchesShutdown(target, item)))) return
+    let next = target
+    const op = ++selectionOpRef.current
+    if (boot) {
+      setBootingDeviceKey(`${boot.computerId}:${boot.id}`)
+      setHostsError(undefined)
     }
-  }, [client, selection?.computerId])
-
-  const selectDevice = useCallback(async (next?: SimulatorSelection) => {
-    if (!client) return
+    setShutdownError(undefined)
     try {
+      if (boot && boot.state !== "booted") {
+        const booted = await client.boot(boot.computerId, boot.id, boot.platform)
+        if (op !== selectionOpRef.current) return
+        setHosts(current => patchDevice(current, boot.computerId, boot.id, () => booted))
+        next = selectionFor(booted)
+      }
       if (next) await client.setAgentControl(threadId, false, next)
       else if (effectiveBinding) await client.takeControl(threadId)
+      if (op !== selectionOpRef.current) return
       setLocalBinding(undefined)
       onSelect(next)
     } catch (error) {
-      setActionError(errorMessage(error, "Could not change simulator."))
-    }
-  }, [client, effectiveBinding, threadId, onSelect])
-
-  const bootAndOpen = useCallback(async (device: SimulatorDevice) => {
-    if (!client) return
-    const key = `${device.computerId}:${device.id}`
-    setBootingDeviceKey(key)
-    setHostsError(undefined)
-    try {
-      const booted = device.state === "booted"
-        ? device
-        : await client.boot(device.computerId, device.id, device.platform)
-      setHosts(current => patchDevice(current, device.computerId, device.id, () => booted))
-      await client.setAgentControl(threadId, false, selectionFor(booted))
-      onSelect(selectionFor(booted))
-    } catch (error) {
-      setHostsError(errorMessage(error, `Could not boot ${device.name}.`))
+      if (op !== selectionOpRef.current) return
+      if (boot) setHostsError(errorMessage(error, `Could not open ${boot.name}.`))
+      else setActionError(errorMessage(error, "Could not change simulator."))
     } finally {
-      setBootingDeviceKey(undefined)
+      if (boot && op === selectionOpRef.current) setBootingDeviceKey(undefined)
     }
-  }, [client, onSelect, threadId])
+  }, [client, pendingShutdowns, effectiveBinding, threadId, onSelect])
 
   const shutdown = useCallback(async () => {
-    if (!client || !selection) return
-    setShuttingDown(true)
-    setActionError(undefined)
-    try {
-      await client.shutdown(selection.computerId, selection.deviceId, selection.platform)
-      setHosts(current => patchDevice(current, selection.computerId, selection.deviceId, device => ({ ...device, state: "shutdown" })))
-      onSelect(undefined)
-      if (selection.platform === "android") void refreshHosts()
-    } catch (error) {
-      setActionError(errorMessage(error, "Could not power off simulator."))
-    } finally {
-      setShuttingDown(false)
-    }
-  }, [client, selection, onSelect, refreshHosts])
+    if (!client || !selection || shuttingDown) return
+    const target = { ...selection, deviceName: selection.deviceName ?? selectedDevice?.name }
+    selectionOpRef.current++
+    setPendingShutdowns(current => [...current, target])
+    setShutdownError(undefined)
+    setHostsError(undefined)
+    setLocalBinding(undefined)
+    onSelect(undefined)
 
-  const sendInput = useCallback(async (action: SimulatorInputAction) => {
-    if (!client || !selection) return
-    setActionError(undefined)
     try {
-      await client.sendInput(selection.computerId, selection.deviceId, selection.platform, action)
+      await client.shutdown(target.computerId, target.deviceId, target.platform)
+      if (clientRef.current !== client) return
+      if (target.platform === "android") {
+        // Refresh the serial-to-AVD mapping. Remove the defunct serial if discovery fails.
+        if (!await refreshHosts(true) && clientRef.current === client) {
+          setHosts(current => current.map(host => host.computerId !== target.computerId ? host
+            : { ...host, devices: host.devices.filter(device => device.id !== target.deviceId) }))
+        }
+      } else {
+        setHosts(current => patchDevice(current, target.computerId, target.deviceId, device => ({ ...device, state: "shutdown" })))
+        if (refreshing.current) void refreshHosts(true)
+      }
     } catch (error) {
+      if (clientRef.current !== client) return
+      setShutdownError(`Could not power off ${target.deviceName ?? target.deviceId}. ${errorMessage(error, "Refresh to check its state.")}`)
+      void refreshHosts(true)
+    } finally {
+      setPendingShutdowns(current => current.filter(item => item !== target))
+    }
+  }, [client, selection, selectedDevice?.name, shuttingDown, onSelect, refreshHosts])
+
+  const { computerId, deviceId, platform } = selection ?? {}
+  const sendInput = useCallback(async (action: SimulatorInputAction | SimulatorGesture) => {
+    if (!client || !computerId || !deviceId || !platform) return
+    try {
+      if (action.kind === "touch" || action.kind === "scroll") {
+        input?.send(action)
+        return
+      }
+      setActionError(undefined)
+      if (platform === "android" && input && (action.kind === "key" || action.kind === "button" || action.kind === "type")) {
+        input.send(action)
+        return
+      }
+      if (platform === "ios" && !(action.kind === "button" && action.button === "shake")) {
+        if (!input) throw new Error("Simulator input disconnected.")
+        input.send(action)
+        return
+      }
+      await client.sendInput(computerId, deviceId, platform, action)
+    } catch (error) {
+      if (action.kind === "rotate") setRotateToLandscape(undefined)
       setActionError(errorMessage(error, "Input failed."))
     }
-  }, [client, selection])
+  }, [client, computerId, deviceId, platform, input])
 
-  const rotate = useCallback(async () => {
-    const next = orientation === "portrait" ? "landscape-left" : "portrait"
-    setOrientation(next)
-    await sendInput({ kind: "rotate", orientation: next })
-  }, [orientation, sendInput])
+  function rotate() {
+    const image = canvasRef.current ?? imgRef.current
+    if (!screen && !image?.clientWidth) return
+    const landscape = !(screen?.landscape ?? (image && image.clientWidth > image.clientHeight))
+    setRotateToLandscape(landscape)
+    void sendInput({ kind: "rotate", orientation: landscape ? "landscape-left" : "portrait" })
+  }
+
+  useEffect(() => {
+    if (rotateToLandscape === undefined) return
+    if (screen?.landscape === rotateToLandscape) {
+      setRotateToLandscape(undefined)
+      return
+    }
+    // Android sends upright frames. Observe the image since the stream URL stays the same.
+    const image = canvasRef.current ?? imgRef.current
+    const observer = !screen && image ? new ResizeObserver(() => {
+      if (image.clientWidth && (image.clientWidth > image.clientHeight) === rotateToLandscape) setRotateToLandscape(undefined)
+    }) : undefined
+    if (image) observer?.observe(image)
+    const timer = window.setTimeout(() => {
+      setRotateToLandscape(undefined)
+      setActionError("The display didn’t rotate. Check whether the app supports this orientation.")
+    }, screen ? 2500 : 6000)
+    return () => {
+      observer?.disconnect()
+      window.clearTimeout(timer)
+    }
+  }, [rotateToLandscape, screen?.landscape, videoUrl])
 
   const repairInput = useCallback(async () => {
     if (!client || !selection) return
@@ -402,22 +534,27 @@ export function useSimulator({
   }, [])
 
   return {
-    hosts,
+    hosts: visibleHosts,
     hostsLoading,
-    hostsError,
+    hostsError: shutdownError ?? hostsError,
     enablingHostId,
-    installingHostId,
     bootingDeviceKey,
     selectedHost,
     selectedDevice,
     stream,
     streamPhase,
     streamError,
-    actionError,
+    actionError: shutdownError ?? actionError,
     useMjpeg,
     activeImageSrc: useMjpeg ? stream?.mjpegUrl : frameSrc,
     markMjpegFailed: () => setMjpegFailed(true),
-    orientation,
+    imgRef,
+    canvasRef,
+    videoUrl,
+    screen,
+    input,
+    inputDisconnected,
+    rotating: rotateToLandscape !== undefined,
     shuttingDown,
     repairing,
     updatingAgentControl,
@@ -426,8 +563,7 @@ export function useSimulator({
     effectiveBinding,
     refreshHosts,
     enableHost,
-    installDeviceHub,
-    bootAndOpen,
+    bootAndOpen: (device: SimulatorDevice) => selectDevice(selectionFor(device), device),
     selectDevice,
     shutdown,
     sendInput,
@@ -438,8 +574,8 @@ export function useSimulator({
     captureScreenshot,
     retryStream,
     clearActionError: () => {
+      setShutdownError(undefined)
       setActionError(undefined)
-      setStream(current => current && ({ ...current, helperError: undefined }))
     },
   }
 }

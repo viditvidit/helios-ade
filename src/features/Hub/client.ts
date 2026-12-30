@@ -338,8 +338,29 @@ export class HubClient implements WorkspaceRunner {
     installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(680_000)),
     boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(160_000)),
     shutdown: async (computerId, deviceId, platform) => { await this.api("/simulator/shutdown", { computerId, deviceId, platform }, AbortSignal.timeout(30_000)) },
-    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(45_000)),
+    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(680_000)),
     closeStream: async ticketId => { await this.api("/simulator/stream/close", { ticketId }, AbortSignal.timeout(15_000)) },
+    connectInput: (ticketId, onReady, onError, onClose) => {
+      const socket = this.openSocket()
+      socket.onmessage = event => {
+        if (socket.readyState !== WebSocket.OPEN) return
+        const message = JSON.parse(event.data)
+        if (message.type === "hello") socket.send(JSON.stringify({ type: "subscribe", channel: "simulator", ticketId }))
+        else if (message.type === "ready") onReady(message.screen)
+        else if (message.type === "error") onError(message.message)
+      }
+      socket.onclose = onClose
+      return {
+        send: action => {
+          if (socket.readyState !== WebSocket.OPEN) throw new Error("Simulator input disconnected.")
+          socket.send(JSON.stringify(action))
+        },
+        close: () => {
+          socket.onclose = socket.onmessage = null
+          socket.close()
+        },
+      }
+    },
     sendInput: async (computerId, deviceId, platform, action) => {
       const key = JSON.stringify([computerId, platform, deviceId])
       const previous = this.simulatorInputs.get(key) ?? Promise.resolve()
@@ -536,15 +557,20 @@ export class HubClient implements WorkspaceRunner {
     this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
   }
+  private openSocket() {
+    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
+    socket.onerror = () => socket.close()
+    return socket
+  }
   private connectRuntime() {
     if (!this.listeners.size || this.socket) return
-    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    const socket = this.openSocket()
     this.socket = socket
     const stream = new RunStream()
     let watchdog: ReturnType<typeof setTimeout>
     const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
     resetWatchdog()
-    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
     socket.onmessage = event => {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
       resetWatchdog()
@@ -565,7 +591,6 @@ export class HubClient implements WorkspaceRunner {
         }
       } catch { socket.close() }
     }
-    socket.onerror = () => socket.close()
     socket.onclose = () => {
       clearTimeout(watchdog)
       if (this.socket !== socket) return

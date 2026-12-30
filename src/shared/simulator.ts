@@ -89,7 +89,8 @@ export type SimulatorStreamInfo = {
   computerId: string
   deviceId: string
   platform: SimulatorPlatform
-  /** Live MJPEG URL served through the hub allowlist proxy using a short-lived stream ticket, when helper is running. */
+  /** Live video and image fallback scoped to the same short-lived ticket. */
+  h264Url?: string
   mjpegUrl?: string
   ticketId: string
   /** Single-frame PNG endpoint using the stream ticket, always available as a WebKit-safe fallback. */
@@ -109,6 +110,21 @@ export type SimulatorInputAction =
   | { kind: "button"; button: "home" | "back" | "recents" | "lock" | "shake" }
   | { kind: "rotate"; orientation: "portrait" | "landscape-left" | "landscape-right" }
 
+export type SimulatorGesture =
+  | { kind: "touch"; phase: "begin" | "move" | "end"; x: number; y: number }
+  | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
+
+export type SimulatorScreen = {
+  landscape: boolean
+  /** Clockwise correction for frames still encoded in the device's native orientation. */
+  rotation: 0 | 90 | -90 | 180
+}
+
+export type SimulatorInputConnection = {
+  send(action: SimulatorInputAction | SimulatorGesture): void
+  close(): void
+}
+
 export interface SimulatorClient {
   list(computerId?: string): Promise<SimulatorHostCapabilities[]>
   setEnabled(enabled: boolean, computerId?: string): Promise<SimulatorHostCapabilities>
@@ -117,6 +133,7 @@ export interface SimulatorClient {
   shutdown(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<void>
   openStream(computerId: string, deviceId: string, platform: SimulatorPlatform, threadId?: string): Promise<SimulatorStreamInfo>
   closeStream(ticketId: string): Promise<void>
+  connectInput(ticketId: string, onReady: (screen?: SimulatorScreen) => void, onError: (message: string) => void, onClose: () => void): SimulatorInputConnection
   sendInput(computerId: string, deviceId: string, platform: SimulatorPlatform, action: SimulatorInputAction): Promise<void>
   screenshot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<Blob>
   repairIosInput(computerId: string, deviceId: string): Promise<void>

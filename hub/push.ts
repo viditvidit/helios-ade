@@ -27,20 +27,29 @@ export class Push {
   private scheduled = false
   private cooling = false
   private dirty = false
-  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
+  private options: {
+    token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void
+    simulatorInput: (socket: WebSocketPeer, ticketId: string) => (() => void) | undefined
+  }
   /** `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
   constructor(options: Push["options"]) { this.options = options }
 
   attach(socket: WebSocketPeer) {
     const peer: Peer = { socket, authed: false }
+    let closeInput: (() => void) | undefined
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
-      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
+      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown; ticketId?: unknown }
       if (!peer.authed) {
         if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
         peer.authed = true
         clearTimeout(deadline)
         socket.send(JSON.stringify({ type: "hello", id: this.options.hubId, deviceStream: this.options.device ? this.deviceStream : undefined }))
+        return
+      }
+      if (!peer.subscription && message.type === "subscribe" && message.channel === "simulator" && typeof message.ticketId === "string") {
+        closeInput = this.options.simulatorInput(socket, message.ticketId)
+        if (!closeInput) socket.close()
         return
       }
       if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
@@ -54,6 +63,7 @@ export class Push {
     }
     socket.onClose = () => {
       clearTimeout(deadline)
+      closeInput?.()
       this.peers.delete(peer)
       if (!this.peers.size) { clearInterval(this.heartbeat); this.heartbeat = undefined }
     }

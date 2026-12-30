@@ -82,7 +82,7 @@ function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
 export function useNavigationHistory(
   current: NavigationEntry,
   restore: (entry: NavigationEntry) => boolean,
-  enabled = true,
+  swipesEnabled = true,
 ) {
   const [stack, setStack] = useState<{ entries: NavigationEntry[]; index: number }>(() => ({
     entries: [current],
@@ -132,13 +132,13 @@ export function useNavigationHistory(
   const previousEntry = stack.index > 0 ? stack.entries[stack.index - 1] : undefined
 
   const handleSwipe = useEffectEvent((direction: -1 | 1) => {
-    if (!enabled) return
+    if (!swipesEnabled) return
     if (direction === -1 && stackRef.current.index > 0) step(-1)
     else if (direction === 1 && stackRef.current.index < stackRef.current.entries.length - 1) step(1)
   })
 
   useEffect(() => {
-    if (!enabled) return
+    if (!swipesEnabled) return
     let tracking = false
     let accumulatedX = 0
 
@@ -183,7 +183,7 @@ export function useNavigationHistory(
       window.removeEventListener("blur", reset)
       reportSwipe(null)
     }
-  }, [enabled])
+  }, [swipesEnabled])
 
   return { canGoBack, canGoForward, previousEntry, goBack, goForward }
 }

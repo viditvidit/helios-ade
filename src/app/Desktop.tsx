@@ -631,6 +631,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const mainDelegation = session && delegationByChild.get(session.id)
   const activeTab = session && activeWorkbenchTab(session, tabs)
   const activeView = tabs.find(tab => tab.id === activeTab)
+  const simulatorVisible = usePreference(state => inHome && activeView?.kind === "simulator" &&
+    isWorkbenchOpen(state.preferences, activeId, hasWorkbenchTabs, splitFits))
   const activeSideChatId = activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const visibleSideChatId = usePreference(state => activeSideChatId && isWorkbenchOpen(state.preferences, activeId, hasWorkbenchTabs, splitFits) ? activeSideChatId : undefined)
   function delegatedTabs(owner: Project | undefined, parentId: string | undefined) {
@@ -925,7 +927,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const navHistory = useNavigationHistory(
     currentNavEntry,
     restoreNavigation,
-    !connecting && !opening && !searchOpen && !chatDialog && !projectDialog,
+    !connecting && !opening && !searchOpen && !chatDialog && !projectDialog && !simulatorVisible,
   )
 
   const closeSettings = useCallback(() => {

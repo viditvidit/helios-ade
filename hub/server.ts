@@ -160,7 +160,11 @@ const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...tar
 const simulators = new SimulatorManager(store, directory, hosts, devices)
 runtime.simulatorBindings = () => simulators.views()
 runtime.simulatorRunEnded = runId => simulators.releaseRun(runId)
-const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+const push = new Push({
+  token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined,
+  flushed: () => deviceRuns.reconcile(),
+  simulatorInput: (peer, ticketId) => simulators.connectInput(peer, ticketId),
+})
 runtime.onChange = () => push.notify()
 simulators.onChange = () => push.notify()
 store.onSaved = () => runtime.touch()
@@ -325,7 +329,7 @@ const server = createServer(async (request, response) => {
       if (!ticket) { response.writeHead(401); response.end(); return }
       const endpoint = simulators.endpoint()
       if (!endpoint || ticket.computerId !== "local") { response.writeHead(503, { "Content-Type": "application/json" }); response.end(JSON.stringify({ error: "Simulator stream helper is not running" })); return }
-      proxyVideo(endpoint, ticket, response)
+      proxyVideo(endpoint, ticket, response, url.searchParams.get("format") === "h264")
       return
     }
     else if (request.method === "GET" && url.pathname === "/simulator/list") result = await simulators.list(url.searchParams.get("computerId") ?? undefined)

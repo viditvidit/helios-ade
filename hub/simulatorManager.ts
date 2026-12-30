@@ -17,7 +17,9 @@ import type {
 import type { Devices } from "./devices.ts"
 import type { Hosts } from "./hosts.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
-import { iosInput, startIosPreview, StreamTicketStore, type DeviceHubEndpoint } from "./simulatorProxy.ts"
+import { StreamTicketStore, type DeviceHubEndpoint } from "./simulatorProxy.ts"
+import { androidKeycode, connectSimulatorInput, iosInput } from "./simulatorInput.ts"
+import type { WebSocketPeer } from "./webSocket.ts"
 import {
   detectLocalCapabilities,
   ensureSimulatorTool,
@@ -305,15 +307,14 @@ export class SimulatorManager {
     }
   }
 
-  async startDeviceHubIfInstalled(): Promise<DeviceHubEndpoint | undefined> {
+  private async startDeviceHub(): Promise<DeviceHubEndpoint | undefined> {
     if (!this.enabled) return undefined
     if (this.hubEndpoint) return this.hubEndpoint
     if (this.hubStarting) return this.hubStarting
 
     this.hubStarting = (async () => {
-      const specs = await toolSpecs()
-      if (!(await isToolInstalled(this.dataDirectory, specs["expo-device-hub"]))) return undefined
-      const paths = toolPaths(this.dataDirectory, specs["expo-device-hub"])
+      // All previews on this computer share one pinned runtime and one in-flight setup.
+      const paths = await ensureSimulatorTool(this.dataDirectory, "expo-device-hub")
       const port = await allocateLoopbackPort()
       const sdk = await resolveAndroidSdk()
       const env: NodeJS.ProcessEnv = {
@@ -352,7 +353,7 @@ export class SimulatorManager {
         child.once("error", exited)
         child.once("exit", exited)
       })
-      if (!endpoint || this.hubProcess !== child) throw new Error("The simulator helper failed to start. Check Settings → Updates.")
+      if (!endpoint || this.hubProcess !== child) throw new Error("The simulator runtime failed to start. Retry to reconnect.")
       this.hubEndpoint = endpoint
       return endpoint
     })()
@@ -474,18 +475,19 @@ export class SimulatorManager {
     let helperError: string | undefined
     if (computerId === "local") {
       try {
-        endpoint = await this.startDeviceHubIfInstalled()
-        if (endpoint && platform === "ios") await startIosPreview(endpoint, id)
+        // The input and video endpoints start capture. A second boot here could undo Power off during setup.
+        endpoint = await this.startDeviceHub()
       } catch (error) {
         helperError = error instanceof Error ? error.message : "Could not start simulator preview."
         endpoint = undefined
       }
     }
-    if (!this.enabled && computerId === "local") throw new Error("Simulators are turned off in Settings → Devices.")
-    const ticket = this.tickets.issue({ computerId, deviceId: id, platform, threadId })
     const inputBlocked = computerId === "local" && platform === "ios"
       ? await isIosInputBlockedByDeviceHub(id)
       : false
+    if (!this.enabled && computerId === "local") throw new Error("Simulators are turned off in Settings → Devices.")
+    const ticket = this.tickets.issue({ computerId, deviceId: id, platform, threadId })
+    ticket.inputAllowed = Boolean(endpoint && !inputBlocked)
 
     const base = hubOrigin.replace(/\/$/, "")
     const frameUrl = `${base}/simulator/frame?ticket=${encodeURIComponent(ticket.id)}`
@@ -494,12 +496,19 @@ export class SimulatorManager {
       deviceId: id,
       platform,
       ticketId: ticket.id,
+      h264Url: endpoint ? `${base}/simulator/video?ticket=${ticket.id}&format=h264` : undefined,
       mjpegUrl: endpoint ? `${base}/simulator/video?ticket=${ticket.id}` : undefined,
       frameUrl,
       helperRunning: Boolean(endpoint),
       helperError,
       inputBlocked,
     }
+  }
+
+  connectInput(peer: WebSocketPeer, ticketId: string) {
+    const ticket = this.tickets.get(ticketId)
+    if (!this.enabled || !this.hubEndpoint || !ticket?.inputAllowed || ticket.input) return
+    return connectSimulatorInput(this.hubEndpoint, ticket, peer)
   }
 
   async captureScreenshot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<Buffer> {
@@ -589,8 +598,8 @@ export class SimulatorManager {
         await execute("xcrun", ["simctl", "spawn", id, "notifyutil", "-p", "com.apple.UIKit.SimulatorShake"], { timeout: 10_000 })
         return
       }
-      const endpoint = await this.startDeviceHubIfInstalled()
-      if (!endpoint) throw new Error("Install the iOS stream helper in Settings → Updates, then reconnect the simulator.")
+      const endpoint = await this.startDeviceHub()
+      if (!endpoint) throw new Error("Simulators are turned off in Settings → Devices.")
       return iosInput(endpoint, id, action)
     }
 
@@ -620,35 +629,20 @@ export class SimulatorManager {
       await execute(adb, ["-s", id, "shell", "input", "text", escaped], { timeout: 10_000 })
       return
     }
-    if (action.kind === "key") {
-      const keycodes: Record<typeof action.key, string> = {
-        Backspace: "67",
-        Enter: "66",
-        Tab: "61",
-        Escape: "111",
-        ArrowUp: "19",
-        ArrowDown: "20",
-        ArrowLeft: "21",
-        ArrowRight: "22",
-      }
-      await execute(adb, ["-s", id, "shell", "input", "keyevent", keycodes[action.key]], { timeout: 10_000 })
-      return
-    }
-    if (action.kind === "button") {
-      const keycodes: Record<typeof action.button, string> = {
-        home: "3",
-        back: "4",
-        recents: "187",
-        lock: "26",
-        shake: "82",
-      }
-      await execute(adb, ["-s", id, "shell", "input", "keyevent", keycodes[action.button]], { timeout: 10_000 })
+    if (action.kind === "key" || action.kind === "button") {
+      await execute(adb, ["-s", id, "shell", "input", "keyevent", String(androidKeycode(action))], { timeout: 10_000 })
       return
     }
     if (action.kind === "rotate") {
-      const rotation = action.orientation === "portrait" ? "0" : action.orientation === "landscape-left" ? "1" : "3"
-      await execute(adb, ["-s", id, "shell", "settings", "put", "system", "accelerometer_rotation", "0"], { timeout: 5000 })
-      await execute(adb, ["-s", id, "shell", "settings", "put", "system", "user_rotation", rotation], { timeout: 5000 })
+      if (!["portrait", "landscape-left", "landscape-right"].includes(action.orientation)) throw new Error("Invalid simulator orientation.")
+      // Android counts counterclockwise from the natural display, which can be landscape on tablets.
+      const { stdout } = await execute(adb, ["-s", id, "shell", "wm", "size"], { timeout: 5000 })
+      const size = [...stdout.matchAll(/(\d+)x(\d+)/g)].at(-1)
+      if (!size) throw new Error("Could not read the emulator display size.")
+      const offset = Number(size[1]) > Number(size[2]) ? 1 : 0
+      const pose = action.orientation === "portrait" ? 0 : action.orientation === "landscape-left" ? 3 : 1
+      const rotation = (pose + 4 - offset) % 4
+      await execute(adb, ["-s", id, "shell", "cmd", "window", "user-rotation", "lock", String(rotation)], { timeout: 5000 })
     }
   }
 
