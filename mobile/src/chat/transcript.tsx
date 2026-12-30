@@ -290,6 +290,7 @@ export function Transcript({ detail, live, onAnswer, onLoadEarlier, onRetryOutbo
 
   const firstTurnId = detail.turns?.[0]?.id
   const lastItemId = items.at(-1)?.id
+  const lastItemSentHere = items.at(-1)?.kind === "outbox"
 
   useEffect(() => {
     pinnedToBottomRef.current = true
@@ -313,14 +314,15 @@ export function Transcript({ detail, live, onAnswer, onLoadEarlier, onRetryOutbo
       return () => cancelAnimationFrame(frame)
     }
 
-    if (prevLast && lastItemId && lastItemId !== prevLast && initialScrolledRef.current) {
+    // Sending returns to the bottom. Anything else that arrives leaves someone reading further up in place.
+    if (prevLast && lastItemId && lastItemId !== prevLast && initialScrolledRef.current && (lastItemSentHere || pinnedToBottomRef.current)) {
       pinnedToBottomRef.current = true
       const frame = requestAnimationFrame(() => {
         listRef.current?.scrollToEnd({ animated: !reducedMotion })
       })
       return () => cancelAnimationFrame(frame)
     }
-  }, [firstTurnId, lastItemId, reducedMotion])
+  }, [firstTurnId, lastItemId, lastItemSentHere, reducedMotion])
 
   const updatePinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -494,7 +496,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    flexWrap: "wrap",
     gap: 10,
     maxWidth: "88%",
   },

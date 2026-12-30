@@ -29,13 +29,18 @@ export function errorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+/** Pairs, then drops drafts that belonged to a computer it replaced. A failed attempt changes nothing. */
+export async function pairWithLink(link: string) {
+  if (await hub.pair(link)) clearAllDrafts()
+}
+
 type PairLinkState = {
   busy: boolean
   error?: string
   clearError: () => void
 }
 
-let activeLinkListeners = new Set<() => void>()
+const activeLinkListeners = new Set<() => void>()
 let incomingPairState: { busy: boolean; error?: string } = { busy: false }
 
 function publishIncoming(next: { busy: boolean; error?: string }) {
@@ -74,8 +79,7 @@ export function usePairLink(connection: Connection) {
       pairingRef.current = true
       if (!replacing) publishIncoming({ busy: true, error: undefined })
       try {
-        if (replacing) clearAllDrafts()
-        await hub.pair(url)
+        await pairWithLink(url)
         publishIncoming({ busy: false, error: undefined })
       } catch (error) {
         handledUrlRef.current = null
@@ -101,10 +105,10 @@ export function usePairLink(connection: Connection) {
       const incomingName = pairingLinkName(url) ?? "this computer"
       Alert.alert(
         `Pair with ${incomingName}?`,
-        `This replaces ${current.hubName}. Saved chats, drafts and unsent messages from ${current.hubName} will be removed from this phone.`,
+        `If this isn’t ${current.hubName}, its saved chats, drafts and unsent messages will be removed from this phone.`,
         [
           { text: "Cancel", style: "cancel", onPress: () => { handledUrlRef.current = null } },
-          { text: "Replace", style: "destructive", onPress: () => { void runPair(url, true) } },
+          { text: "Pair", onPress: () => { void runPair(url, true) } },
         ],
       )
     }

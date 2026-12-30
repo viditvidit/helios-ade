@@ -53,7 +53,8 @@ export type ChatDetail = {
 /** The connection to the paired computer, kept apart from whether chats are loaded. */
 export type Connection =
   | { state: "unpaired" }
-  | { state: "connecting" | "live"; hubName: string }
+  | { state: "connecting"; hubName: string }
+  | { state: "live"; hubName: string }
   /** `retryAt` is set while an automatic retry is scheduled. */
   | { state: "offline"; hubName: string; reason: "network" | "unreachable"; retryAt?: number }
   /** Needs the user: the phone was removed on the computer, or one of the apps is too old. */
@@ -62,9 +63,11 @@ export type Connection =
 /** Resolves when the hub confirms, and throws an Error with a message to show when it does not. */
 type Confirmed = Promise<void>
 
+export type Withdrawn = { prompt: string; newChat: boolean }
+
 export type HubActions = {
-  /** `link` is the scanned or pasted `helios://pair` link. */
-  pair(link: string): Confirmed
+  /** `link` is the scanned or pasted `helios://pair` link. Resolves true when it replaced a different computer. */
+  pair(link: string): Promise<boolean>
   /** Forgets the computer and deletes its saved chats, drafts and unsent messages from the phone. */
   unpair(): Promise<void>
   retryConnection(): void
@@ -82,8 +85,11 @@ export type HubActions = {
   /** Returns the new chat's ID, which opens at once. */
   startChat(input: { projectId: string; computerId: string; prompt: string }): string
   retryMessage(chatId: string, messageId: string): void
-  /** Removes an unsent message and returns its text for the draft. Undefined once it may have been sent. */
-  withdrawMessage(chatId: string, messageId: string): string | undefined
+  /**
+   * Removes an unsent message and returns its text for the draft. Undefined once it may have been sent.
+   * `newChat` means it would have created the chat, so the chat and everything typed after it are withdrawn too.
+   */
+  withdrawMessage(chatId: string, messageId: string): Withdrawn | undefined
 
   // Need a live connection and are never saved for later.
   stop(chatId: string): Confirmed

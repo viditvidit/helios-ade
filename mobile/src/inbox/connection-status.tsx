@@ -1,14 +1,14 @@
 import * as Haptics from "expo-haptics"
+import { useRouter } from "expo-router"
 import { useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native"
-import { clearAllDrafts } from "@/chat/drafts"
 import { hub, type Connection } from "@/hub"
 import { errorMessage } from "@/pairing/pair-link"
 import { useTheme } from "@/ui/theme"
 
 const showDelayMs = 1000
 
-export function confirmUnpair(hubName: string, onDone?: () => void) {
+export function confirmUnpair(hubName: string) {
   Alert.alert(
     `Unpair ${hubName}?`,
     "Saved chats, drafts and unsent messages will be removed from this phone.",
@@ -18,9 +18,7 @@ export function confirmUnpair(hubName: string, onDone?: () => void) {
         text: "Unpair",
         style: "destructive",
         onPress: () => {
-          clearAllDrafts()
           void hub.unpair()
-            .then(() => onDone?.())
             .catch(err => Alert.alert("Couldn’t unpair", errorMessage(err, "Try again.")))
         },
       },
@@ -28,9 +26,7 @@ export function confirmUnpair(hubName: string, onDone?: () => void) {
   )
 }
 
-type VisibleConnection =
-  | { state: "connecting"; hubName: string }
-  | Extract<Connection, { state: "offline" | "blocked" }>
+type VisibleConnection = Extract<Connection, { state: "connecting" | "offline" | "blocked" }>
 
 /** Delays showing brief reconnects (< ~1s) while keeping hard blocks and active retries immediate. */
 export function useVisibleConnection(connection: Connection): VisibleConnection | null {
@@ -45,9 +41,7 @@ export function useVisibleConnection(connection: Connection): VisibleConnection 
       setVisible(null)
       return
     }
-    const next: VisibleConnection = connection.state === "offline" || connection.state === "blocked"
-      ? connection
-      : { state: "connecting", hubName: connection.hubName }
+    const next = connection
     if (next.state === "blocked" || visibleRef.current !== null) {
       setVisible(next)
       return
@@ -62,6 +56,7 @@ export function useVisibleConnection(connection: Connection): VisibleConnection 
 /** Quiet single-line connection state for the inbox header. Renders nothing while live. */
 export function ConnectionStatus({ connection }: { connection: Connection }) {
   const theme = useTheme()
+  const router = useRouter()
   const visible = useVisibleConnection(connection)
   if (!visible) return null
 
@@ -76,7 +71,7 @@ export function ConnectionStatus({ connection }: { connection: Connection }) {
       ? `Removed from ${visible.hubName}`
       : `Update Helios to reconnect to ${visible.hubName}`
     const actionLabel = removed ? "Pair again" : "Retry"
-    const onPress = removed ? () => confirmUnpair(visible.hubName) : retry
+    const onPress = removed ? () => router.push("/pair") : retry
 
     return (
       <Pressable
@@ -87,7 +82,7 @@ export function ConnectionStatus({ connection }: { connection: Connection }) {
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       >
         <View style={[styles.dot, { backgroundColor: removed ? theme.destructive : theme.attention }]} />
-        <Text style={[styles.text, { color: removed ? theme.destructive : theme.attention }]}>
+        <Text numberOfLines={1} style={[styles.text, { color: removed ? theme.destructive : theme.attention }]}>
           {message}
         </Text>
         <Text style={[styles.action, { color: theme.foreground }]}>{actionLabel}</Text>
@@ -105,7 +100,7 @@ export function ConnectionStatus({ connection }: { connection: Connection }) {
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       >
         <ActivityIndicator size="small" color={theme.muted} style={styles.spinner} />
-        <Text style={[styles.text, { color: theme.muted }]}>
+        <Text numberOfLines={1} style={[styles.text, { color: theme.muted }]}>
           Connecting to {visible.hubName}…
         </Text>
       </Pressable>
@@ -125,7 +120,7 @@ export function ConnectionStatus({ connection }: { connection: Connection }) {
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
       <View style={[styles.dot, { backgroundColor: theme.attention }]} />
-      <Text style={[styles.text, { color: theme.muted }]}>{message}</Text>
+      <Text numberOfLines={1} style={[styles.text, { color: theme.muted }]}>{message}</Text>
       <Text style={[styles.action, { color: theme.foreground }]}>Retry</Text>
     </Pressable>
   )
@@ -135,7 +130,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
     gap: 8,
     minHeight: 44,
     paddingHorizontal: 20,

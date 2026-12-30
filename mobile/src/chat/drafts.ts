@@ -2,6 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage"
 import { useSyncExternalStore } from "react"
 
 const storageKey = "helios.drafts"
+/** The draft of a chat that does not exist yet. */
+export const newChatDraft = "new"
 const drafts = new Map<string, string>()
 const listeners = new Set<() => void>()
 let loaded = false
@@ -48,17 +50,23 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function getDraft(chatId: string): string {
+function getDraft(chatId: string): string {
   return drafts.get(chatId) ?? ""
 }
 
-export function setDraft(chatId: string, text: string) {
+function setDraft(chatId: string, text: string) {
   const prev = drafts.get(chatId) ?? ""
   if (prev === text) return
   if (text.length === 0) drafts.delete(chatId)
   else drafts.set(chatId, text)
   notify()
   scheduleSave()
+}
+
+/** Puts text ahead of whatever is already typed. */
+export function addToDraft(chatId: string, text: string) {
+  const existing = getDraft(chatId).trim()
+  setDraft(chatId, existing ? `${text}\n\n${existing}` : text)
 }
 
 export function clearAllDrafts() {

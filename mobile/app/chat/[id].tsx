@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import { Composer, Transcript } from "@/chat"
 import type { ComposerInputRef } from "@/chat/composer"
-import { getDraft, useDraft } from "@/chat/drafts"
+import { addToDraft, newChatDraft, useDraft } from "@/chat/drafts"
 import { hub, useChat, useConnection } from "@/hub"
 import { confirmDelete } from "@/inbox/confirm-delete"
 import { errorMessage } from "@/pairing/pair-link"
@@ -34,6 +34,8 @@ export default function Chat() {
 
   const unread = detail?.chat.status === "review"
   const working = detail?.chat.status === "working"
+  const projectId = detail?.chat.projectId
+  const computerId = detail?.chat.computerId
 
   useEffect(() => {
     if (focused && unread) hub.markRead(id)
@@ -92,11 +94,15 @@ export default function Chat() {
   const handleRetryOutbox = useCallback((messageId: string) => hub.retryMessage(id, messageId), [id])
   const handleEditOutbox = useCallback((messageId: string) => {
     const withdrawn = hub.withdrawMessage(id, messageId)
-    if (withdrawn === undefined) return
-    const existing = getDraft(id).trim()
-    setDraft(existing ? `${withdrawn}\n\n${existing}` : withdrawn)
+    if (!withdrawn) return
+    if (withdrawn.newChat) {
+      addToDraft(newChatDraft, withdrawn.prompt)
+      router.replace({ pathname: "/new", params: { project: projectId, computer: computerId } })
+      return
+    }
+    addToDraft(id, withdrawn.prompt)
     requestAnimationFrame(() => inputRef.current?.focus())
-  }, [id, setDraft])
+  }, [computerId, id, projectId, router])
 
   const handleSend = useCallback((prompt: string) => {
     setStopError(undefined)

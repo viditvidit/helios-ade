@@ -1,6 +1,7 @@
 import type { PhoneReceipt } from "@helios/shared/phone"
 import { HubError } from "./api"
 import { outboxRows, type OutboxCommand, type OutboxEntry } from "./storage"
+import type { Withdrawn } from "./types"
 
 const maxRetryMs = 16_000
 
@@ -55,12 +56,17 @@ export class Outbox {
     void this.deliver(entry.command.chatId)
   }
 
-  withdraw(id: string): string | undefined {
+  withdraw(id: string): Withdrawn | undefined {
     const entry = this.entries.find(item => item.command.id === id)
     if (!entry || !isMessage(entry) || (entry.attempted && !entry.failed)) return
-    this.drop(id)
-    this.events.changed(entry.command.chatId)
-    return entry.command.prompt
+    const { kind, chatId, prompt } = entry.command
+    const newChat = kind === "start"
+    // Later messages have no chat to go to once its first one is withdrawn.
+    const prompts = newChat ? this.for(chatId).filter(isMessage).map(item => item.command.prompt) : [prompt]
+    if (newChat) this.removeChat(chatId)
+    else this.drop(id)
+    this.events.changed(chatId)
+    return { prompt: prompts.join("\n\n"), newChat }
   }
 
   removeChat(chatId: string) {

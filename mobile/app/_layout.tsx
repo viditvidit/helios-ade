@@ -14,6 +14,8 @@ export default function Layout() {
   const theme = useTheme()
   const connection = useConnection()
   const paired = connection.state !== "unpaired"
+  // Pairing again after a removal keeps the chats and unsent messages behind it.
+  const removed = connection.state === "blocked" && connection.reason === "removed"
   usePairLink(connection)
 
   useEffect(() => {
@@ -33,8 +35,8 @@ export default function Layout() {
               <Stack.Screen name="chat/[id]" />
               <Stack.Screen name="new" options={{ presentation: "modal" }} />
             </Stack.Protected>
-            <Stack.Protected guard={!paired} redirectTo={{ name: "index" }}>
-              <Stack.Screen name="pair" options={{ headerShown: false }} />
+            <Stack.Protected guard={!paired || removed} redirectTo={{ name: "index" }}>
+              <Stack.Screen name="pair" options={{ headerShown: false, presentation: removed ? "modal" : "card" }} />
             </Stack.Protected>
           </Stack>
         </ThemeProvider>

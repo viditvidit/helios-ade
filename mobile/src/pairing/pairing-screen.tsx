@@ -16,11 +16,10 @@ import {
   View,
 } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
-import { hub } from "@/hub"
 import { HeliosMark } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { errorMessage, isPairingLink, useIncomingPairState } from "./pair-link"
+import { errorMessage, isPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
 
 type Mode = "welcome" | "scan" | "paste"
 
@@ -54,7 +53,7 @@ export function PairingScreen() {
     setLocalBusy(true)
     clearErrors()
     try {
-      await hub.pair(trimmed)
+      await pairWithLink(trimmed)
       if (process.env.EXPO_OS === "ios") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
     } catch (err) {
       setLocalError(errorMessage(err, "Couldn’t pair with that computer."))

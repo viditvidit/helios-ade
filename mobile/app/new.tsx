@@ -2,6 +2,7 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router"
 import { useEffect, useMemo, useState } from "react"
 import { View } from "react-native"
 import { Composer } from "@/chat"
+import { newChatDraft, useDraft } from "@/chat/drafts"
 import { hub, useInbox } from "@/hub"
 import { ComputerTabs } from "@/inbox/computer-tabs"
 import { FloatingBar } from "@/ui/floating-bar"
@@ -9,9 +10,10 @@ import { PillTabs } from "@/ui/pill-tabs"
 
 export default function NewChat() {
   const router = useRouter()
-  const { computer } = useLocalSearchParams<{ computer?: string }>()
+  const { computer, project } = useLocalSearchParams<{ computer?: string; project?: string }>()
+  const [draft, setDraft] = useDraft(newChatDraft)
   const { projects, computers } = useInbox()
-  const [projectId, setProjectId] = useState(projects[0]?.id)
+  const [projectId, setProjectId] = useState(project ?? projects[0]?.id)
   const selectedProject = useMemo(() => projects.find(item => item.id === projectId) ?? projects[0], [projectId, projects])
   const projectComputers = useMemo(() => {
     if (!selectedProject?.computerIds.length) return computers
@@ -51,6 +53,8 @@ export default function NewChat() {
         <Composer
           autoFocus
           placeholder="Plan, ask, build"
+          value={draft}
+          onChangeText={setDraft}
           disabled={!projectId || !computerId}
           onSend={prompt => {
             if (!projectId || !computerId) return

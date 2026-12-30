@@ -244,8 +244,10 @@ export const hub: HubActions = {
     const credential = await request<PhoneCredential>({ url }, "/pair", { protocol: PHONE_PROTOCOL, code, name })
     if (hubId && credential.hubId !== hubId) throw new Error("A different computer answered. Show a new code and try again.")
     // Pairing the same computer again keeps its chats and unsent messages.
-    if (connection.hub?.hubId !== credential.hubId) forgetSavedData()
+    const replaced = Boolean(connection.hub) && connection.hub?.hubId !== credential.hubId
+    if (replaced) forgetSavedData()
     connection.pair({ ...credential, url })
+    return replaced
   },
   async unpair() {
     await connection.unpair()

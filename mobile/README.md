@@ -56,13 +56,13 @@ Import portable modules from the desktop through `@helios/shared/*`, which point
 
 ## Behavior
 
-- **Pairing** opens when unpaired, offering a QR scanner with paste-a-link as the fallback. Opening a `helios://pair` link pairs immediately when unpaired and asks before replacing an existing computer.
+- **Pairing** opens when unpaired, offering a QR scanner with paste-a-link as the fallback. Opening a `helios://pair` link pairs immediately when unpaired and asks first when already paired. Pairing the same computer again keeps its chats, drafts and unsent messages. A different computer replaces them once it answers.
 - **Chats** virtualizes the inbox with `FlashList`, supports pull to refresh, and filters by computer. The ⋯ menu switches between Activity and Projects (saved on the phone) and holds **Unpair** with confirmation.
-- When not live for more than about a second, a single quiet status line appears under the **Chats** title with tap-to-retry (or **Pair again** / **Retry** when blocked). Saved chats stay readable offline.
+- When not live for more than about a second, a single quiet status line appears under the **Chats** title with tap-to-retry (or **Retry** when an app is too old). If the phone was removed on the computer, **Pair again** opens pairing over the saved chats. Saved chats stay readable offline.
 - In Activity, each tile opens the chats with that status. Pinned and recent open chats are listed below; completed chats stay behind their tile. In Projects, pinned chats lead each project and completed chats end it.
 - Swipe a chat right to pin it, or left to complete or delete it. Delete asks first and requires a live connection. A working chat cannot be completed.
-- **Chat** virtualizes the transcript with `FlashList`, opens at the latest message, follows streaming output only while at the bottom, and loads earlier turns without shifting the reading position.
-- Unsent messages in `outbox` appear immediately as normal bubbles with their state (`waiting`, `sending`, or `failed` with Retry) and **Edit** to withdraw back into the composer. Messages in `queued` show as waiting behind current work. Per-chat drafts persist when leaving a chat and clear on unpair.
+- **Chat** virtualizes the transcript with `FlashList`, opens at the latest message, follows streaming output only while at the bottom, returns there when you send, and loads earlier turns without shifting the reading position.
+- Unsent messages in `outbox` appear immediately as normal bubbles with their state (`waiting`, `sending`, or `failed` with Retry) and **Edit** to withdraw back into the composer. Editing the first message of a chat the hub has not created yet returns everything typed there to **New chat**. Messages in `queued` show as waiting behind current work. Per-chat drafts persist when leaving a chat and clear on unpair.
 - **Approvals** read Codex, ACP, plan and multi-question requests, show exact commands, and page through multiple questions one at a time. Live-only actions (`stop`, `answer`, `deleteChat`) show progress, prevent double taps, display errors next to the control, and stay disabled while offline.
 
 The header menus and search use native iOS toolbars and do not appear on Android yet.
