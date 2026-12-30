@@ -1,17 +1,9 @@
 import { codeBodyEnd, codeFences } from "@helios/shared/codeFences"
-import { Fragment, type ReactNode, useMemo } from "react"
+import { Fragment, memo, type ReactNode, useMemo } from "react"
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native"
 import { useTheme, type Theme } from "@/ui/theme"
 
 export const monoFont = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" })
-
-export type MarkdownBlock =
-  | { type: "code"; code: string; language?: string }
-  | { type: "heading"; level: number; text: string }
-  | { type: "list"; items: { marker: string; indent: number; text: string }[] }
-  | { type: "quote"; text: string }
-  | { type: "rule" }
-  | { type: "paragraph"; text: string }
 
 export type InlineNode =
   | { type: "text"; text: string }
@@ -21,6 +13,14 @@ export type InlineNode =
   | { type: "boldItalic"; children: InlineNode[] }
   | { type: "strike"; children: InlineNode[] }
   | { type: "link"; url: string; children: InlineNode[] }
+
+export type MarkdownBlock =
+  | { type: "code"; code: string; language?: string }
+  | { type: "heading"; level: number; nodes: InlineNode[] }
+  | { type: "list"; items: { marker: string; indent: number; nodes: InlineNode[] }[] }
+  | { type: "quote"; nodes: InlineNode[] }
+  | { type: "rule" }
+  | { type: "paragraph"; nodes: InlineNode[] }
 
 const headingPattern = /^ {0,3}(#{1,6})\s+(.+?)\s*#*$/
 const rulePattern = /^ {0,3}(?:---+|\*\*\*+|___+)\s*$/
@@ -32,95 +32,6 @@ const isBlockStart = (line: string) =>
   headingPattern.test(line) || rulePattern.test(line) || unorderedPattern.test(line) || orderedPattern.test(line) || quotePattern.test(line)
 
 const indentDepth = (spaces: string) => Math.floor(spaces.replace(/\t/g, "  ").length / 2)
-
-function parseProse(source: string): MarkdownBlock[] {
-  const blocks: MarkdownBlock[] = []
-  const lines = source.split("\n")
-  let i = 0
-
-  while (i < lines.length) {
-    const line = lines[i]
-    if (!line.trim()) { i++; continue }
-
-    const heading = headingPattern.exec(line)
-    if (heading) {
-      blocks.push({ type: "heading", level: heading[1].length, text: heading[2] })
-      i++
-      continue
-    }
-
-    if (rulePattern.test(line)) {
-      blocks.push({ type: "rule" })
-      i++
-      continue
-    }
-
-    if (quotePattern.test(line)) {
-      const quoted: string[] = []
-      while (i < lines.length) {
-        const match = quotePattern.exec(lines[i])
-        if (!match) break
-        quoted.push(match[1])
-        i++
-      }
-      blocks.push({ type: "quote", text: quoted.join("\n").trim() })
-      continue
-    }
-
-    if (unorderedPattern.test(line) || orderedPattern.test(line)) {
-      const items: { marker: string; indent: number; text: string }[] = []
-      while (i < lines.length) {
-        const current = lines[i]
-        const ul = unorderedPattern.exec(current)
-        if (ul) {
-          items.push({ marker: "•", indent: indentDepth(ul[1]), text: ul[3] })
-          i++
-          continue
-        }
-        const ol = orderedPattern.exec(current)
-        if (ol) {
-          items.push({ marker: `${ol[2]}.`, indent: indentDepth(ol[1]), text: ol[3] })
-          i++
-          continue
-        }
-        // Indented continuation line belongs to the previous list item.
-        if (items.length > 0 && /^[ \t]{2,}\S/.test(current) && !isBlockStart(current)) {
-          items[items.length - 1].text += ` ${current.trim()}`
-          i++
-          continue
-        }
-        break
-      }
-      blocks.push({ type: "list", items })
-      continue
-    }
-
-    const paragraph: string[] = []
-    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
-      paragraph.push(lines[i])
-      i++
-    }
-    blocks.push({ type: "paragraph", text: paragraph.join("\n") })
-  }
-
-  return blocks
-}
-
-export function parseMarkdown(raw: string): MarkdownBlock[] {
-  const text = raw.replace(/<\/?proposed_plan>\s*/g, "").replace(/\r\n?/g, "\n")
-  const blocks: MarkdownBlock[] = []
-  let offset = 0
-
-  for (const fence of codeFences(text)) {
-    if (fence.start > offset) blocks.push(...parseProse(text.slice(offset, fence.start)))
-    const code = text.slice(fence.bodyStart, codeBodyEnd(text, fence))
-    blocks.push({ type: "code", code, language: fence.language || undefined })
-    offset = fence.end + (text[fence.end] === "\n" ? 1 : 0)
-  }
-
-  if (offset < text.length) blocks.push(...parseProse(text.slice(offset)))
-  return blocks
-}
 
 const inlinePattern =
   /\\([\\`*_{}[\]()#+\-.!~])|`([^`\n]+)`|\[([^\]\n]+)\]\(((?:[^\s()]+|\([^\s()]*\))+)\)|\*\*\*(?!\s)([^\n]+?)(?<!\s)\*\*\*|(?<!\w)___(?!\s)([^\n]+?)(?<!\s)___(?!\w)|\*\*(?!\s)([^\n]+?)(?<!\s)\*\*|(?<!\w)__(?!\s)([^\n]+?)(?<!\s)__(?!\w)|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)|~~(?!\s)([^\n]+?)(?<!\s)~~|(https?:\/\/[^\s<>()]+)/g
@@ -165,6 +76,116 @@ export function parseInline(text: string, depth = 0): InlineNode[] {
   return nodes
 }
 
+function parseProse(source: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = []
+  const lines = source.split("\n")
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) { i++; continue }
+
+    const heading = headingPattern.exec(line)
+    if (heading) {
+      blocks.push({ type: "heading", level: heading[1].length, nodes: parseInline(heading[2]) })
+      i++
+      continue
+    }
+
+    if (rulePattern.test(line)) {
+      blocks.push({ type: "rule" })
+      i++
+      continue
+    }
+
+    if (quotePattern.test(line)) {
+      const quoted: string[] = []
+      while (i < lines.length) {
+        const match = quotePattern.exec(lines[i])
+        if (!match) break
+        quoted.push(match[1])
+        i++
+      }
+      blocks.push({ type: "quote", nodes: parseInline(quoted.join("\n").trim()) })
+      continue
+    }
+
+    if (unorderedPattern.test(line) || orderedPattern.test(line)) {
+      const rawItems: { marker: string; indent: number; text: string }[] = []
+      while (i < lines.length) {
+        const current = lines[i]
+        const ul = unorderedPattern.exec(current)
+        if (ul) {
+          rawItems.push({ marker: "•", indent: indentDepth(ul[1]), text: ul[3] })
+          i++
+          continue
+        }
+        const ol = orderedPattern.exec(current)
+        if (ol) {
+          rawItems.push({ marker: `${ol[2]}.`, indent: indentDepth(ol[1]), text: ol[3] })
+          i++
+          continue
+        }
+        // Indented continuation line belongs to the previous list item.
+        if (rawItems.length > 0 && /^[ \t]{2,}\S/.test(current) && !isBlockStart(current)) {
+          rawItems[rawItems.length - 1].text += ` ${current.trim()}`
+          i++
+          continue
+        }
+        break
+      }
+      blocks.push({
+        type: "list",
+        items: rawItems.map(item => ({ marker: item.marker, indent: item.indent, nodes: parseInline(item.text) })),
+      })
+      continue
+    }
+
+    const paragraph: string[] = []
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+      paragraph.push(lines[i])
+      i++
+    }
+    blocks.push({ type: "paragraph", nodes: parseInline(paragraph.join("\n")) })
+  }
+
+  return blocks
+}
+
+export function parseMarkdown(raw: string): MarkdownBlock[] {
+  const text = raw.replace(/<\/?proposed_plan>\s*/g, "").replace(/\r\n?/g, "\n")
+  const blocks: MarkdownBlock[] = []
+  let offset = 0
+
+  for (const fence of codeFences(text)) {
+    if (fence.start > offset) blocks.push(...parseProse(text.slice(offset, fence.start)))
+    const code = text.slice(fence.bodyStart, codeBodyEnd(text, fence))
+    blocks.push({ type: "code", code, language: fence.language || undefined })
+    offset = fence.end + (text[fence.end] === "\n" ? 1 : 0)
+  }
+
+  if (offset < text.length) blocks.push(...parseProse(text.slice(offset)))
+  return blocks
+}
+
+// Cache parsed ASTs for settled turns so streaming updates and FlashList cell recycling never re-parse them.
+const maxCachedTurns = 250
+const parsedCache = new Map<string, MarkdownBlock[]>()
+
+function getParsedMarkdown(text: string, settled: boolean): MarkdownBlock[] {
+  const cached = parsedCache.get(text)
+  if (cached) return cached
+  const parsed = parseMarkdown(text)
+  if (settled) {
+    if (parsedCache.size >= maxCachedTurns) {
+      const oldest = parsedCache.keys().next().value
+      if (oldest !== undefined) parsedCache.delete(oldest)
+    }
+    parsedCache.set(text, parsed)
+  }
+  return parsed
+}
+
 function openSafeUrl(url: string) {
   if (safeUrl.test(url)) void Linking.openURL(url).catch(() => {})
 }
@@ -206,9 +227,9 @@ function renderInline(nodes: InlineNode[], theme: Theme, keyPrefix = ""): ReactN
   })
 }
 
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, settled = true }: { text: string; settled?: boolean }) {
   const theme = useTheme()
-  const blocks = useMemo(() => parseMarkdown(text), [text])
+  const blocks = useMemo(() => getParsedMarkdown(text, settled), [text, settled])
   if (!blocks.length) return null
 
   return (
@@ -218,7 +239,7 @@ export function Markdown({ text }: { text: string }) {
           case "paragraph":
             return (
               <Text key={index} selectable style={[styles.body, { color: theme.foreground }]}>
-                {renderInline(parseInline(block.text), theme)}
+                {renderInline(block.nodes, theme)}
               </Text>
             )
           case "heading": {
@@ -231,7 +252,7 @@ export function Markdown({ text }: { text: string }) {
                 accessibilityRole="header"
                 style={[size, { color: theme.foreground }, index > 0 && styles.headingGap]}
               >
-                {renderInline(parseInline(block.text), theme)}
+                {renderInline(block.nodes, theme)}
               </Text>
             )
           }
@@ -242,7 +263,7 @@ export function Markdown({ text }: { text: string }) {
                   <View key={itemIndex} style={[styles.listRow, { paddingLeft: Math.min(item.indent, 3) * 14 }]}>
                     <Text style={[styles.listMarker, { color: theme.muted }]}>{item.marker}</Text>
                     <Text selectable style={[styles.body, styles.listText, { color: theme.foreground }]}>
-                      {renderInline(parseInline(item.text), theme)}
+                      {renderInline(item.nodes, theme)}
                     </Text>
                   </View>
                 ))}
@@ -252,7 +273,7 @@ export function Markdown({ text }: { text: string }) {
             return (
               <View key={index} style={[styles.quote, { borderLeftColor: theme.border }]}>
                 <Text selectable style={[styles.quoteText, { color: theme.muted }]}>
-                  {renderInline(parseInline(block.text), theme)}
+                  {renderInline(block.nodes, theme)}
                 </Text>
               </View>
             )
@@ -280,7 +301,7 @@ export function Markdown({ text }: { text: string }) {
       })}
     </View>
   )
-}
+})
 
 const styles = StyleSheet.create({
   root: { gap: 10 },
