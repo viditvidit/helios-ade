@@ -1,164 +1,314 @@
+import { PHONE_PROTOCOL, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
+import { randomUUID } from "expo-crypto"
 import { useSyncExternalStore } from "react"
-import { codex, computers, folderFor, projects, samples, type LoadedChat } from "./samples"
-import type { ChatDetail, ChatTurn, Connection, HubActions, Inbox, InboxChat } from "./types"
+import { AppState, Platform } from "react-native"
+import { HubError, request } from "./api"
+import { HubConnection } from "./connection"
+import { InboxStore } from "./inbox"
+import { isMessage, Outbox, type Message } from "./outbox"
+import { clearSavedData } from "./storage"
+import { pageSize, Transcript } from "./transcripts"
+import type { ChatDetail, Connection, HubActions, Inbox, OutboxMessage } from "./types"
 
 export type * from "./types"
 
-const details = new Map(samples.map(detail => [detail.chat.id, detail]))
-const listeners = new Set<() => void>()
-let inbox: Inbox = { loaded: true, computers, projects, chats: samples.map(detail => detail.chat) }
-let sequence = 0
-let connection: Connection = { state: "live", hubName: "MacBook Pro" }
-const settled = { hasEarlier: false, loadingEarlier: false, queued: [], outbox: [] }
+/** How long an accepted message stays visible while its turn is still on the way. */
+const handoffMs = 10_000
+const openTranscripts = 8
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+type OpenChat = { transcript: Transcript; listeners: Set<() => void>; detail?: ChatDetail; accepted: Message[] }
 
-function publish(id: string, detail?: LoadedChat) {
-  const previous = details.get(id)
-  if (detail) details.set(id, detail)
-  else details.delete(id)
-  if (previous?.chat !== detail?.chat) {
-    inbox = { loaded: true, computers, projects, chats: Array.from(details.values(), item => item.chat) }
+const inboxListeners = new Set<() => void>()
+const connectionListeners = new Set<() => void>()
+const chats = new Map<string, OpenChat>()
+/** The open chat, which the hub streams. */
+let followed: string | undefined
+
+const inbox = new InboxStore()
+const connection: HubConnection = new HubConnection({
+  changed() {
+    for (const listener of connectionListeners) listener()
+    // Unsent messages say whether they are waiting or sending.
+    for (const [id, chat] of chats) if (outbox.for(id).length) publishChat(id, chat)
+  },
+  opened() {
+    connection.send({ type: "inbox", after: inbox.cursor })
+    if (followed) follow(followed)
+    outbox.wake()
+  },
+  message: receive,
+  busy: () => outbox.busy,
+})
+const outbox: Outbox = new Outbox({
+  changed: publish,
+  accepted(command) {
+    inbox.confirm(command)
+    if (command.kind !== "send" && command.kind !== "start") return
+    const chat = chats.get(command.chatId)
+    if (chat) {
+      chat.accepted = [...chat.accepted, { command, attempted: true }]
+      setTimeout(() => {
+        chat.accepted = chat.accepted.filter(message => message.command !== command)
+        publish(command.chatId)
+      }, handoffMs)
+    }
+    // A chat created on this phone had nothing to follow until now.
+    if (command.kind === "start" && followed === command.chatId) follow(command.chatId)
+  },
+  isLive: () => connection.isLive,
+  post: command => post(command),
+  newId: randomUUID,
+})
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const { hub } = connection
+  if (!hub) throw new HubError("Pair with your computer first.", 401)
+  try {
+    return await request<T>(hub, path, body)
+  } catch (error) {
+    if (error instanceof HubError && connection.hub === hub) {
+      if (error.status === 401) connection.refused()
+      // An unanswered request is often the first sign of a dead connection.
+      else if (error.status === 0) void connection.check()
+    }
+    throw error
   }
-  for (const listener of listeners) listener()
 }
+
+const post = (command: PhoneCommand) => call<PhoneReceipt>("/commands", command)
+
+/** Sends a command that only makes sense now. A lost reply is asked for again under the same ID. */
+async function act(command: PhoneCommand) {
+  if (!connection.isLive) throw new Error("Connect to your computer first.")
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const receipt = await post(command)
+      if (receipt.state !== "accepted") throw new Error(receipt.reason)
+      return
+    } catch (error) {
+      if (!(error instanceof HubError) || !error.temporary || attempt === 2) throw error
+      await new Promise(resolve => setTimeout(resolve, 1_000 * 2 ** attempt))
+    }
+  }
+}
+
+function receive(message: PhoneServerMessage) {
+  switch (message.type) {
+    case "inbox": inbox.replace(message.inbox); return publish()
+    case "changes": inbox.change(message); return publish()
+    case "chat": {
+      const chat = chats.get(message.chatId)
+      if (!chat || message.chatId !== followed) return
+      if (!chat.transcript.read(message)) connection.send({ type: "chat", chatId: message.chatId })
+      return publishChat(message.chatId, chat)
+    }
+  }
+}
+
+function publish(chatId?: string) {
+  const before = inbox.view
+  const pending = [...outbox.chatIds].flatMap(id => outbox.for(id))
+  const changed = inbox.refresh(pending)
+  if (chatId) changed.add(chatId)
+  if (inbox.view !== before) for (const listener of inboxListeners) listener()
+  for (const id of changed) {
+    const chat = chats.get(id)
+    if (chat) publishChat(id, chat)
+  }
+}
+
+function publishChat(chatId: string, chat: OpenChat) {
+  chat.detail = describe(chatId, chat)
+  for (const listener of chat.listeners) listener()
+}
+
+function describe(chatId: string, { transcript, accepted }: OpenChat): ChatDetail | undefined {
+  const row = inbox.get(chatId)
+  if (!row) return
+  const arrived = (id: string) => transcript.has(id) || transcript.queued.some(item => item.id === id)
+  const unsent = outbox.for(chatId).filter(isMessage)
+  const live = connection.isLive
+  const messages = [...accepted.filter(({ command }) => !unsent.some(item => item.command.id === command.id)), ...unsent].filter(({ command }) => !arrived(command.id))
+  return {
+    chat: row, turns: transcript.views, hasEarlier: transcript.before !== null, loadingEarlier: transcript.loadingEarlier,
+    approval: transcript.approvals[0],
+    queued: transcript.queued.map(({ id, prompt, state, reason }) => ({ id, prompt, held: state === "held", reason })),
+    outbox: messages.map(({ command, failed }): OutboxMessage => ({
+      id: command.id, prompt: command.prompt, createdAt: command.createdAt, state: failed ? "failed" : live ? "sending" : "waiting", reason: failed,
+    })),
+  }
+}
+
+function open(chatId: string): OpenChat {
+  let chat = chats.get(chatId)
+  if (!chat) {
+    chat = { transcript: new Transcript(chatId), listeners: new Set(), accepted: [] }
+    if (!inbox.has(chatId) && outbox.for(chatId).some(({ command }) => command.kind === "start")) chat.transcript.startEmpty()
+    chat.detail = describe(chatId, chat)
+    chats.set(chatId, chat)
+    for (const [id, old] of chats) {
+      if (chats.size <= openTranscripts) break
+      if (id !== chatId && !old.listeners.size) chats.delete(id)
+    }
+  }
+  return chat
+}
+
+/** Loads what was missed and streams the rest. */
+function follow(chatId: string) {
+  followed = chatId
+  if (!connection.isLive || !inbox.has(chatId)) return
+  connection.send({ type: "chat", chatId })
+  const { transcript } = open(chatId)
+  call<PhoneTurnPage>(`/chats/${chatId}/turns?limit=${pageSize}`).then(page => {
+    transcript.mergeLatest(page)
+    publish(chatId)
+  }, () => {})
+}
+
+function subscribeChat(chatId: string, listener: () => void) {
+  const chat = open(chatId)
+  chat.listeners.add(listener)
+  if (chat.listeners.size === 1) follow(chatId)
+  return () => {
+    chat.listeners.delete(listener)
+    if (chat.listeners.size) return
+    chat.transcript.save()
+    if (followed !== chatId) return
+    followed = undefined
+    connection.send({ type: "chat", chatId: null })
+  }
+}
+
+function subscribeInbox(listener: () => void) {
+  inboxListeners.add(listener)
+  return () => { inboxListeners.delete(listener) }
+}
+
+function subscribeConnection(listener: () => void) {
+  connectionListeners.add(listener)
+  return () => { connectionListeners.delete(listener) }
+}
+
+const readInbox = () => inbox.view
+const readConnection = () => connection.view
 
 export function useInbox(): Inbox {
-  const snapshot = () => inbox
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
+  return useSyncExternalStore(subscribeInbox, readInbox, readInbox)
 }
 
 export function useConnection(): Connection {
-  const snapshot = () => connection
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
+  return useSyncExternalStore(subscribeConnection, readConnection, readConnection)
 }
 
-export function useChat(id: string): ChatDetail | undefined {
-  const snapshot = () => details.get(id)
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
-}
-
-function interrupt(turn: ChatTurn): ChatTurn {
-  return { ...turn, state: "interrupted", finishedAt: Date.now() }
-}
-
-function stream(chat: InboxChat, history: ChatTurn[], turn: ChatTurn, reply: string) {
-  const { id } = chat
-  publish(id, {
-    ...settled, chat: { ...chat, status: "working", action: undefined, updatedAt: Date.now() },
-    turns: [...history, turn],
-  })
-
-  let length = 0
-  function tick() {
-    const detail = details.get(id)
-    const current = detail?.turns.at(-1)
-    // A stop, deletion or newer prompt invalidates this stream.
-    if (!detail || current?.id !== turn.id || current.state !== "running") return
-
-    length += 6
-    const done = length >= reply.length
-    const now = Date.now()
-    const next: ChatTurn = {
-      ...turn, parts: [...turn.parts, { type: "text", text: reply.slice(0, length) }],
-      state: done ? "completed" : "running", finishedAt: done ? now : undefined,
-    }
-    publish(id, {
-      ...settled, chat: done ? { ...detail.chat, status: "review", updatedAt: now } : detail.chat,
-      turns: [...history, next],
-    })
-    if (!done) setTimeout(tick, 120)
+const chatSources = new Map<string, { subscribe: (listener: () => void) => () => void; read: () => ChatDetail | undefined }>()
+function chatSource(chatId: string) {
+  let source = chatSources.get(chatId)
+  if (!source) {
+    source = { subscribe: listener => subscribeChat(chatId, listener), read: () => open(chatId).detail }
+    chatSources.set(chatId, source)
   }
-  setTimeout(tick, 400)
+  return source
 }
 
-function startTurn(chat: InboxChat, turns: ChatTurn[], prompt: string) {
-  const last = turns.at(-1)
-  const { agent, model, providerKind } = last ?? codex
-  const turn: ChatTurn = {
-    id: `turn-${++sequence}`, prompt, agent, model, providerKind, state: "running", startedAt: Date.now(),
-    parts: [{ type: "text", phase: "commentary", text: "I’ll check the project context." }], files: [],
-  }
-  const history = last?.state === "running" ? [...turns.slice(0, -1), interrupt(last)] : turns
-  stream(chat, history, turn, "I’ve added your request to this conversation. This is a **sample reply**. No commands ran and no files changed.")
+export function useChat(chatId: string): ChatDetail | undefined {
+  const { subscribe, read } = chatSource(chatId)
+  return useSyncExternalStore(subscribe, read, read)
 }
 
-function setConnection(next: Connection) {
-  connection = next
-  for (const listener of listeners) listener()
+function parsePairingLink(link: string) {
+  try {
+    const { protocol, hostname, searchParams } = new URL(link.trim())
+    const url = new URL(searchParams.get("url") ?? "")
+    const code = searchParams.get("code")
+    if (protocol === "helios:" && hostname === "pair" && /^https?:$/.test(url.protocol) && code) return { url: url.origin, code, hubId: searchParams.get("hub") }
+  } catch { /* Reported below. */ }
+  throw new Error("This isn’t a Helios pairing code. Open Settings → Devices on your computer to show one.")
+}
+
+function forgetSavedData() {
+  outbox.clear()
+  inbox.clear()
+  chats.clear()
+  chatSources.clear()
+  clearSavedData()
+  publish()
 }
 
 export const hub: HubActions = {
-  async pair() { setConnection({ state: "live", hubName: "MacBook Pro" }) },
-  async unpair() { setConnection({ state: "unpaired" }) },
-  retryConnection() {},
-  async refresh() {},
-  loadEarlier() {},
-  retryMessage() {},
-  withdrawMessage: () => undefined,
-  setPinned(id, pinned) {
-    const detail = details.get(id)
-    if (!detail || detail.chat.pinned === pinned) return
-    publish(id, { ...detail, chat: { ...detail.chat, pinned } })
+  async pair(link) {
+    const { url, code, hubId } = parsePairingLink(link)
+    const name = Platform.OS !== "ios" ? "Android phone" : Platform.isPad ? "iPad" : "iPhone"
+    const credential = await request<PhoneCredential>({ url }, "/pair", { protocol: PHONE_PROTOCOL, code, name })
+    if (hubId && credential.hubId !== hubId) throw new Error("A different computer answered. Show a new code and try again.")
+    // Pairing the same computer again keeps its chats and unsent messages.
+    if (connection.hub?.hubId !== credential.hubId) forgetSavedData()
+    connection.pair({ ...credential, url })
   },
-  setCompleted(id, completed) {
-    const detail = details.get(id)
-    if (!detail) return
-    const wasCompleted = detail.chat.status === "completed"
-    if (completed === wasCompleted) return
-    const last = detail.turns.at(-1)
-    if (detail.chat.status === "working") return
-    const action = detail.approval ? "Review permission" : last?.state === "interrupted" ? "Review paused turn" : undefined
-    publish(id, {
-      ...detail,
-      chat: {
-        ...detail.chat, status: completed ? "completed" : action ? "attention" : "idle",
-        action: completed ? undefined : action, updatedAt: Date.now(),
-      },
-    })
+  async unpair() {
+    await connection.unpair()
+    forgetSavedData()
   },
-  async deleteChat(id) {
-    if (details.has(id)) publish(id)
+  retryConnection: () => connection.retryNow(),
+  async refresh() {
+    try {
+      inbox.replace(await call<PhoneInbox>("/inbox"))
+      publish()
+    } catch { /* The connection status shows what is wrong. */ }
   },
-  markRead(id) {
-    const detail = details.get(id)
-    if (detail?.chat.status !== "review") return
-    publish(id, { ...detail, chat: { ...detail.chat, status: "idle" } })
+  loadEarlier(chatId) {
+    const { transcript } = open(chatId)
+    if (transcript.before === null || transcript.loadingEarlier || !connection.isLive) return
+    transcript.loadingEarlier = true
+    publish(chatId)
+    call<PhoneTurnPage>(`/chats/${chatId}/turns?limit=${pageSize}&before=${transcript.before}`)
+      .then(page => transcript.mergeEarlier(page), () => {})
+      .finally(() => {
+        transcript.loadingEarlier = false
+        publish(chatId)
+      })
   },
-  send(id, prompt) {
-    const detail = details.get(id)
-    if (detail && prompt.trim()) startTurn(detail.chat, detail.turns, prompt)
+
+  setPinned: (chatId, pinned) => outbox.add({ id: randomUUID(), kind: "pin", chatId, pinned }),
+  setCompleted(chatId, completed) {
+    if (inbox.get(chatId)?.status !== "working") outbox.add({ id: randomUUID(), kind: "complete", chatId, completed })
   },
-  async stop(id) {
-    const detail = details.get(id)
-    const last = detail?.turns.at(-1)
-    if (!detail || last?.state !== "running") return
-    publish(id, {
-      ...settled, chat: { ...detail.chat, status: "attention", action: "Review paused turn", updatedAt: Date.now() },
-      turns: [...detail.turns.slice(0, -1), interrupt(last)],
-    })
+  markRead(chatId) {
+    const row = inbox.get(chatId)
+    if (row?.status !== "review") return
+    // The hub's own times, so a wrong phone clock cannot mark a later reply as read.
+    const finished = chats.get(chatId)?.detail?.turns?.at(-1)?.finishedAt ?? 0
+    outbox.add({ id: randomUUID(), kind: "read", chatId, at: Math.max(row.updatedAt, finished) })
   },
-  async answer(id, answer) {
-    const detail = details.get(id)
-    const approval = detail?.approval
-    const last = detail?.turns.at(-1)
-    if (!detail || !approval || !last || approval.id !== answer.id) return
-    if (!approval.options?.some(option => option.id === answer.decision)) return
-    const reply = answer.decision === "accept"
-      ? "The sample suite finished on **Linux VM**. All 42 checks passed."
-      : "I skipped the test suite as requested. No commands ran."
-    stream(detail.chat, detail.turns.slice(0, -1), last, reply)
+  send(chatId, prompt) {
+    if (prompt.trim()) outbox.add({ id: randomUUID(), kind: "send", chatId, prompt, createdAt: Date.now() })
   },
   startChat({ projectId, computerId, prompt }) {
-    const id = `chat-${++sequence}`
-    const chat: InboxChat = {
-      id, projectId, computerId, folder: folderFor(projectId), title: prompt.trim().split("\n")[0],
-      status: "working", pinned: false, updatedAt: Date.now(),
-    }
-    startTurn(chat, [], prompt)
-    return id
+    const chatId = randomUUID()
+    outbox.add({ id: randomUUID(), kind: "start", chatId, projectId, computerId, prompt, createdAt: Date.now() })
+    return chatId
+  },
+  retryMessage: (_chatId, messageId) => outbox.retry(messageId),
+  withdrawMessage: (_chatId, messageId) => outbox.withdraw(messageId),
+
+  async stop(chatId) {
+    const turn = chats.get(chatId)?.detail?.turns?.at(-1)
+    if (turn) await act({ id: randomUUID(), kind: "stop", chatId, runId: turn.id })
+  },
+  answer: (chatId, answer) => act({ id: randomUUID(), kind: "answer", chatId, answer }),
+  async deleteChat(chatId) {
+    // A chat that never reached the hub exists only here.
+    const unsent = !inbox.has(chatId) && !outbox.for(chatId).some(entry => entry.attempted && !entry.failed)
+    if (!unsent) await act({ id: randomUUID(), kind: "delete", chatId })
+    outbox.removeChat(chatId)
+    inbox.remove(chatId)
+    publish(chatId)
   },
 }
+
+// The system can end the app in the background without telling it.
+AppState.addEventListener("change", state => {
+  if (state === "background" && followed) chats.get(followed)?.transcript.save()
+})
+publish()
+connection.start()

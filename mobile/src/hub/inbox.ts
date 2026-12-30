@@ -1,0 +1,109 @@
+import type { PhoneInbox, PhoneServerMessage } from "@helios/shared/phone"
+import { cache, type OutboxCommand, type OutboxEntry } from "./storage"
+import type { Inbox, InboxChat } from "./types"
+
+const cacheKey = "inbox"
+const saveDelayMs = 1_000
+
+const same = <T extends object>(a: T | undefined, b: T) => a !== undefined && Object.keys({ ...a, ...b }).every(key => a[key as keyof T] === b[key as keyof T])
+
+/** The row a chat will have once the hub applies this command. */
+function apply(chat: InboxChat, command: OutboxCommand): InboxChat {
+  switch (command.kind) {
+    case "pin": return { ...chat, pinned: command.pinned }
+    case "complete":
+      if (chat.status === "working" || (chat.status === "completed") === command.completed) return chat
+      return { ...chat, status: command.completed ? "completed" : "idle", action: undefined }
+    case "read": return chat.status === "review" && chat.updatedAt <= command.at ? { ...chat, status: "idle" } : chat
+    default: return chat
+  }
+}
+
+function newChat(command: Extract<OutboxCommand, { kind: "start" }>): InboxChat {
+  const { chatId, projectId, computerId, prompt, createdAt } = command
+  return { id: chatId, title: prompt.trim().split("\n")[0].slice(0, 120), projectId, computerId, folder: "", status: "idle", pinned: false, updatedAt: createdAt }
+}
+
+/** The hub's chat list with this phone's unconfirmed changes on top. Rows keep their identity until they change. */
+export class InboxStore {
+  private server = cache.load<PhoneInbox>(cacheKey)
+  private chats = new Map(this.server?.chats.map(chat => [chat.id, chat]))
+  private shown = new Map<string, InboxChat>()
+  private saving?: ReturnType<typeof setTimeout>
+  view: Inbox = { loaded: false, computers: [], projects: [], chats: [] }
+
+  get cursor() { return this.server?.cursor }
+  get(chatId: string) { return this.shown.get(chatId) }
+  /** Whether the hub has this chat, as opposed to one still waiting to be created. */
+  has(chatId: string) { return this.chats.has(chatId) }
+
+  replace(inbox: PhoneInbox) {
+    const { cursor } = this
+    // A reply to an older request can arrive after newer live changes.
+    if (cursor?.stream === inbox.cursor.stream && inbox.cursor.sequence < cursor.sequence) return
+    this.server = inbox
+    this.chats = new Map(inbox.chats.map(chat => [chat.id, this.keep(chat)]))
+    this.save()
+  }
+
+  change({ cursor, chats, removed, computers, projects }: Extract<PhoneServerMessage, { type: "changes" }>) {
+    if (!this.server) return
+    this.server = { ...this.server, cursor, computers: computers ?? this.server.computers, projects: projects ?? this.server.projects }
+    for (const chat of chats) this.chats.set(chat.id, this.keep(chat))
+    for (const id of removed) this.chats.delete(id)
+    this.save()
+  }
+
+  /** Applies a confirmed command now, so the row does not flicker back before the hub's own update arrives. */
+  confirm(command: OutboxCommand) {
+    const chat = this.chats.get(command.chatId)
+    if (chat) this.chats.set(chat.id, apply(chat, command))
+    else if (command.kind === "start") this.chats.set(command.chatId, newChat(command))
+  }
+
+  remove(chatId: string) {
+    this.chats.delete(chatId)
+    this.save()
+  }
+
+  clear() {
+    clearTimeout(this.saving)
+    this.server = undefined
+    this.chats.clear()
+  }
+
+  /** Rebuilds the visible list. Returns the chats whose row changed. */
+  refresh(pending: Iterable<OutboxEntry>): Set<string> {
+    const next = new Map(this.chats)
+    for (const { command } of pending) {
+      const chat = next.get(command.chatId)
+      if (chat) next.set(chat.id, apply(chat, command))
+      else if (command.kind === "start") next.set(command.chatId, newChat(command))
+    }
+    const changed = new Set<string>()
+    for (const [id, chat] of next) {
+      const before = this.shown.get(id)
+      if (before && same(before, chat)) next.set(id, before)
+      else changed.add(id)
+    }
+    for (const id of this.shown.keys()) if (!next.has(id)) changed.add(id)
+    this.shown = next
+    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], loaded = this.server !== undefined
+    if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects) {
+      this.view = { loaded, computers, projects, chats: [...next.values()] }
+    }
+    return changed
+  }
+
+  private keep(chat: InboxChat) {
+    const old = this.chats.get(chat.id)
+    return old && same(old, chat) ? old : chat
+  }
+
+  private save() {
+    this.saving ??= setTimeout(() => {
+      this.saving = undefined
+      if (this.server) cache.save(cacheKey, JSON.stringify({ ...this.server, chats: [...this.chats.values()] }))
+    }, saveDelayMs)
+  }
+}

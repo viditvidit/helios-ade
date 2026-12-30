@@ -1,0 +1,33 @@
+import { PHONE_PATH } from "@helios/shared/phone"
+import type { SavedHub } from "./storage"
+
+/** `status` is 0 when no answer arrived, which leaves the outcome of a command unknown. */
+export class HubError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+  /** The same request can be sent again. Any other error is the hub's final answer. */
+  get temporary() { return this.status === 0 || this.status === 408 || this.status === 429 || this.status >= 500 }
+}
+
+export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }, path: string, body?: unknown): Promise<T> {
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), 15_000)
+  try {
+    const response = await fetch(hub.url + PHONE_PATH + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", ...(hub.token ? { Authorization: `Bearer ${hub.token}` } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: abort.signal,
+    })
+    const result = await response.json().catch(() => undefined) as (T & { error?: string }) | undefined
+    if (!response.ok) throw new HubError(result?.error ?? "Your computer could not handle this request.", response.status)
+    if (result === undefined) throw new HubError("The connection dropped before the reply finished.", 0)
+    return result
+  } catch (error) {
+    throw error instanceof HubError ? error : new HubError("Can’t reach your computer.", 0)
+  } finally {
+    clearTimeout(timer)
+  }
+}
