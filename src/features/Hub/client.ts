@@ -653,6 +653,8 @@ export class HubClient implements WorkspaceRunner {
           this.forgetThreadHistory(id)
         }
         for (const item of added) {
+          // A retryable start may have removed its empty shell before succeeding with the same ID.
+          this.expiredChats.delete(item.chat.id)
           this.phoneAdds.set(item.chat.id, item)
           this.threadProjects.set(item.chat.id, item.projectId)
         }
