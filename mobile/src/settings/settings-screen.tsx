@@ -230,6 +230,24 @@ export function SettingsScreen() {
           })}
         </View>
       </View>
+
+      <View style={styles.section}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: theme.muted }]}>Lock Screen</Text>
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Live Activities, start one with sample content"
+            onPress={() => router.push("/live-activities")}
+            style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.secondary }]}
+          >
+            <View style={styles.rowMain}>
+              <Text style={[styles.rowTitle, { color: theme.foreground }]}>Live Activities</Text>
+              <Text style={[styles.rowSub, { color: theme.muted }]}>Start one with sample content</Text>
+            </View>
+            <Icon icon={ArrowRight01Icon} size={18} color="muted" />
+          </Pressable>
+        </View>
+      </View>
     </ScrollView>
   )
 }

@@ -63,4 +63,6 @@ const dark: Theme = {
 }
 
 export type Theme = typeof light
+/** For surfaces that are dark in both modes, such as the Dynamic Island. */
+export const darkTheme = dark
 export const useTheme = (): Theme => useColorScheme() === "dark" ? dark : light
