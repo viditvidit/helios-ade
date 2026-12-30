@@ -13,7 +13,9 @@ export function SimulatorDeviceSetting({ client }: { client: HubClient }) {
     let live = true
     void client.simulator.list("local").then(hosts => {
       if (live) setHost(hosts[0])
-    }).catch(() => {})
+    }).catch(cause => {
+      if (live) setError(cause instanceof Error ? cause.message : String(cause))
+    })
     return () => { live = false }
   }, [client])
 
@@ -34,9 +36,11 @@ export function SimulatorDeviceSetting({ client }: { client: HubClient }) {
         host.ios.available ? `iOS: ${host.ios.details?.[0] ?? "Ready"}` : `iOS: ${host.ios.reason ?? "Unavailable"}`,
         host.android.available ? `Android: ${host.android.details?.[0] ?? "Ready"}` : `Android: ${host.android.reason ?? "Unavailable"}`,
       ].join(" · ")
-    : "Stream and interact with iOS Simulators and Android Emulators beside a chat."
+    : "Checking available simulators…"
 
   return <SettingRow id="use-simulators" title="Use simulators" description={error || summary}>
-    <Switch id="use-simulators" checked={host?.enabled ?? true} disabled={busy} onCheckedChange={checked => void toggle(checked)} />
+    <Switch id="use-simulators" checked={Boolean(host?.enabled)} disabled={!host || busy}
+      className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      onCheckedChange={checked => void toggle(checked)} />
   </SettingRow>
 }

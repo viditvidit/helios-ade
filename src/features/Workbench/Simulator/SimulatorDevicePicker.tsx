@@ -1,10 +1,8 @@
-import {
-  ComputerIcon,
-  PlayIcon,
-  RefreshIcon,
-  SmartPhone01Icon,
-} from "@hugeicons/core-free-icons"
-import { cn } from "@/lib/utils"
+import { useState } from "react"
+import { PlayIcon, RefreshIcon, Search01Icon, SmartPhone01Icon, Tablet01Icon } from "@hugeicons/core-free-icons"
+import { DeviceIcon } from "@/components/DeviceIcon"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { simulatorVersion } from "./useSimulator"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,17 +13,8 @@ import { Spinner } from "@/components/ui/spinner"
 import type {
   PlatformCapability,
   SimulatorDevice,
-  SimulatorDeviceState,
   SimulatorHostCapabilities,
 } from "@/shared/simulator"
-
-function stateBadge(state: SimulatorDeviceState): { label: string; variant: "success" | "waiting" | "neutral" } {
-  if (state === "booted") return { label: "Booted", variant: "success" }
-  if (state === "booting") return { label: "Booting", variant: "waiting" }
-  if (state === "shutting-down") return { label: "Shutting down", variant: "waiting" }
-  if (state === "shutdown") return { label: "Shutdown", variant: "neutral" }
-  return { label: "Unknown", variant: "neutral" }
-}
 
 function sortDevices(devices: SimulatorDevice[]) {
   return [...devices].sort((a, b) => {
@@ -33,7 +22,7 @@ function sortDevices(devices: SimulatorDevice[]) {
     const bBooted = b.state === "booted" ? 0 : 1
     if (aBooted !== bBooted) return aBooted - bBooted
     if (a.platform !== b.platform) return a.platform.localeCompare(b.platform)
-    return a.name.localeCompare(b.name)
+    return a.name.localeCompare(b.name, undefined, { numeric: true }) || simulatorVersion(b).localeCompare(simulatorVersion(a), undefined, { numeric: true })
   })
 }
 
@@ -56,7 +45,6 @@ export function SimulatorDevicePicker({
   onRefresh,
   onEnableHost,
   onSelectDevice,
-  onOpenUpdates,
   hasClient,
 }: {
   hosts: SimulatorHostCapabilities[]
@@ -67,37 +55,27 @@ export function SimulatorDevicePicker({
   onRefresh: () => void
   onEnableHost: (computerId: string) => void
   onSelectDevice: (device: SimulatorDevice) => void
-  onOpenUpdates?: () => void
   hasClient: boolean
 }) {
-  const hasToolUpdate = Boolean(onOpenUpdates && hosts.some(host => host.tools.deviceHub.updateAvailable || host.tools.agentDevice.updateAvailable))
+  const [query, setQuery] = useState("")
+  const term = query.trim().toLowerCase()
+  const hasToolUpdate = hosts.some(host => host.tools.deviceHub.updateAvailable || host.tools.agentDevice.updateAvailable)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-background">
-      <div className="flex items-center justify-between gap-2 border-b border-border/30 bg-(--settings-surface) px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon icon={SmartPhone01Icon} size={15} className="shrink-0 text-muted-foreground" />
-          <h2 className="truncate text-[13px] font-medium">Simulators</h2>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {hasToolUpdate && (
-            <Button type="button" variant="ghost" size="xs" onClick={onOpenUpdates}>
-              Updates available
-            </Button>
-          )}
-          <IconButton
-            size="icon-xs"
-            label="Refresh simulators"
-            title="Refresh simulators"
-            disabled={!hasClient || loading}
-            onClick={onRefresh}
-          >
-            <Icon icon={RefreshIcon} size={14} className={cn(loading && "animate-spin motion-reduce:animate-none")} />
-          </IconButton>
-        </div>
+    <div className="@container flex min-h-0 flex-1 flex-col bg-background [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring">
+      <div className="flex items-center gap-1 px-3 py-1.5 @max-[300px]:flex-wrap">
+        <InputGroup className="h-[30px] border-border/30 bg-(--settings-surface) focus-within:border-input dark:bg-(--settings-surface)">
+          <InputGroupAddon><Icon icon={Search01Icon} /></InputGroupAddon>
+          <InputGroupInput type="search" aria-label="Search simulators" placeholder="Search simulators…"
+            className="text-[length:12px]" value={query} onChange={event => setQuery(event.currentTarget.value)} />
+        </InputGroup>
+        {hasToolUpdate && <Button type="button" variant="ghost" size="xs"
+          onClick={() => window.dispatchEvent(new CustomEvent("helios:open-settings", { detail: "updates" }))}>Updates available</Button>}
+        <IconButton label="Refresh simulators" title="Refresh simulators" disabled={!hasClient || loading} onClick={onRefresh}>
+          <Icon icon={RefreshIcon} className={loading ? "motion-safe:animate-spin" : undefined} />
+        </IconButton>
       </div>
-
-      <div className="flex flex-1 flex-col gap-3 p-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-1 pb-3">
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -121,18 +99,19 @@ export function SimulatorDevicePicker({
           </Empty>
         ) : (
           hosts.map(host => {
-            const devices = sortDevices(host.devices)
+            const devices = sortDevices(host.devices.filter(device =>
+              `${device.name} ${simulatorVersion(device)}`.toLowerCase().includes(term)))
             const enabling = enablingHostId === host.computerId
             return (
               <section
                 key={host.computerId}
                 aria-label={host.computerName}
-                className="flex flex-col gap-2 rounded-xl border border-border/30 bg-(--settings-surface) p-3"
+                className="flex flex-col gap-2 wrap-anywhere"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon icon={ComputerIcon} size={15} className="shrink-0 text-muted-foreground" />
-                    <h3 className="truncate text-[13px] font-medium">{host.computerName}</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                    <DeviceIcon computerId={host.computerId} size={15} className="shrink-0" />
+                    <h3 className="truncate text-xs font-medium">{host.computerName}</h3>
                     {!host.online ? (
                       <Badge variant="neutral">Offline</Badge>
                     ) : !host.enabled ? (
@@ -167,59 +146,45 @@ export function SimulatorDevicePicker({
                         Node.js {host.nodeVersion ?? "version"} is unsupported for simulator helpers.
                       </p>
                     )}
+                    {devices.length === 0 ? (
+                      <p className="px-1 text-xs text-muted-foreground">
+                        {term ? "No matching simulators." : "No simulators detected on this computer."}
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-(--settings-surface) px-3 @max-[280px]:px-1">
+                        {devices.map(device => {
+                          const key = `${device.computerId}:${device.id}`
+                          const booting = bootingDeviceKey === key || device.state === "booting"
+                          const stopping = device.state === "shutting-down"
+                          const running = device.state === "booted"
+                          const action = booting ? "Starting…" : stopping ? "Stopping…" : running ? "Open" : "Start"
+                          const version = simulatorVersion(device)
+                          return <li key={key} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
+                            <Icon icon={/ipad|tablet/i.test(device.name) ? Tablet01Icon : SmartPhone01Icon}
+                              className="shrink-0 text-muted-foreground @max-[280px]:hidden" />
+                            <div className="flex min-w-0 flex-1 flex-col @min-[390px]:flex-row @min-[390px]:items-baseline @min-[390px]:gap-2">
+                              <span className="truncate text-[13px]" title={device.name}>{device.name}</span>
+                              <span className="shrink-0 text-xs text-muted-foreground">{version}</span>
+                              {device.inputBlocked && <span className="text-xs text-(--attention)">Input blocked</span>}
+                              {device.state === "unknown" && <span className="text-xs text-muted-foreground">Unknown</span>}
+                            </div>
+                            {running && <Badge variant="success" className="min-h-5 py-0 @max-[280px]:sr-only">Running</Badge>}
+                            <Button type="button" variant={running ? "default" : "ghost"} size="xs"
+                              className={running ? "min-w-16" : "min-w-16 text-muted-foreground hover:text-foreground"}
+                              aria-label={`${action} ${device.name}, ${version}`}
+                              disabled={Boolean(bootingDeviceKey) || booting || stopping} onClick={() => onSelectDevice(device)}>
+                              {booting || stopping ? <Spinner className="size-3" /> : !running && <Icon icon={PlayIcon} />}
+                              {action}
+                            </Button>
+                          </li>
+                        })}
+                      </ul>
+                    )}
                     {(!host.ios.available || !host.android.available) && (
-                      <div className="flex flex-col gap-0.5">
+                      <div className="flex flex-col gap-0.5 px-1">
                         <PlatformUnavailable label="iOS" capability={host.ios} />
                         <PlatformUnavailable label="Android" capability={host.android} />
                       </div>
-                    )}
-                    {devices.length === 0 ? (
-                      <p className="text-[12px]/[17px] text-muted-foreground">No simulators detected on this computer.</p>
-                    ) : (
-                      <ul className="flex flex-col divide-y divide-border/30">
-                        {devices.map(device => {
-                          const badge = stateBadge(device.state)
-                          const key = `${device.computerId}:${device.id}`
-                          const booting = bootingDeviceKey === key || device.state === "booting"
-                          const shuttingDown = device.state === "shutting-down"
-                          const booted = device.state === "booted"
-                          return (
-                            <li key={key} className="flex items-center justify-between gap-3 py-2 first:pt-1 last:pb-0">
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <Icon icon={SmartPhone01Icon} size={16} className="shrink-0 text-muted-foreground" />
-                                <div className="flex min-w-0 flex-col">
-                                  <div className="flex min-w-0 items-center gap-1.5">
-                                    <span className="truncate text-[13px] font-medium">{device.name}</span>
-                                    <Badge variant={badge.variant} className="min-h-5 px-1.5 py-0 text-[10px]/[14px]">
-                                      {badge.label}
-                                    </Badge>
-                                  </div>
-                                  <span className="truncate text-[11px]/[16px] text-muted-foreground">
-                                    {device.osVersion
-                                      ? (device.osVersion.toLowerCase().startsWith(device.platform) ? device.osVersion : `${device.platform === "ios" ? "iOS" : "Android"} ${device.osVersion}`)
-                                      : (device.platform === "ios" ? "iOS" : "Android")}
-                                    {device.inputBlocked ? " · Input blocked" : ""}
-                                  </span>
-                                </div>
-                              </div>
-                              <Button
-                                type="button"
-                                variant={booted ? "default" : "outline"}
-                                size="xs"
-                                disabled={booting || shuttingDown}
-                                onClick={() => onSelectDevice(device)}
-                              >
-                                {booting || shuttingDown ? (
-                                  <Spinner className="size-3" />
-                                ) : (
-                                  <Icon icon={PlayIcon} size={12} />
-                                )}
-                                {booting ? "Booting…" : shuttingDown ? "Stopping…" : booted ? "Open" : "Boot"}
-                              </Button>
-                            </li>
-                          )
-                        })}
-                      </ul>
                     )}
                   </>
                 )}

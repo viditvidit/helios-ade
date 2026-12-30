@@ -4,11 +4,12 @@ import { SettingRow } from "@/features/Settings"
 import type { SimulatorHostCapabilities, SimulatorToolStatus } from "@/shared/simulator"
 import type { HubClient } from "../client"
 
-function toolDescription(tool: SimulatorToolStatus, error: string) {
-  if (error) return error
+function toolDescription(tool: SimulatorToolStatus) {
+  if (tool.error) return tool.error
   if (tool.installing) return "Installing…"
+  if (tool.updateAvailable) return [tool.installedVersion && `Installed ${tool.installedVersion}`, `Available ${tool.pinnedVersion}`].filter(Boolean).join(" · ")
   if (tool.installed) return `Installed ${tool.installedVersion ?? tool.pinnedVersion} · Up to date`
-  return `Not installed · Pinned ${tool.pinnedVersion}`
+  return `Not installed · Available ${tool.pinnedVersion}`
 }
 
 export function SimulatorUpdate({ client, hostId, revision, disabled }: {
@@ -19,47 +20,47 @@ export function SimulatorUpdate({ client, hostId, revision, disabled }: {
 }) {
   const [host, setHost] = useState<SimulatorHostCapabilities>()
   const [busyTool, setBusyTool] = useState<string>("")
-  const [error, setError] = useState("")
+  const [error, setError] = useState<{ tool?: string; message: string }>()
 
   useEffect(() => {
     let live = true
     void client.simulator.list(hostId).then(hosts => {
-      if (live) { setHost(hosts[0]); setError("") }
+      if (live) { setHost(hosts[0]); setError(undefined) }
     }).catch(cause => {
-      if (live) setError(cause instanceof Error ? cause.message : String(cause))
+      if (live) setError({ message: cause instanceof Error ? cause.message : String(cause) })
     })
     return () => { live = false }
   }, [client, hostId, revision])
 
   async function install(tool: "expo-device-hub" | "agent-device") {
     setBusyTool(tool)
-    setError("")
+    setError(undefined)
     try {
       const updated = await client.simulator.installTools(hostId, tool)
       setHost(updated)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError({ tool, message: cause instanceof Error ? cause.message : String(cause) })
     } finally {
       setBusyTool("")
     }
   }
 
-  if (!host && !error) return null
-  if (host && !host.ios.available && !host.android.available && !host.tools.deviceHub.installed && !host.tools.agentDevice.installed) {
+  if (error && !error.tool) return <SettingRow title="Simulator tools" description={error.message}>{null}</SettingRow>
+  if (!host || (!host.ios.available && !host.android.available && !host.tools.deviceHub.installed && !host.tools.agentDevice.installed)) {
     return null
   }
 
-  const tools: Array<{ key: "expo-device-hub" | "agent-device"; title: string; status?: SimulatorToolStatus }> = [
-    { key: "expo-device-hub", title: "Simulator stream helper (expo-device-hub)", status: host?.tools.deviceHub },
-    { key: "agent-device", title: "Simulator agent CLI (agent-device)", status: host?.tools.agentDevice },
+  const tools = [
+    { title: "Simulator stream helper", status: host.tools.deviceHub },
+    { title: "Simulator agent tools", status: host.tools.agentDevice },
   ]
 
   return <>
-    {tools.map(({ key, title, status }) => status && (
-      <SettingRow key={key} title={title} description={toolDescription(status, busyTool === key ? "" : error)}>
+    {tools.map(({ title, status }) => (
+      <SettingRow key={status.name} title={title} description={error?.tool === status.name ? error.message : `${status.name} · ${toolDescription(status)}`}>
         {(!status.installed || status.updateAvailable) && (
-          <Button size="sm" variant="outline" disabled={disabled || Boolean(busyTool) || status.installing} onClick={() => void install(key)}>
-            {busyTool === key || status.installing ? "Installing…" : status.installed ? "Update" : "Install"}
+          <Button size="sm" variant="outline" disabled={disabled || Boolean(busyTool) || status.installing} onClick={() => void install(status.name)}>
+            {busyTool === status.name || status.installing ? "Installing…" : status.installed ? "Update" : "Install"}
           </Button>
         )}
       </SettingRow>

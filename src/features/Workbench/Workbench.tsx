@@ -447,7 +447,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, simu
                 : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
               <span className="truncate">{title}{tab.kind === "file" && !tab.directory && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
               {tab.id === "changes" && <UncommittedDiffTotals trees={changesTrees} />}
-              {tab.kind === "simulator" && simulatorBinding?.agentDriving && tab.deviceId === simulatorBinding.deviceId && (
+              {tab.kind === "simulator" && simulatorBinding?.agentDriving && tab.computerId === simulatorBinding.computerId && tab.deviceId === simulatorBinding.deviceId && (
                 <span aria-label="Agent driving simulator" className="size-1.5 shrink-0 animate-pulse rounded-full bg-(--running) motion-reduce:animate-none" />
               )}
               {dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}

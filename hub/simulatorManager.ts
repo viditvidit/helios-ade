@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -33,6 +34,7 @@ import type { Store } from "./store.ts"
 import { projectWritesAllowed } from "./workspaceApproval.ts"
 
 const execute = promisify(execFile)
+const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024
 const HUB_READY_TIMEOUT_MS = 20_000
 const HUB_TOKEN_PATTERN = /\btoken=([\w.~-]+)/
 const HUB_PORT_PATTERN = /https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/
@@ -511,19 +513,24 @@ export class SimulatorManager {
       return Buffer.from(encoded.base64, "base64")
     }
     if (platform === "ios") {
-      const { stdout } = await execute("xcrun", ["simctl", "io", id, "screenshot", "--type=png", "-"], {
-        encoding: "buffer",
-        timeout: 15_000,
-        maxBuffer: 25 * 1024 * 1024,
-      })
-      return stdout
+      // Xcode 27 can treat "-" as a literal filename and return empty stdout.
+      const directory = await mkdtemp(join(tmpdir(), "helios-simulator-"))
+      try {
+        const file = join(directory, "screen.png")
+        await execute("xcrun", ["simctl", "io", id, "screenshot", "--type=png", file], { timeout: 15_000 })
+        const { size } = await stat(file)
+        if (!size || size > MAX_SCREENSHOT_BYTES) throw new Error("The simulator screenshot was empty or exceeded 25 MiB.")
+        return await readFile(file)
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
     }
     const sdk = await resolveAndroidSdk()
     if (!sdk.adb) throw new Error("Android SDK Platform-Tools (adb) not found.")
     const { stdout } = await execute(sdk.adb, ["-s", id, "exec-out", "screencap", "-p"], {
       encoding: "buffer",
       timeout: 15_000,
-      maxBuffer: 25 * 1024 * 1024,
+      maxBuffer: MAX_SCREENSHOT_BYTES,
     })
     return stdout
   }

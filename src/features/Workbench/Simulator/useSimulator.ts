@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type {
   SimulatorChatBinding,
   SimulatorClient,
@@ -17,6 +17,15 @@ export type SimulatorSelection = {
 }
 
 const FRAME_POLL_INTERVAL_MS = 500
+
+export function simulatorVersion({ platform, osVersion }: SimulatorDevice) {
+  if (osVersion && !/^\d/.test(osVersion)) return osVersion
+  return [platform === "ios" ? "iOS" : "Android", osVersion].filter(Boolean).join(" ")
+}
+
+export function selectionFor(device: SimulatorDevice): SimulatorSelection {
+  return { computerId: device.computerId, platform: device.platform, deviceId: device.id, deviceName: device.name }
+}
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message.trim() ? error.message : fallback
@@ -125,10 +134,11 @@ export function useSimulator({
     [selectedHost, selection],
   )
   const hostOffline = Boolean(selectedHost && !selectedHost.online)
+  const selectBootedDevice = useEffectEvent((device: SimulatorDevice) => onSelect(selectionFor(device)))
 
   // Open stream when a device is selected (booting first if needed), and close it on unmount/switch without powering off.
   useEffect(() => {
-    if (!client || !selection || hostOffline) {
+    if (!client || !selection || hostOffline || !visible) {
       setStream(undefined)
       setStreamPhase("idle")
       setStreamError(undefined)
@@ -156,6 +166,8 @@ export function useSimulator({
           const booted = await client.boot(computerId, deviceId, platform)
           if (cancelled) return
           setHosts(current => patchDevice(current, computerId, deviceId, () => booted))
+          // A stopped Android virtual device gets a new serial when it starts.
+          if (booted.id !== deviceId) return selectBootedDevice(booted)
         } catch (error) {
           if (cancelled) return
           setStreamPhase("error")
@@ -184,7 +196,7 @@ export function useSimulator({
       cancelled = true
       void client.closeStream(computerId, deviceId, threadId).catch(() => {})
     }
-  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, hostOffline])
+  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, hostOffline, visible])
 
   const useMjpeg = Boolean(stream?.helperRunning && stream.mjpegUrl && !mjpegFailed)
   const shouldPollFrames = Boolean(visible && !documentHidden && stream?.frameUrl && !useMjpeg && streamPhase === "ready")
@@ -196,17 +208,24 @@ export function useSimulator({
     let timer: number | undefined
     const url = stream.frameUrl
 
+    let failures = 0
     const tick = () => {
       if (!active) return
       const nextUrl = withCacheBust(url, Date.now())
       const img = new Image()
       img.onload = () => {
         if (!active) return
+        failures = 0
         setFrameSrc(nextUrl)
         timer = window.setTimeout(tick, FRAME_POLL_INTERVAL_MS)
       }
       img.onerror = () => {
         if (!active) return
+        if (++failures >= 3) {
+          setStreamError("The simulator stopped sending frames. Retry to reconnect.")
+          setStreamPhase("error")
+          return
+        }
         timer = window.setTimeout(tick, FRAME_POLL_INTERVAL_MS)
       }
       img.src = nextUrl
@@ -259,12 +278,7 @@ export function useSimulator({
         ? device
         : await client.boot(device.computerId, device.id, device.platform)
       setHosts(current => patchDevice(current, device.computerId, device.id, () => booted))
-      onSelect({
-        computerId: device.computerId,
-        platform: device.platform,
-        deviceId: device.id,
-        deviceName: device.name,
-      })
+      onSelect(selectionFor(booted))
     } catch (error) {
       setHostsError(errorMessage(error, `Could not boot ${device.name}.`))
     } finally {
@@ -280,12 +294,13 @@ export function useSimulator({
       await client.shutdown(selection.computerId, selection.deviceId, selection.platform)
       setHosts(current => patchDevice(current, selection.computerId, selection.deviceId, device => ({ ...device, state: "shutdown" })))
       onSelect(undefined)
+      if (selection.platform === "android") void refreshHosts()
     } catch (error) {
       setActionError(errorMessage(error, "Could not power off simulator."))
     } finally {
       setShuttingDown(false)
     }
-  }, [client, selection, onSelect])
+  }, [client, selection, onSelect, refreshHosts])
 
   const sendInput = useCallback(async (action: SimulatorInputAction) => {
     if (!client || !selection) return
