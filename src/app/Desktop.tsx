@@ -264,6 +264,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [splitFeedback, setSplitFeedback] = useState("")
   const [claimedSplitId, setClaimedSplitId] = useState<string>()
   const splitRequest = useRef(0)
+  const selectRequest = useRef(0)
   const [workspaceWidth, setWorkspaceWidth] = useState(0)
   const settingsReturnFocus = useRef<HTMLElement>(null)
   const searchReturnFocus = useRef<HTMLElement>(null)
@@ -432,7 +433,12 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const rows = computerRows?.projectId === projectId ? computerRows?.rows : undefined
   const delegations = runner?.delegations?.views() ?? emptyDelegations
   const computerName = useCallback((id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id, [runner])
-  const ownsChat = (id: string) => ownChatWindow ? id === ownChatWindow : !chatWindows.moved.has(id)
+  const ownsChat = (id: string) => {
+    const ownerProject = desktop.projects.find(item => item.sessions.some(chat => chat.id === id))
+    const chat = ownerProject?.sessions.find(item => item.id === id)
+    const rootId = (ownerProject && chat ? workbenchParent(ownerProject, chat, delegations)?.id : undefined) ?? id
+    return chatWindows.owns(rootId)
+  }
   const { moveChat, switchingTo } = useChatMoves({
     runner, connecting, computerName, owns: ownsChat,
     title: id => getChat(id)?.title ?? "Chat",
@@ -507,16 +513,6 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     })
   }, [projectId, draftIdTaken])
   const visibleChatId = selectedSession?.id
-  const claimChatWindow = chatWindows.claim
-  useEffect(() => {
-    if (!visibleChatId || connecting) return
-    let current = true
-    void claimChatWindow(visibleChatId).then(ownedElsewhere => {
-      if (!current || !ownedElsewhere) return
-      setDesktop(state => ({ ...state, projects: state.projects.map(project => closeSession(project, visibleChatId)) }))
-    })
-    return () => { current = false }
-  }, [visibleChatId, connecting, claimChatWindow])
 
   const delegationByChild = useMemo(() => new Map(delegations.map(task => [task.child.id, task])), [delegations])
   const workingChats = useMemo(() => {
@@ -560,21 +556,54 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     !chatWindows.moved.has(splitCandidate.id) ? splitCandidate.id : undefined
   const splitChat = validSplitId && claimedSplitId === validSplitId ? splitCandidate : undefined
   const splitVisible = Boolean(splitChat && workspaceWidth >= CHAT_PANE_MIN * 2 + 1)
+  const splitSecondaryId = split?.secondaryId
+  const syncChatWindow = chatWindows.sync
+  const heldChats = useMemo(
+    () => [visibleChatId, validSplitId].filter((id): id is string => Boolean(id)),
+    [visibleChatId, validSplitId],
+  )
+  const heldChatsRef = useRef(heldChats)
+  const previousHeldRef = useRef<readonly string[]>(heldChats)
+  heldChatsRef.current = heldChats
   useEffect(() => {
-    if (!split || connecting) return
-    if (split.secondaryId !== validSplitId) {
+    if (projectId && project?.active && chatWindows.moved.has(project.active) && desktop.draftProjectId !== projectId) {
+      setDesktop(state => state.projectId === projectId && state.draftProjectId !== projectId
+        ? { ...state, draftProjectId: projectId } : state)
+    }
+  }, [projectId, project?.active, chatWindows.moved, desktop.draftProjectId])
+  useEffect(() => {
+    if (connecting) return
+    if (splitSecondaryId && splitSecondaryId !== validSplitId) {
       setSplit(undefined)
       return
     }
-    if (validSplitId === claimedSplitId) return
+    const released = previousHeldRef.current.some(id => !heldChats.includes(id))
+    previousHeldRef.current = heldChats
     let current = true
-    void claimChatWindow(validSplitId).then(ownedElsewhere => {
-      if (!current) return
-      if (ownedElsewhere) setSplit(undefined)
-      else setClaimedSplitId(validSplitId)
-    })
-    return () => { current = false }
-  }, [claimedSplitId, claimChatWindow, connecting, split, setSplit, validSplitId])
+    const sync = (flush: boolean) => {
+      const prepare = flush && persistence ? persistence.save(desktopRef.current).catch(() => {}) : Promise.resolve()
+      void prepare.then(() => current ? syncChatWindow(heldChats) : undefined).then(conflicts => {
+        if (!current || !conflicts) return
+        const conflictSet = new Set(conflicts)
+        if (visibleChatId && conflictSet.has(visibleChatId)) {
+          setDesktop(state => ({ ...state, projects: state.projects.map(project => closeSession(project, visibleChatId)) }))
+        }
+        if (validSplitId) {
+          if (conflictSet.has(validSplitId)) setSplit(undefined)
+          else setClaimedSplitId(validSplitId)
+        } else {
+          setClaimedSplitId(previous => previous === undefined ? previous : undefined)
+        }
+      })
+    }
+    sync(released)
+    const onFocus = () => sync(false)
+    window.addEventListener("focus", onFocus)
+    return () => {
+      current = false
+      window.removeEventListener("focus", onFocus)
+    }
+  }, [visibleChatId, validSplitId, splitSecondaryId, heldChats, connecting, persistence, setSplit, syncChatWindow])
   const splitFits = !splitVisible || workspaceWidth >= CHAT_PANE_MIN * 2 + 170
   const readSidePane = useCallback(() => isWorkbenchOpen(readPreferences(), activeId, hasWorkbenchTabs, splitFits), [activeId, hasWorkbenchTabs, readPreferences, splitFits])
   const splitBlocksWorkbench = usePreference(state => {
@@ -906,6 +935,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       if (!chat) return false
       const ownerId = projectKey(targetProject)
       const parent = workbenchParent(targetProject, chat, delegations)
+      if (chatWindows.isMoved(parent?.id ?? chat.id)) return false
       const openInWorkbench = parent && chatVisible(parent)
       // Start the read before rendering the new pane. The visibility effect shares this request.
       if (chat.history === "none" && !chat.historyError) void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
@@ -920,7 +950,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     }
     setDestination("home")
     return true
-  }, [delegations, scratchpads, setWorkbenchVisible, ensureHistory])
+  }, [delegations, scratchpads, setWorkbenchVisible, ensureHistory, chatWindows.isMoved])
 
   const navHistory = useNavigationHistory(
     currentNavEntry,
@@ -1448,10 +1478,18 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const active = project?.active
     const width = mainRef.current?.clientWidth ?? 0
     const fits = width >= CHAT_PANE_MIN * 2 + 1
-    if (await chatWindows.claim(id, fits || id === visibleChatId) || request !== splitRequest.current) return
+    const shouldClaim = fits || id === visibleChatId
+    if (await chatWindows.claim(id, shouldClaim)) return
+    if (request !== splitRequest.current) {
+      if (shouldClaim) void chatWindows.sync(heldChatsRef.current)
+      return
+    }
     const currentPrimary = desktopRef.current.projects.find(item => projectKey(item) === projectId)
     const currentOwner = desktopRef.current.projects.find(item => projectKey(item) === ownerId)
-    if (desktopRef.current.projectId !== projectId || currentPrimary?.active !== active || !currentOwner?.sessions.some(chat => chat.id === id)) return
+    if (desktopRef.current.projectId !== projectId || currentPrimary?.active !== active || !currentOwner?.sessions.some(chat => chat.id === id)) {
+      if (shouldClaim) void chatWindows.sync(heldChatsRef.current)
+      return
+    }
     setDestination("home")
     if (id === visibleChatId || (!side && splitVisible && id === splitChat?.id)) {
       setSplitFeedback("")
@@ -1534,7 +1572,12 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const selected = target?.sessions.find(chat => chat.id === id)
     if (!selected || !chatVisible(selected)) return
     const owner = workbenchParent(target, selected, delegations)?.id ?? id
+    const request = ++selectRequest.current
     if (await chatWindows.claim(owner)) return
+    if (request !== selectRequest.current) {
+      void chatWindows.sync(heldChatsRef.current)
+      return
+    }
     if (selected.history === "none" && !selected.historyError) void ensureHistory(id).catch(error => setStorageError(String(error)))
     setSplitFeedback("")
     if (!forcePrimary && splitVisible && delegationByChild.has(id)) {
@@ -1660,7 +1703,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (kind === "split") return void openSplit(id, owner)
     if (kind === "window") return moveToWindow(id)
     // A moved chat is edited in its own window.
-    if (!ownChatWindow && (kind === "rename" || kind === "delete") && chatWindows.isMoved(id)) {
+    if ((kind === "rename" || kind === "delete") && chatWindows.isMoved(id)) {
       chatWindows.focus(id)
       return
     }
@@ -2449,7 +2492,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     nativeOverlay={nativeOverlay}
     onSelectProject={item => {
       const key = projectKey(item)
-      setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active ? undefined : key }))
+      setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active && !chatWindows.isMoved(item.active) ? undefined : key }))
     }}
     onProjectSettings={item => {
       openSettings("project")

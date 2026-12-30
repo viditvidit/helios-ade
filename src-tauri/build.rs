@@ -34,6 +34,7 @@ fn main() {
         "chat_window_handoff",
         "chat_windows",
         "focus_chat_window",
+        "sync_window_chats",
         "return_chat_window",
         "browser_pick",
         "open_external_url",

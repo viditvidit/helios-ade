@@ -14,6 +14,7 @@
     "allow-chat-window-handoff",
     "allow-chat-windows",
     "allow-focus-chat-window",
+    "allow-sync-window-chats",
     "allow-return-chat-window",
     "allow-browser-pick",
     "allow-set-high-refresh-rate",
