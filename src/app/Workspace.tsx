@@ -352,7 +352,8 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
     <section data-chat-pane="secondary" tabIndex={-1} aria-label="Secondary chat pane"
       data-active={split.activePane === "secondary" || undefined}
       onPointerDownCapture={event => {
-        if (!event.currentTarget.contains(document.activeElement) && event.target instanceof Element &&
+        if (event.target instanceof Element && event.currentTarget.contains(event.target) &&
+            !event.currentTarget.contains(document.activeElement) &&
             !event.target.closest("button, a, input, textarea, select, [contenteditable]")) {
           event.currentTarget.focus({ preventScroll: true })
         }
