@@ -22,6 +22,10 @@ export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }
       body: body === undefined ? undefined : JSON.stringify(body), signal: abort.signal,
     })
     const result = await response.json().catch(() => undefined) as (T & { error?: string }) | undefined
+    // Protocol 1 hubs report an unsupported phone as a bad pairing code.
+    if (path === "/pair" && response.status === 400 && result?.error?.startsWith("Check the pairing code")) {
+      throw new HubError("Check the code and make sure Helios is up to date on both devices.", 400)
+    }
     if (!response.ok) throw new HubError(result?.error ?? "Your computer could not handle this request.", response.status)
     if (result === undefined) throw new HubError("The connection dropped before the reply finished.", 0)
     return result

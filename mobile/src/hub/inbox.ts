@@ -22,7 +22,7 @@ function apply(chat: InboxChat, command: OutboxCommand): InboxChat {
 function newChat(command: Extract<OutboxCommand, { kind: "start" }>): InboxChat {
   const { chatId, projectId, computerId, prompt, createdAt, modelId, mode, permission, agentMode, reasoningEffort } = command
   return {
-    id: chatId, title: prompt.trim().split("\n")[0].slice(0, 120), projectId, computerId, folder: "", status: "idle", pinned: false, updatedAt: createdAt,
+    id: chatId, parentId: command.parentId, title: prompt.trim().split("\n")[0].slice(0, 120) || command.attachments?.[0]?.name || "New chat", projectId, computerId, folder: "", status: "idle", pinned: false, updatedAt: createdAt,
     ...(modelId ? { modelId } : {}), ...(mode ? { mode } : {}), ...(permission ? { permission } : {}),
     ...(agentMode ? { agentMode } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
   }
@@ -32,14 +32,25 @@ function newChat(command: Extract<OutboxCommand, { kind: "start" }>): InboxChat 
 export class InboxStore {
   private server = cache.load<PhoneInbox>(cacheKey)
   private chats = new Map(this.server?.chats.map(chat => [chat.id, chat]))
+  /** Delegated chats opened here. The hub sends their rows only while they are followed. */
+  private delegated = new Map<string, InboxChat>()
   private shown = new Map<string, InboxChat>()
   private saving?: ReturnType<typeof setTimeout>
   view: Inbox = { loaded: false, computers: [], projects: [], chats: [], models: [] }
 
   get cursor() { return this.server?.cursor }
   get(chatId: string) { return this.shown.get(chatId) }
+  sideChats(parentId: string) {
+    return [...this.shown.values()].filter(chat => chat.parentId === parentId && !chat.delegated).sort((a, b) => b.updatedAt - a.updatedAt)
+  }
   /** Whether the hub has this chat, as opposed to one still waiting to be created. */
-  has(chatId: string) { return this.chats.has(chatId) }
+  has(chatId: string) { return this.chats.has(chatId) || this.delegated.has(chatId) }
+  /** Keeps a delegated chat's row. False when nothing changed. */
+  setDelegated(chat: InboxChat) {
+    if (JSON.stringify(this.delegated.get(chat.id)) === JSON.stringify(chat)) return false
+    this.delegated.set(chat.id, chat)
+    return true
+  }
 
   replace(inbox: PhoneInbox) {
     const { cursor } = this
@@ -67,8 +78,9 @@ export class InboxStore {
 
   /** Applies a confirmed command now, so the row does not flicker back before the hub's own update arrives. */
   confirm(command: OutboxCommand) {
-    const chat = this.chats.get(command.chatId)
-    if (chat) this.chats.set(chat.id, apply(chat, command))
+    const rows = this.delegated.has(command.chatId) ? this.delegated : this.chats
+    const chat = rows.get(command.chatId)
+    if (chat) rows.set(chat.id, apply(chat, command))
     else if (command.kind === "start") this.chats.set(command.chatId, newChat(command))
   }
 
@@ -81,11 +93,12 @@ export class InboxStore {
     clearTimeout(this.saving)
     this.server = undefined
     this.chats.clear()
+    this.delegated.clear()
   }
 
   /** Rebuilds the visible list. Returns the chats whose row changed. */
   refresh(pending: Iterable<OutboxEntry>): Set<string> {
-    const next = new Map(this.chats)
+    const next = new Map([...this.chats, ...this.delegated])
     for (const { command } of pending) {
       const chat = next.get(command.chatId)
       if (chat) next.set(chat.id, apply(chat, command))
@@ -98,10 +111,14 @@ export class InboxStore {
       else changed.add(id)
     }
     for (const id of this.shown.keys()) if (!next.has(id)) changed.add(id)
+    for (const id of [...changed]) {
+      const parentId = next.get(id)?.parentId ?? this.shown.get(id)?.parentId
+      if (parentId) changed.add(parentId)
+    }
     this.shown = next
     const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, loaded = this.server !== undefined
     if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects || models !== this.view.models || defaultModel !== this.view.defaultModel || sidebarLayout !== this.view.sidebarLayout) {
-      this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, chats: [...next.values()] }
+      this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, chats: [...next.values()].filter(chat => !chat.parentId) }
     }
     return changed
   }

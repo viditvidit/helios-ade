@@ -1,5 +1,5 @@
 import type { ChatAttachment } from "@helios/shared/chatAttachments"
-import type { PhoneChangeFile, PhoneChat, PhoneChatChanges, PhoneChatStatus, PhoneComputer, PhoneDelegation, PhoneMentionItem, PhoneMentionResult, PhoneModel, PhoneProject, PhoneProjectFolder, PhoneTurnSettings } from "@helios/shared/phone"
+import type { PhoneChangeFile, PhoneChat, PhoneChatChanges, PhoneChatStatus, PhoneComputer, PhoneFile, PhoneFolder, PhoneScratchpad, PhoneDelegation, PhoneMentionItem, PhoneMentionResult, PhoneModel, PhoneProject, PhoneProjectFolder, PhoneTurnSettings } from "@helios/shared/phone"
 import type { ReplyMedia } from "@helios/shared/replyMedia"
 import type { TranscriptPart, TurnFileChange } from "@helios/shared/runner"
 import type { Approval, ApprovalAnswer, ProviderKind, RunState } from "@helios/shared/runtime"
@@ -11,6 +11,11 @@ export type Project = PhoneProject
 export type ProjectFolder = PhoneProjectFolder
 export type InboxChat = PhoneChat
 export type InboxStatus = PhoneChatStatus
+export type SideChat = Pick<PhoneChat, "id" | "title" | "status" | "updatedAt" | "preview" | "modelId" | "providerKind" | "agentId">
+export type Scratchpad = PhoneScratchpad
+export type DraftAttachment = { id: string; uri: string; name: string; mimeType: string; size: number }
+type MessageAttachment = { name: string; mimeType: string; uri?: string; hash?: string }
+type StartInput = { computerId: string; prompt: string; attachments?: DraftAttachment[] } & Omit<TurnSettings, "computerId">
 export type MentionItem = PhoneMentionItem
 export type MentionResult = PhoneMentionResult
 export type TurnSettings = PhoneTurnSettings
@@ -45,6 +50,9 @@ export type ChatTurn = {
 
 /** A message saved on the phone that the hub has not confirmed. */
 export type OutboxMessage = {
+  attachments?: MessageAttachment[]
+  canRetry?: boolean
+  canEdit?: boolean
   id: string
   prompt: string
   createdAt: number
@@ -55,10 +63,12 @@ export type OutboxMessage = {
 }
 
 /** A message the hub holds behind the chat's current work. */
-export type QueuedMessage = { id: string; prompt: string; held: boolean; reason?: string }
+export type QueuedMessage = { id: string; prompt: string; attachments?: MessageAttachment[]; held: boolean; reason?: string }
 
 export type ChatDetail = {
   chat: InboxChat
+  sideChats: SideChat[]
+  parentId?: string
   /** Undefined until a saved or live transcript is available. Turn objects keep their identity until they change. */
   turns?: ChatTurn[]
   hasEarlier: boolean
@@ -82,7 +92,7 @@ export type Connection =
 /** Resolves when the hub confirms, and throws an Error with a message to show when it does not. */
 type Confirmed = Promise<void>
 
-export type Withdrawn = { prompt: string; newChat: boolean }
+export type Withdrawn = { prompt: string; newChat: boolean; attachments?: DraftAttachment[] }
 
 export type HubActions = {
   /** `link` is the scanned or pasted `helios://pair` link. Resolves true when it replaced a different computer. */
@@ -100,9 +110,14 @@ export type HubActions = {
   setCompleted(chatId: string, completed: boolean): void
   /** Marks a finished reply as read, which moves the chat out of Review. */
   markRead(chatId: string): void
-  send(chatId: string, prompt: string, settings?: TurnSettings): void
+  send(chatId: string, prompt: string, settings?: TurnSettings, attachments?: DraftAttachment[]): void
   /** Returns the new chat's ID, which opens at once. */
-  startChat(input: { projectId: string; computerId: string; prompt: string } & Omit<TurnSettings, "computerId">): string
+  startChat(input: StartInput & { projectId: string }): string
+  startSideChat(input: StartInput & { parentId: string }): string
+  listFiles(chatId: string, path: string): Promise<PhoneFolder>
+  readFile(chatId: string, path: string): Promise<PhoneFile>
+  scratchpads(chatId: string): Promise<Scratchpad[]>
+  readScratchpad(chatId: string, id: string): Promise<{ name: string; content: string }>
   /** Searches files, folders, apps, scratchpads, commands, and skills for mentions on the hub. */
   searchMentions(input: {
     projectId: string
@@ -113,8 +128,8 @@ export type HubActions = {
   }): Promise<MentionResult>
   /** Fetches changed files and unified diffs for a chat's active checkout. */
   chatChanges(chatId: string): Promise<ChatChanges>
-  /** Fetches settled turns for a delegated child chat. */
-  delegationTurns(childChatId: string): Promise<ChatTurn[]>
+  /** Call before opening a delegated chat, which is not in the inbox. */
+  openDelegation(parentId: string, delegation: Delegation): void
   /** Authenticated image/artifact URL for React Native `<Image source={...} />`, or undefined when unpaired. */
   artifactSource(hash: string): { uri: string; headers: { Authorization: string } } | undefined
   /** Authenticated workspace/attachment image URL for a chat, or undefined when unpaired. */

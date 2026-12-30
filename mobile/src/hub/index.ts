@@ -1,13 +1,15 @@
-import { PHONE_PATH, PHONE_PROTOCOL, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
+import { PHONE_PATH, PHONE_PROTOCOL, type PhoneFile, type PhoneFolder, type PhoneScratchpad, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
 import { randomUUID } from "expo-crypto"
 import { useSyncExternalStore } from "react"
 import { AppState, Platform } from "react-native"
+import { clearAttachmentDrafts } from "@/chat/attachments"
 import { HubError, request } from "./api"
+import { uploadAttachment } from "./attachments"
 import { HubConnection } from "./connection"
 import { InboxStore } from "./inbox"
 import { isMessage, Outbox, type Message } from "./outbox"
-import { clearSavedData } from "./storage"
-import { pageSize, Transcript, viewTurn } from "./transcripts"
+import { clearSavedData, type SavedHub } from "./storage"
+import { pageSize, Transcript } from "./transcripts"
 import type { ChatDetail, Connection, HubActions, Inbox, OutboxMessage } from "./types"
 
 export type * from "./types"
@@ -57,14 +59,18 @@ const outbox: Outbox = new Outbox({
   },
   isLive: () => connection.isLive,
   post: command => post(command),
-  newId: randomUUID,
+  upload: file => withHub(saved => uploadAttachment(saved, file)),
 })
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+function call<T>(path: string, body?: unknown): Promise<T> {
+  return withHub(saved => request<T>(saved, path, body))
+}
+
+async function withHub<T>(send: (saved: SavedHub) => Promise<T>): Promise<T> {
   const { hub } = connection
   if (!hub) throw new HubError("Pair with your computer first.", 401)
   try {
-    return await request<T>(hub, path, body)
+    return await send(hub)
   } catch (error) {
     if (error instanceof HubError && connection.hub === hub) {
       if (error.status === 401) connection.refused()
@@ -101,7 +107,7 @@ function receive(message: PhoneServerMessage) {
       if (!chat || message.chatId !== followed) return
       // A missing frame leaves nothing to build on, so follow again from a whole run.
       if (!chat.transcript.read(message)) connection.send({ type: "chat", chatId: message.chatId })
-      return publishChat(message.chatId, chat)
+      return message.chat && inbox.setDelegated(message.chat) ? publish(message.chatId) : publishChat(message.chatId, chat)
     }
   }
 }
@@ -131,11 +137,13 @@ function describe(chatId: string, { transcript, accepted }: OpenChat): ChatDetai
   const live = connection.isLive
   const messages = [...accepted.filter(({ command }) => !unsent.some(item => item.command.id === command.id)), ...unsent].filter(({ command }) => !arrived(command.id))
   return {
+    parentId: row.parentId, sideChats: inbox.sideChats(chatId),
     chat: row, turns: transcript.views, hasEarlier: transcript.before !== null, loadingEarlier: transcript.loadingEarlier,
     approval: transcript.approvals[0],
     delegations: transcript.delegations,
-    queued: transcript.queued.map(({ id, prompt, state, reason }) => ({ id, prompt, held: state === "held", reason })),
-    outbox: messages.map(({ command, failed }): OutboxMessage => ({
+    queued: transcript.queued.map(({ id, prompt, attachments, state, reason }) => ({ id, prompt, attachments, held: state === "held", reason })),
+    outbox: messages.map(({ command, failed, files, attempted, uncertain, copyFailed }): OutboxMessage => ({
+      attachments: files ?? command.attachments, canRetry: !attempted && !copyFailed, canEdit: !uncertain && (!attempted || !!failed),
       id: command.id, prompt: command.prompt, createdAt: command.createdAt, state: failed ? "failed" : live ? "sending" : "waiting", reason: failed,
     })),
   }
@@ -169,15 +177,23 @@ function follow(chatId: string) {
   }, () => {})
 }
 
+// Navigation keeps the parent mounted when a side chat is pushed.
+const subscriptions = new Set<string>()
 function subscribeChat(chatId: string, listener: () => void) {
   const chat = open(chatId)
   chat.listeners.add(listener)
-  if (chat.listeners.size === 1) follow(chatId)
+  if (chat.listeners.size === 1) {
+    subscriptions.add(chatId)
+    follow(chatId)
+  }
   return () => {
     chat.listeners.delete(listener)
     if (chat.listeners.size) return
+    subscriptions.delete(chatId)
     chat.transcript.save()
     if (followed !== chatId) return
+    const previous = [...subscriptions].at(-1)
+    if (previous) return follow(previous)
     followed = undefined
     connection.send({ type: "chat", chatId: null })
   }
@@ -203,6 +219,9 @@ export function useInbox(): Inbox {
 export function useConnection(): Connection {
   return useSyncExternalStore(subscribeConnection, readConnection, readConnection)
 }
+
+/** What this phone already loaded of a chat, without following it. */
+export const loadedChat = (chatId: string) => chats.get(chatId)?.detail
 
 const chatSources = new Map<string, { subscribe: (listener: () => void) => () => void; read: () => ChatDetail | undefined }>()
 function chatSource(chatId: string) {
@@ -230,12 +249,21 @@ function parsePairingLink(link: string) {
 }
 
 function forgetSavedData() {
+  clearAttachmentDrafts()
   outbox.clear()
   inbox.clear()
   chats.clear()
+  subscriptions.clear()
+  followed = undefined
   chatSources.clear()
   clearSavedData()
   publish()
+}
+
+function start({ attachments, ...input }: Parameters<HubActions["startChat"]>[0] & { parentId?: string }) {
+  const chatId = randomUUID()
+  outbox.add({ id: randomUUID(), kind: "start", chatId, createdAt: Date.now(), ...input }, attachments)
+  return chatId
 }
 
 export const hub: HubActions = {
@@ -285,14 +313,19 @@ export const hub: HubActions = {
     const finished = chats.get(chatId)?.detail?.turns?.at(-1)?.finishedAt ?? 0
     outbox.add({ id: randomUUID(), kind: "read", chatId, at: Math.max(row.updatedAt, finished) })
   },
-  send(chatId, prompt, settings) {
-    if (prompt.trim()) outbox.add({ id: randomUUID(), kind: "send", chatId, prompt, createdAt: Date.now(), ...settings })
+  send(chatId, prompt, settings, attachments) {
+    if (prompt.trim() || attachments?.length) outbox.add({ id: randomUUID(), kind: "send", chatId, prompt, createdAt: Date.now(), ...settings }, attachments)
   },
-  startChat({ projectId, computerId, prompt, ...settings }) {
-    const chatId = randomUUID()
-    outbox.add({ id: randomUUID(), kind: "start", chatId, projectId, computerId, prompt, createdAt: Date.now(), ...settings })
-    return chatId
+  startChat: input => start(input),
+  startSideChat({ parentId, ...input }) {
+    const parent = inbox.get(parentId)
+    if (!parent || parent.parentId) throw new Error("Parent chat unavailable.")
+    return start({ ...input, projectId: parent.projectId, parentId })
   },
+  listFiles: (chatId, path) => call<PhoneFolder>(`/chats/${encodeURIComponent(chatId)}/files?path=${encodeURIComponent(path)}`),
+  readFile: (chatId, path) => call<PhoneFile>(`/chats/${encodeURIComponent(chatId)}/file?path=${encodeURIComponent(path)}`),
+  scratchpads: chatId => call<PhoneScratchpad[]>(`/chats/${encodeURIComponent(chatId)}/scratchpads`),
+  readScratchpad: (chatId, id) => call(`/chats/${encodeURIComponent(chatId)}/scratchpads/${encodeURIComponent(id)}`),
   searchMentions({ projectId, chatId, query, kind, folder }) {
     const params = new URLSearchParams({ projectId, q: query })
     if (chatId) params.set("chatId", chatId)
@@ -307,9 +340,15 @@ export const hub: HubActions = {
   chatChanges(chatId) {
     return call<PhoneChatChanges>(`/chats/${chatId}/changes`)
   },
-  async delegationTurns(childChatId) {
-    const page = await call<PhoneTurnPage>(`/chats/${childChatId}/turns?limit=50`)
-    return page.turns.map(turn => viewTurn(turn))
+  openDelegation(parentId, { childChatId: id, title, computerId, folder, branch, providerKind, agentId, modelId, reasoningEffort, state, startedAt }) {
+    const parent = inbox.get(parentId)
+    if (!parent || inbox.has(id)) return
+    // The card already says enough to open the chat at once. Following it brings the hub's own row.
+    inbox.setDelegated({
+      id, parentId, delegated: true, title, projectId: parent.projectId, computerId, folder, branch, providerKind, agentId, modelId, reasoningEffort,
+      status: ["queued", "preparing", "starting", "running"].includes(state) ? "working" : "idle", pinned: false, updatedAt: startedAt ?? 0,
+    })
+    publish(id)
   },
   artifactSource(hash) {
     const saved = connection.hub

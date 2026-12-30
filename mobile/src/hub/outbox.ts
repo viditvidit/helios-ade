@@ -1,7 +1,9 @@
+import type { ChatAttachment } from "@helios/shared/chatAttachments"
 import type { PhoneReceipt } from "@helios/shared/phone"
+import { clearFiles, discardDraftFile, draftFiles, localFiles, removeFiles, saveFiles } from "./attachments"
 import { HubError } from "./api"
 import { outboxRows, type OutboxCommand, type OutboxEntry } from "./storage"
-import type { Withdrawn } from "./types"
+import type { DraftAttachment, Withdrawn } from "./types"
 
 const maxRetryMs = 16_000
 
@@ -14,7 +16,7 @@ type OutboxEvents = {
   accepted(command: OutboxCommand): void
   isLive(): boolean
   post(command: OutboxCommand): Promise<PhoneReceipt>
-  newId(): string
+  upload(file: DraftAttachment): Promise<ChatAttachment>
 }
 
 /**
@@ -29,51 +31,69 @@ export class Outbox {
 
   constructor(events: OutboxEvents) {
     this.events = events
+    for (const entry of this.entries) {
+      if (entry.files && !entry.copyFailed) entry.files = localFiles(entry.command.id, entry.files)
+    }
   }
 
   get busy() { return this.entries.some(entry => !entry.failed) }
   get chatIds() { return new Set(this.entries.map(entry => entry.command.chatId)) }
   for(chatId: string) { return this.entries.filter(entry => entry.command.chatId === chatId) }
 
-  add(command: OutboxCommand) {
+  add(command: OutboxCommand, files?: DraftAttachment[]) {
     // Only the latest pin, completion or read state of a chat matters.
     if (command.kind !== "send" && command.kind !== "start") {
       for (const old of this.for(command.chatId)) if (old.command.kind === command.kind) this.drop(old.command.id)
     }
     const entry: OutboxEntry = { command }
+    if (files?.length) {
+      try { entry.files = saveFiles(command.id, files) }
+      catch {
+        // Keep the picker URIs editable if the phone couldn't make durable copies.
+        entry.files = files
+        entry.copyFailed = true
+        entry.failed = "Couldn’t save attachments. Check phone storage or choose the files again."
+      }
+    }
     outboxRows.add(entry)
+    if (!entry.copyFailed) files?.forEach(discardDraftFile)
     this.entries = [...this.entries, entry]
     this.events.changed(command.chatId)
     void this.deliver(command.chatId)
   }
 
-  /** Sends a failed message as a new request, because its old ID already has a final answer. */
+  /** Upload failures have no command receipt. A final refusal requires editing the message. */
   retry(id: string) {
     const failed = this.entries.find(entry => entry.command.id === id && entry.failed)
-    if (!failed) return
-    const entry: OutboxEntry = { command: { ...failed.command, id: this.events.newId() } }
+    if (!failed || failed.attempted || failed.copyFailed) return
+    const entry = { ...failed, failed: undefined }
     this.replace(id, entry)
     void this.deliver(entry.command.chatId)
   }
 
   withdraw(id: string): Withdrawn | undefined {
     const entry = this.entries.find(item => item.command.id === id)
-    if (!entry || !isMessage(entry) || (entry.attempted && !entry.failed)) return
-    const { kind, chatId, prompt } = entry.command
+    if (!entry || !isMessage(entry) || entry.uncertain || (entry.attempted && !entry.failed)) return
+    const { kind, chatId } = entry.command
     const newChat = kind === "start"
     // Later messages have no chat to go to once its first one is withdrawn.
-    const prompts = newChat ? this.for(chatId).filter(isMessage).map(item => item.command.prompt) : [prompt]
+    const messages = newChat ? this.for(chatId).filter(isMessage) : [entry]
+    const prompts = messages.map(item => item.command.prompt).filter(Boolean)
+    const attachments = messages.flatMap(item => {
+      if (!item.files) return []
+      return item.copyFailed ? item.files : draftFiles(item.files)
+    })
     if (newChat) this.removeChat(chatId)
     else this.drop(id)
     this.events.changed(chatId)
-    return { prompt: prompts.join("\n\n"), newChat }
+    return { prompt: prompts.join("\n\n"), newChat, attachments: attachments.length ? attachments : undefined }
   }
 
   removeChat(chatId: string) {
     for (const entry of this.for(chatId)) this.drop(entry.command.id)
   }
 
-  clear() { this.entries = [] }
+  clear() { this.entries = []; clearFiles() }
 
   /** Delivers everything waiting, without sitting out a retry delay. */
   wake() {
@@ -88,24 +108,50 @@ export class Outbox {
     try {
       while (this.events.isLive()) {
         const entries = this.for(chatId)
-        const entry = entries.find(item => !item.failed)
+        let entry = entries.find(item => !item.failed)
         // Nothing can follow a chat the hub refused to create.
         if (!entry || entries.some(item => item.failed && item.command.kind === "start")) return
-        const { command } = entry
-        if (!entry.attempted) this.replace(command.id, { command, attempted: true })
+        if (entry.command.kind === "start" && entry.command.parentId &&
+            this.for(entry.command.parentId).some(item => item.command.kind === "start")) return
         try {
+          // Save each upload receipt before posting. A restart resumes at the
+          // first missing file, or repeats exactly the same command.
+          if (isMessage(entry) && entry.files?.length && !entry.attempted) {
+            const { command, files } = entry
+            const attachments = [...(command.attachments ?? [])]
+            for (const file of files.slice(attachments.length)) {
+              attachments.push(await this.events.upload(file))
+              if (!this.entries.includes(entry)) break
+              entry = { ...entry, command: { ...command, attachments: [...attachments] } }
+              this.replace(command.id, entry)
+              if (!this.events.isLive()) break
+            }
+            if (!this.entries.includes(entry) || !this.events.isLive()) continue
+          }
+          const { command } = entry
+          if (!entry.attempted) {
+            entry = { ...entry, attempted: true }
+            this.replace(command.id, entry)
+          }
           const receipt = await this.events.post(command)
+          if (!this.entries.includes(entry)) continue
           attempt = 0
           if (receipt.state === "accepted") {
             this.events.accepted(command)
             this.drop(command.id)
             this.events.changed(chatId)
-          } else this.fail(command, receipt.reason)
+            if (command.kind === "start") {
+              for (const { command: child } of this.entries) {
+                if (child.kind === "start" && child.parentId === chatId) void this.deliver(child.chatId)
+              }
+            }
+          } else this.fail(entry, receipt.reason, receipt.state === "uncertain")
         } catch (error) {
+          if (!this.entries.includes(entry)) continue
           if (error instanceof HubError && !error.temporary) {
             // A removed phone keeps its messages, in case it is paired again.
             if (error.status === 401) return
-            this.fail(command, error.message)
+            this.fail(entry, error.message)
             continue
           }
           await this.pause(Math.min(1_000 * 2 ** attempt++, maxRetryMs))
@@ -128,9 +174,10 @@ export class Outbox {
     })
   }
 
-  private fail(command: OutboxCommand, reason: string) {
+  private fail(entry: OutboxEntry, reason: string, uncertain = false) {
+    const { command } = entry
     // A refused pin or read state has nothing to fix, so the row returns to what the hub says.
-    if (command.kind === "send" || command.kind === "start") this.replace(command.id, { command, attempted: true, failed: reason })
+    if (command.kind === "send" || command.kind === "start") this.replace(command.id, { ...entry, uncertain, failed: reason })
     else {
       this.drop(command.id)
       this.events.changed(command.chatId)
@@ -145,7 +192,9 @@ export class Outbox {
   }
 
   private drop(id: string) {
+    const entry = this.entries.find(item => item.command.id === id)
     outboxRows.remove(id)
     this.entries = this.entries.filter(entry => entry.command.id !== id)
+    if (entry?.files) removeFiles(id)
   }
 }

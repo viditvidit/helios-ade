@@ -1,3 +1,4 @@
+import type { DraftAttachment } from "./types"
 import type { PhoneCommand, PhoneCredential } from "@helios/shared/phone"
 import * as SecureStore from "expo-secure-store"
 import { openDatabaseSync } from "expo-sqlite"
@@ -42,6 +43,9 @@ export const cache = {
 export type OutboxCommand = Extract<PhoneCommand, { kind: "send" | "start" | "pin" | "complete" | "read" }>
 export type OutboxEntry = {
   command: OutboxCommand
+  files?: DraftAttachment[]
+  copyFailed?: true
+  uncertain?: boolean
   /** Set before the first request, because the hub may act on a request whose reply never arrives. */
   attempted?: true
   /** The hub's final refusal. */

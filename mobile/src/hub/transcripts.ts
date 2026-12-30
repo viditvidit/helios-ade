@@ -17,7 +17,7 @@ function settledState(turn: SavedTurn): RunState {
   return turn.runState ?? (turn.stopped ? "interrupted" : turn.error ? "failed" : "completed")
 }
 
-export function viewTurn(turn: SavedTurn, state: RunState = settledState(turn)): ChatTurn {
+function viewTurn(turn: SavedTurn, state: RunState = settledState(turn)): ChatTurn {
   const known = views.get(turn)
   if (known?.state === state) return known.view
   const view: ChatTurn = {
