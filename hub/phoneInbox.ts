@@ -12,7 +12,7 @@ import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 
 export type PhoneContext = { store: Store; runtime: Runtime; delegations: Delegations; preferences: () => ChatPreferences; desktop: () => PhoneDesktop | undefined }
-export const hubName = hostname()
+export const hubName = hostname().replace(/\.local$/, "")
 const startedAt = Date.now()
 
 function projectInbox({ store, runtime, delegations, preferences, desktop }: PhoneContext) {
