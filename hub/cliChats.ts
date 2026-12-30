@@ -6,6 +6,7 @@ import { basename } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { activeRun, type RuntimeView } from "../src/shared/runtime.ts"
 import type { HubSnapshot, SavedTurn } from "../src/shared/hub.ts"
+import { moveRunning } from "../src/shared/chatMove.ts"
 import { delegationWait } from "../src/shared/delegation.ts"
 import { readConnection } from "./hubConnection.ts"
 
@@ -47,12 +48,16 @@ function delegatedTasks(view: RuntimeView, threadId: string) {
 
 function stateOf(view: RuntimeView, threadId: string): State {
   const { threads, tasks } = delegatedTasks(view, threadId)
-  if (view.approvals.some(approval => threads.has(approval.threadId))) return "needs input"
+  // A new worktree runs its setup before the first turn, so the chat has no run yet.
+  const setups = (view.setups ?? []).filter(setup => threads.has(setup.threadId)).map(setup => setup.state)
+  const move = view.moves?.findLast(item => item.threadId === threadId)?.state
+  if (setups.includes("approval") || view.approvals.some(approval => threads.has(approval.threadId))) return "needs input"
+  if (move === "uncertain" || setups.some(state => state === "failed" || state === "uncertain" || state === "dispatch")) return "needs attention"
   const runs = chatRuns(view, threadId)
   if (runs.some(run => run.state === "uncertain") || view.queued?.some(item => item.threadId === threadId && item.state === "held") ||
     tasks.some(task => delegationWait(task) === "held")) return "needs attention"
   // A parent stays open until its children settle and their results come back through a continuation.
-  return runs.some(run => activeRun(run.state)) || view.queued?.some(item => item.threadId === threadId) ||
+  return setups.some(state => state !== "done") || (move && moveRunning(move)) || runs.some(run => activeRun(run.state)) || view.queued?.some(item => item.threadId === threadId) ||
     tasks.some(task => delegationWait(task) === "waiting") ? "working" : "idle"
 }
 
