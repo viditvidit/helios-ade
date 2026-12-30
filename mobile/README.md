@@ -21,6 +21,26 @@ npm run ios
 
 If Expo Go cannot load the app, allow incoming connections for Node in the macOS firewall, or run `npx expo start --tunnel`.
 
+### Development build
+
+Expo Go cannot show Live Activities. They need Helios installed as its own app:
+
+```sh
+npx expo run:ios            # iPhone simulator, no Apple account needed
+npx expo run:ios --device "iPhone Duo"
+npx expo run:ios --device   # your iPhone
+```
+
+Each simulator needs its own install. **Shift+I** in the terminal only opens Helios where it is already installed. If several simulators share a name, pass the ID from `xcrun simctl list devices` instead.
+
+For your iPhone, add your Apple account in Xcode's settings and turn on Developer Mode on the iPhone first. If `com.helios.mobile` is not available to your account, change `ios.bundleIdentifier` in `app.json`. Expo generates `ios/`, which stays out of Git. Run `npx expo prebuild --clean` after changing `app.json` or adding a native package. Everything else also works in Expo Go.
+
+The Live Activities page opens without pairing. In the simulator, go straight to it with:
+
+```sh
+xcrun simctl openurl booted helios://live-activities
+```
+
 ### Pair with Helios
 
 In **Settings → Devices → Phones**, enable access on a trusted network and select **Show codes**. Scan the QR inside Helios or choose **Enter code manually** and enter the displayed IP with its port and all eight digits. You can also paste the copied link into the address field. Either method pairs one phone within two minutes.
@@ -33,12 +53,14 @@ This is a standalone npm package with its own lockfile, so Expo's pinned React v
 
 | Location | Responsibility |
 | --- | --- |
-| `app/` | Expo Router routes: pairing, the inbox, one status, a chat and a new chat |
+| `app/` | Expo Router routes: pairing, the inbox, one status, a chat, a new or side chat, changes, files, a scratchpad, settings and the Live Activities page |
 | `src/pairing/` | Welcome screen, QR scanner, paste-a-link entry and `helios://pair` link handling |
 | `src/inbox/` | Connection header line, computer tabs, status tiles, Activity and Projects grouping, memoized chat rows and swipe actions |
-| `src/chat/` | Virtualized transcript, cached Markdown, native OpenUI renderer (`openui/`), `@mentions` menu and token rendering, model/mode/computer controls, approvals and questions, composer and per-chat drafts |
+| `src/chat/` | Virtualized transcript, cached Markdown, native OpenUI renderer (`openui/`), `@mentions` menu and token rendering, model/mode/computer controls, attachments, approvals and questions, composer and per-chat drafts |
+| `src/workbench/` | The panel a left swipe opens beside a chat, and the gesture that moves it |
+| `src/live-activity/` | The Live Activity, its sync with running chats, and the page that triggers one with sample content |
 | `src/hub/` | The connection to the hub, saved chats and the outbox |
-| `src/ui/` | Theme values from the desktop's `theme.css`, SVGL agent logos, icons, reduced-motion hook and shared controls |
+| `src/ui/` | Theme values from the desktop's `theme.css`, SVGL agent logos, icons, reduced-motion hook, and shared controls such as `BottomSheet` and `SheetRow` |
 
 Import portable modules from the desktop through `@helios/shared/*`, which points at `../src/shared`. Use only modules without DOM, Tauri or desktop React dependencies.
 
@@ -66,10 +88,28 @@ Import portable modules from the desktop through `@helios/shared/*`, which point
 - **Chats** virtualizes the inbox with `FlashList`, supports pull to refresh, and filters by computer. The ⋯ menu switches between Activity and Projects (saved on the phone) and holds **Unpair** with confirmation.
 - When not live for more than about a second, a single quiet status line appears under the **Chats** title with tap-to-retry (or **Retry** when an app is too old). If the phone was removed on the computer, **Pair again** opens pairing over the saved chats. Saved chats stay readable offline.
 - In Activity, each tile opens the chats with that status. Pinned and recent open chats are listed below; completed chats stay behind their tile. In Projects, pinned chats lead each project and completed chats end it.
-- Swipe a chat right for a circular pin button, or left for circular complete and delete buttons (no row separators). Chat rows mirror the desktop's **Settings → Appearance → Sidebar** layout, and long-pressing a row opens the same details shown on desktop hover (agents, model, device, branch or worktree count, folder, and PR links). Delete asks first and requires a live connection. A working chat cannot be completed.
+- Swipe a chat right for a circular pin button, or left for circular complete and delete buttons (no row separators). Chat rows mirror the desktop's **Settings → Appearance → Sidebar** layout, and long-pressing a row opens the details shown on desktop hover (agents, model, device, branch or worktree count, folder, and PR links) in a bottom sheet. Delete asks first and requires a live connection. A working chat cannot be completed.
 - **Chat** virtualizes the transcript with `FlashList`, opens at the latest message without initial scroll jump, follows streaming output only while at the bottom, returns there when you send, and loads earlier turns without shifting the reading position. Replies render `openui-lang` fences with native Helios components, `mermaid` diagrams natively via SVG (flowcharts, sequence, state, class, and ER diagrams with source toggle and fullscreen view), desktop-parity Markdown (tables, task lists, images, clickable URLs, GitHub refs, SVGL file/app/agent icons, commands, and skills), user/reply/workspace image galleries via `/mobile/v1/artifacts/:hash` and `/mobile/v1/chats/:id/image` with fullscreen zoom, handoff banners, and SVGL agent logos with desktop agent/model names.
-- **Composer** includes mode and computer pills above the bar, a tappable SVGL model icon before Send (opening fast swipe-down bottom sheets for mode, computer, and desktop's searchable model picker with agent account tabs and Helios reasoning effort slider), and `@mentions` / `/` command & skill pickers backed by `/mobile/v1/mentions`.
+- **Composer** is one row while empty and unfocused. Focusing it, typing or attaching something expands it with a row beneath the text for the model and reasoning effort, mode, and computer. It scrolls only when the text is taller than six lines. **+** opens Chat options, which holds the same selectors, photos, camera, files, `@mentions` and Review changes. `/` lists commands and skills. A picked command, skill or mention shows a short name in its own color, and the full reference is sent. `/side` opens a new side chat, from the menu or sent on its own. It is offered only in top-level chats.
+- **Live Activity** shows running chats on the Lock Screen and in the Dynamic Island: working, waiting for an approval or answer, finished, or several chats at once. **Settings → Live Activities** starts a real one with sample content. Tap a state to start or change it, **Play a full run** to step through a chat from start to finish, and **End Live Activity** to remove it. Expo Go can only draw a preview there. Tapping the activity opens the chat. Requests are answered there, because a Lock Screen button would also work on a locked phone.
+- **Bottom sheets** are the app's only dialogs. They use `BottomSheet` and borderless `SheetRow`s, close by swiping down or tapping outside, and have no dividers between sections. The model picker keeps search and account tabs above its list, and reasoning effort and Done below it.
+- **Wide windows**, such as an open iPhone Duo or an iPad, show the chats in a sidebar beside the open chat. Like the desktop's, it starts with a button that hides it and **New chat**, and lists Pinned, Needs Attention, Review, Working and Completed as groups that fold. The phone remembers whether it is open. The workbench opens beside the chat and closes the sidebar when all three do not fit. If there is still no room, it covers the chat as on a phone. `src/ui/panes.ts` decides from the window size, never the device, so folding and rotating keep the open chat. The app supports landscape because iOS otherwise letterboxes it on the open display.
+- **Workbench** follows a left swipe in a chat, including one from the strip an iPhone Duo keeps for the clock, or opens from the chat title or the ⋯ menu. It lists changes, files, side chats, delegated agents, pull requests, scratchpads, and the chat's folder, branch and computer. Swipe right to return. Wide tables, code and diagrams keep their own sideways scrolling. Terminals and browser tabs stay on the desktop.
+- **Delegated chats** open from their card or the workbench in the normal chat screen, with live output, approvals, Stop, follow-ups and their own workbench. Their computer is fixed. The card matches the desktop: a one-line request above the agent, model, effort and branch, with state, elapsed time and line totals at the right.
+- **Side chats** open as full chats. **New side chat** starts from the parent's model, mode and computer. Pin, completion and delete stay on the parent.
 - Unsent messages in `outbox` appear immediately as normal bubbles with their state (`waiting`, `sending`, or `failed` with Retry) and **Edit** to withdraw back into the composer. Editing the first message of a chat the hub has not created yet returns everything typed there to **New chat**. Messages in `queued` show as waiting behind current work. Per-chat drafts persist when leaving a chat and clear on unpair.
 - **Approvals** read Codex, ACP, plan and multi-question requests, show exact commands, and page through multiple questions one at a time. Live-only actions (`stop`, `answer`, `deleteChat`) show progress, prevent double taps, display errors next to the control, and stay disabled while offline.
+
+## Live Activities
+
+| File | Responsibility |
+| --- | --- |
+| `state.ts` | What an activity can show, and the examples |
+| `widget.tsx` | The layout iOS draws. It runs outside the app, so its function cannot use other helpers or constants |
+| `preview.tsx` | The same layout drawn in the app for the Live Activities page in Expo Go. Change both together |
+| `live-activity.ts` | Starts, updates and ends the activity from the chat list |
+| `logos.ts` | Agent logos copied to the folder the widget can read |
+
+An activity starts when a chat begins working while the app is open. It updates while the app runs and the hub is connected. iOS pauses the app soon after it leaves the screen, and updates stop until it returns. After two and a half minutes without one, the activity shows **Last update** with its age. Updates while the app is closed would need Apple's push service, which Helios does not use. A finished activity stays on the Lock Screen for 15 minutes. Line counts and the text of a request appear only for a chat open on the phone.
 
 The header menus and search use native iOS toolbars and do not appear on Android yet.
