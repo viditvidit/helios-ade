@@ -51,6 +51,7 @@ export class Push {
         delegations: typeof message.delegations === "string" ? message.delegations : undefined,
       }
       this.send(peer)
+      if (message.channel === "runtime" && !this.options.device) socket.send('{"type":"desktop"}')
     }
     socket.onClose = () => {
       clearTimeout(deadline)
@@ -70,6 +71,11 @@ export class Push {
     clearTimeout(this.cooldown)
     this.cooldown = undefined
     for (const peer of this.peers) peer.socket.close()
+  }
+
+  desktopChanged(field: "preferences" | "chats", revision?: number) {
+    const message = JSON.stringify({ type: "desktop", field, revision })
+    for (const peer of this.peers) if (peer.subscription?.channel === "runtime") peer.socket.send(message)
   }
 
   /** Called whenever anything a subscriber can see may have changed. */

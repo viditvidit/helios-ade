@@ -87,6 +87,10 @@ Hover or focus the ring beside the model to see how much of the current session�
 
 [Workbench](src/features/Workbench/README.md) · [Terminal](src/features/Terminal/README.md) · [Linked history](docs/user/agents-and-chats.md#open-linked-history)
 
+## Phone access
+
+In **Settings → Devices → Phones**, choose a private network address and turn on **Allow phone access**. Prefer an encrypted private network when available. On a LAN, chats and credentials travel unencrypted. Choose **Show QR code** and scan it with your phone or copy the private link. It expires in two minutes and works once. A paired phone can read chats, send prompts and answer approval requests while Helios runs. Pins, read status and manual completion follow you between screens. **Remove** immediately disconnects a phone. Turning access off keeps your pairings. [Gateway setup](hub/README.md#phone-gateway)
+
 ## Computers and subscriptions
 
 In **Settings → Devices**, connect a Linux computer or VM by choosing an alias from your SSH config or entering its address. Switching between **Auto** and a specific SSH port requires a new sign-in. **Sign in** asks for a host key, passphrase, password or code in Helios when the connection needs one. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.

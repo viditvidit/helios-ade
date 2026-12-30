@@ -2,7 +2,7 @@ export const settingsSections = [
   { id: "general", title: "General", description: "Manage workspace preferences, terminal, and keyboard shortcuts." },
   { id: "appearance", title: "Appearance", description: "Choose a color theme and set light, dark, or auto mode, font, and density." },
   { id: "agent", title: "Agents", description: "Manage agent accounts on each computer." },
-  { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
+  { id: "devices", title: "Devices", description: "Connect phones and manage remote computers." },
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "project", title: "Projects", description: "Manage projects and their folders." },

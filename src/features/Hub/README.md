@@ -1,5 +1,9 @@
 # Hub connection
 
+## Phone access and shared chat state
+
+[Phones](Devices/PhoneSettings.tsx) in Settings → Devices manages the [coordinator’s optional gateway](../../../hub/README.md#phone-gateway) over authenticated loopback. The QR code is generated locally. The main window [seeds and synchronizes chat preferences](useChatPreferences.ts) using the existing shared preferences cache. Only changed pins, read positions and completion fields are written after the seed. On a desktop WebSocket notification or reconnect, the client also merges phone-created chats and removes deleted ones without replacing local drafts or loaded histories. Unrelated workspace conflicts keep the existing recovery path.
+
 ## Run views
 
 The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is optional: a snapshot leaves it out for settled runs, whose transcripts load with the chat, and unfinished runs and deltas keep it. The client subscribes from its last observed sequence, so a reconnect gets one final update per run that settled meanwhile. Code that needs a settled run reads its metadata (`providerKind`, `continuationOf`, `finishedAt`, `reasoningEffort`, `fileChanges`, `commands`) or the loaded chat, never `run.turn`. The Desktop run merge skips runs without a turn.
