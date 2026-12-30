@@ -1,30 +1,33 @@
-import type { ApprovalAnswer } from "@helios/shared/runtime"
+import { participantDisplayLabel, type ApprovalAnswer } from "@helios/shared/runtime"
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router"
-import { useHeaderHeight } from "expo-router/react-navigation"
+import { useHeaderHeight, useNavigationState } from "expo-router/react-navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import {
   Composer,
-  ComposerPills,
   DeviceOfflineBanner,
   DeviceOfflineSheet,
-  ModelPickerSheet,
   Transcript,
+  useAttachments,
   useChatControls,
-  WorkspaceSheet,
 } from "@/chat"
 import type { ComposerInputRef } from "@/chat/composer"
 import { addToDraft, newChatDraft, useDraft } from "@/chat/drafts"
 import { formatPlainTitle } from "@/chat/prompt-text"
-import { hub, useChat, useConnection, useInbox, type Delegation } from "@/hub"
+import { hub, useChat, useConnection, useInbox, type Delegation, type DraftAttachment } from "@/hub"
 import { confirmDelete } from "@/inbox/confirm-delete"
 import { errorMessage } from "@/pairing/pair-link"
+import { SidebarButton } from "@/inbox/sidebar-button"
+import { sidebarRight } from "@/ui/toolbar-icons"
 import { FloatingBar } from "@/ui/floating-bar"
+import { setSidebar, usePanes } from "@/ui/panes"
 import { useTheme } from "@/ui/theme"
+import { SwipePanel, useEdgeSwipe, Workbench } from "@/workbench"
 
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
+  const depth = useNavigationState(state => state.index)
   const theme = useTheme()
   const headerHeight = useHeaderHeight()
   const detail = useChat(id)
@@ -35,8 +38,22 @@ export default function Chat() {
   const [draft, setDraft] = useDraft(id)
   const inputRef = useRef<ComposerInputRef>(null)
 
-  const [modelPickerOpen, setModelPickerOpen] = useState(false)
-  const [workspaceOpen, setWorkspaceOpen] = useState(false)
+  const attachments = useAttachments(id)
+  const { restore: restoreAttachments } = attachments
+  // Editing the first message of a chat the hub never created returns it to the draft it came from.
+  const parentId = detail?.parentId
+  const originDraft = parentId ? `side:${parentId}` : newChatDraft
+  const { restore: restoreOrigin } = useAttachments(originDraft)
+  const { wide, sidebar, split, splitNeedsSidebar, detailWidth } = usePanes()
+  const [workbenchOpen, setWorkbenchOpen] = useState(false)
+  // Beside the chat, the workbench leaves the header to the chat.
+  const covered = workbenchOpen && !split
+  const showWorkbench = useCallback((open: boolean) => {
+    if (open && splitNeedsSidebar) setSidebar(false)
+    setWorkbenchOpen(open)
+  }, [splitNeedsSidebar])
+  const openWorkbench = useCallback(() => showWorkbench(true), [showWorkbench])
+  useEdgeSwipe(focused, openWorkbench)
   const [offlineOpen, setOfflineOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | undefined>()
@@ -76,6 +93,7 @@ export default function Chat() {
     setDeleting(false)
     setDeleteError(undefined)
     deletingRef.current = false
+    setWorkbenchOpen(false)
   }, [id])
 
   useEffect(() => {
@@ -124,18 +142,20 @@ export default function Chat() {
     const withdrawn = hub.withdrawMessage(id, messageId)
     if (!withdrawn) return
     if (withdrawn.newChat) {
-      addToDraft(newChatDraft, withdrawn.prompt)
-      router.replace({ pathname: "/new", params: { project: projectId, computer: computerId } })
+      if (withdrawn.prompt) addToDraft(originDraft, withdrawn.prompt)
+      if (withdrawn.attachments?.length) restoreOrigin(withdrawn.attachments)
+      router.replace({ pathname: "/new", params: parentId ? { parent: parentId } : { project: projectId, computer: computerId } })
       return
     }
-    addToDraft(id, withdrawn.prompt)
+    if (withdrawn.prompt) addToDraft(id, withdrawn.prompt)
+    if (withdrawn.attachments?.length) restoreAttachments(withdrawn.attachments)
     requestAnimationFrame(() => inputRef.current?.focus())
-  }, [computerId, id, projectId, router])
+  }, [computerId, id, originDraft, parentId, projectId, restoreAttachments, restoreOrigin, router])
 
-  const handleSend = useCallback((prompt: string) => {
+  const handleSend = useCallback((prompt: string, files?: DraftAttachment[]) => {
     setStopError(undefined)
     const settings = Object.keys(controls.turnSettings).length ? controls.turnSettings : undefined
-    hub.send(id, prompt, settings)
+    hub.send(id, prompt, settings, files)
   }, [controls.turnSettings, id])
 
   const handleOpenChanges = useCallback((file?: string) => {
@@ -143,7 +163,8 @@ export default function Chat() {
   }, [id, router])
 
   const handleOpenDelegation = useCallback((delegation: Delegation) => {
-    router.push({ pathname: "/delegation/[id]", params: { id: delegation.childChatId, parentId: id } })
+    hub.openDelegation(id, delegation)
+    router.push(`/chat/${delegation.childChatId}`)
   }, [id, router])
 
   if (!detail) {
@@ -157,103 +178,119 @@ export default function Chat() {
 
   const { chat } = detail
   const completed = chat.status === "completed"
+  // Pin, completion and delete belong to the parent chat.
+  const sideChat = Boolean(parentId)
+  // A delegated task takes messages once its own first turn exists.
+  const unstarted = Boolean(chat.delegated && detail.turns?.length === 0)
+  const title = formatPlainTitle(chat.title, inbox.computers, inbox.chats, inbox.models)
+  const agentName = participantDisplayLabel(controls.model?.providerKind === "acp" ? controls.model.provider : undefined, controls.model?.providerKind ?? chat.providerKind ?? "codex")
+  // The list is already on screen, so there is nothing to go back to.
+  const firstBesideList = sidebar && depth <= 1
   const noticeTop = process.env.EXPO_OS === "ios" ? headerHeight + 4 : 8
 
   return (
     <>
-      <Transcript
-        detail={detail}
-        live={live}
-        onAnswer={handleAnswer}
-        onSend={handleSend}
-        onOpenChanges={handleOpenChanges}
-        onOpenDelegation={handleOpenDelegation}
-        onLoadEarlier={handleLoadEarlier}
-        onRetryOutbox={handleRetryOutbox}
-        onEditOutbox={handleEditOutbox}
-      />
-      {computer && !computer.available && !deleting && !deleteError && (
-        <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
-          <DeviceOfflineBanner computer={computer} onPress={() => setOfflineOpen(true)} />
-        </View>
+      <SwipePanel
+        open={workbenchOpen}
+        split={split}
+        width={detailWidth}
+        onOpenChange={showWorkbench}
+        panel={<Workbench detail={detail} open={workbenchOpen} onOpenChanges={handleOpenChanges} onOpenDelegation={handleOpenDelegation} />}
+      >
+        <Transcript
+          detail={detail}
+          live={live}
+          onAnswer={handleAnswer}
+          onSend={handleSend}
+          onOpenChanges={handleOpenChanges}
+          onOpenDelegation={handleOpenDelegation}
+          onLoadEarlier={handleLoadEarlier}
+          onRetryOutbox={handleRetryOutbox}
+          onEditOutbox={handleEditOutbox}
+        />
+        {computer && !computer.available && !deleting && !deleteError && (
+          <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
+            <DeviceOfflineBanner computer={computer} onPress={() => setOfflineOpen(true)} />
+          </View>
+        )}
+        {(deleting || deleteError) && (
+          <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
+            <Pressable
+              disabled={deleting}
+              onPress={() => setDeleteError(undefined)}
+              accessibilityRole={deleteError ? "alert" : "text"}
+              accessibilityLabel={deleting ? "Deleting chat" : `${deleteError}. Tap to dismiss`}
+              style={[styles.headerNotice, { backgroundColor: theme.card, borderColor: theme.border }]}
+            >
+              {deleting ? (
+                <>
+                  <ActivityIndicator size="small" color={theme.muted} style={styles.noticeSpinner} />
+                  <Text style={[styles.noticeText, { color: theme.muted }]}>Deleting…</Text>
+                </>
+              ) : (
+                <Text style={[styles.noticeText, { color: theme.destructive }]}>{deleteError}</Text>
+              )}
+            </Pressable>
+          </View>
+        )}
+        {!unstarted && <FloatingBar>
+          <Composer
+            key={id}
+            placeholder={working ? "Follow up" : `Message ${agentName}`}
+            value={draft}
+            onChangeText={setDraft}
+            inputRef={inputRef}
+            projectId={projectId}
+            chatId={id}
+            controls={controls}
+            attachments={attachments}
+            onOpenChanges={handleOpenChanges}
+            onSideChat={sideChat ? undefined : () => router.push({ pathname: "/new", params: { parent: id } })}
+            onSend={handleSend}
+            onStop={working ? handleStop : undefined}
+            stopDisabled={!live}
+            stopping={stopping}
+            error={stopError}
+          />
+        </FloatingBar>}
+      </SwipePanel>
+      <Stack.Screen options={{ title, gestureEnabled: !covered, headerBackVisible: !covered && !firstBesideList }} />
+      <Stack.Screen.Title asChild>
+        <ChatTitle
+          title={covered ? "Workbench" : title}
+          subtitle={covered ? title : [project?.name ?? chat.folder, computer?.name].filter(Boolean).join(" · ")}
+          width={detailWidth - (wide ? 230 : 150)}
+          onPress={() => showWorkbench(!workbenchOpen)}
+        />
+      </Stack.Screen.Title>
+      {wide && !covered && !sidebar && <SidebarButton />}
+      {covered && (
+        <Stack.Toolbar placement="left">
+          <Stack.Toolbar.Button icon="chevron.left" accessibilityLabel="Back to chat" onPress={() => setWorkbenchOpen(false)} />
+        </Stack.Toolbar>
       )}
-      {(deleting || deleteError) && (
-        <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
-          <Pressable
-            disabled={deleting}
-            onPress={() => setDeleteError(undefined)}
-            accessibilityRole={deleteError ? "alert" : "text"}
-            accessibilityLabel={deleting ? "Deleting chat" : `${deleteError}. Tap to dismiss`}
-            style={[styles.headerNotice, { backgroundColor: theme.card, borderColor: theme.border }]}
-          >
-            {deleting ? (
-              <>
-                <ActivityIndicator size="small" color={theme.muted} style={styles.noticeSpinner} />
-                <Text style={[styles.noticeText, { color: theme.muted }]}>Deleting…</Text>
-              </>
-            ) : (
-              <Text style={[styles.noticeText, { color: theme.destructive }]}>{deleteError}</Text>
-            )}
-          </Pressable>
-        </View>
-      )}
-      <Stack.Screen.Title>{formatPlainTitle(chat.title, inbox.computers, inbox.chats, inbox.models)}</Stack.Screen.Title>
       <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button hidden={!wide} icon={sidebarRight} accessibilityLabel={workbenchOpen ? "Hide workbench" : "Show workbench"} onPress={() => showWorkbench(!workbenchOpen)} />
         <Stack.Toolbar.Menu icon="ellipsis" title="Chat actions">
           <Stack.Toolbar.Menu inline>
-            <Stack.Toolbar.MenuAction icon="folder" onPress={() => setWorkspaceOpen(true)}>
-              Workspace
+            <Stack.Toolbar.MenuAction icon={sidebarRight} onPress={() => showWorkbench(true)}>
+              Workbench
             </Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction icon="doc.text.magnifyingglass" onPress={() => handleOpenChanges()}>
               Review changes
             </Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
-          <Stack.Toolbar.MenuAction icon={chat.pinned ? "pin.slash" : "pin"} disabled={deleting} onPress={() => hub.setPinned(id, !chat.pinned)}>
+          <Stack.Toolbar.MenuAction hidden={sideChat} icon={chat.pinned ? "pin.slash" : "pin"} disabled={deleting} onPress={() => hub.setPinned(id, !chat.pinned)}>
             {chat.pinned ? "Unpin" : "Pin"}
           </Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon={completed ? "arrow.uturn.backward" : "checkmark"} disabled={working || deleting} onPress={() => hub.setCompleted(id, !completed)}>
+          <Stack.Toolbar.MenuAction hidden={sideChat} icon={completed ? "arrow.uturn.backward" : "checkmark"} disabled={working || deleting} onPress={() => hub.setCompleted(id, !completed)}>
             {completed ? "Reopen" : "Mark completed"}
           </Stack.Toolbar.MenuAction>
-          <Stack.Toolbar.MenuAction icon="trash" destructive disabled={!live || deleting} onPress={handleDelete}>
+          <Stack.Toolbar.MenuAction hidden={sideChat} icon="trash" destructive disabled={!live || deleting} onPress={handleDelete}>
             Delete
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
-      <FloatingBar above={<ComposerPills controls={controls} />}>
-        <Composer
-          placeholder="Follow up"
-          value={draft}
-          onChangeText={setDraft}
-          inputRef={inputRef}
-          projectId={projectId}
-          chatId={id}
-          model={controls.model}
-          onPressModel={() => setModelPickerOpen(true)}
-          onSend={handleSend}
-          onStop={working ? handleStop : undefined}
-          stopDisabled={!live}
-          stopping={stopping}
-          error={stopError}
-        />
-      </FloatingBar>
-      <ModelPickerSheet
-        visible={modelPickerOpen}
-        onClose={() => setModelPickerOpen(false)}
-        models={controls.models}
-        selectedId={controls.model?.id}
-        effort={controls.reasoningEffort}
-        onSelectModel={controls.selectModel}
-        onSelectEffort={controls.selectEffort}
-      />
-      <WorkspaceSheet
-        visible={workspaceOpen}
-        onClose={() => setWorkspaceOpen(false)}
-        chat={chat}
-        project={project}
-        computer={computer}
-        model={controls.model}
-        onOpenChanges={() => handleOpenChanges()}
-      />
       {computer && !computer.available && (
         <DeviceOfflineSheet
           visible={offlineOpen}
@@ -272,7 +309,21 @@ export default function Chat() {
   )
 }
 
+/** The header names where the chat runs. Tapping it opens the workbench, as a left swipe does. */
+function ChatTitle({ title, subtitle, width, onPress }: { title: string; subtitle: string; width: number; onPress: () => void }) {
+  const theme = useTheme()
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${subtitle}`} accessibilityHint="Switches between the chat and its workbench" onPress={onPress} style={[styles.title, { maxWidth: width }]}>
+      <Text numberOfLines={1} style={[styles.titleText, { color: theme.foreground }]}>{title}</Text>
+      <Text numberOfLines={1} style={[styles.subtitleText, { color: theme.muted }]}>{subtitle}</Text>
+    </Pressable>
+  )
+}
+
 const styles = StyleSheet.create({
+  title: { alignItems: "center" },
+  titleText: { fontSize: 16, lineHeight: 21, fontWeight: "600" },
+  subtitleText: { fontSize: 12.5, lineHeight: 17 },
   headerNoticeWrap: {
     position: "absolute",
     left: 16,

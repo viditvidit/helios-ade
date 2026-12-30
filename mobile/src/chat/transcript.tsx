@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { useInbox, type ChatDetail, type ChatTurn, type Delegation, type Model, type OutboxMessage, type QueuedMessage } from "@/hub"
+import { hub, useInbox, type ChatDetail, type ChatTurn, type Delegation, type Model, type OutboxMessage, type QueuedMessage } from "@/hub"
 import { AgentIcon } from "@/ui/agent-icon"
 import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
@@ -226,7 +226,7 @@ const TurnItem = memo(function TurnItem({
   const effort = formatEffort(turn.reasoningEffort, catalogModel?.reasoningEffortLabels)
   const showHandoff = Boolean(turn.handoffFrom)
   const prevProvider: ProviderKind | undefined = previousTurn?.providerKind ?? (turn.handoffFrom ? "codex" : undefined)
-  const canRetry = !live && Boolean(onSend && turn.prompt.trim())
+  const canRetry = !live && !turn.attachments?.length && Boolean(onSend && turn.prompt.trim())
   const canShare = !live && reply.trim().length > 0
 
   return (
@@ -244,6 +244,7 @@ const TurnItem = memo(function TurnItem({
       )}
 
       {userImages.length > 0 && <ChatImageGallery images={userImages} align="end" />}
+      <AttachmentNames files={turn.attachments} />
 
       {promptBody.length > 0 && (
         <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
@@ -321,17 +322,43 @@ const TurnItem = memo(function TurnItem({
   )
 })
 
+function AttachmentNames({ files }: { files: OutboxMessage["attachments"] }) {
+  const theme = useTheme()
+  return files?.map((file, index) => file.mimeType.startsWith("image/") ? null : (
+    <View key={index} style={[styles.promptBubble, styles.attachment, { backgroundColor: theme.secondary }]}>
+      <FileTypeIcon path={file.name} size={18} />
+      <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: theme.foreground, flexShrink: 1 }}>{file.name}</Text>
+    </View>
+  ))
+}
+
+function PendingPrompt({ message }: { message: QueuedMessage | OutboxMessage }) {
+  const theme = useTheme()
+  const images = (message.attachments ?? []).flatMap((file, index) => {
+    if (!file.mimeType.startsWith("image/")) return []
+    const source = file.uri ? { uri: file.uri } : file.hash && hub.artifactSource(file.hash)
+    return source ? [{ key: String(index), source, alt: file.name }] : []
+  })
+  return (
+    <>
+      <ChatImageGallery images={images} align="end" />
+      <AttachmentNames files={message.attachments} />
+      {!!message.prompt && (
+        <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
+          <PromptText text={message.prompt} style={styles.promptText} />
+        </View>
+      )}
+    </>
+  )
+}
+
 const QueuedItem = memo(function QueuedItem({ message }: { message: QueuedMessage }) {
   const theme = useTheme()
-  const label = message.held
-    ? (message.reason ? `Held · ${message.reason}` : "Held — waiting for earlier work")
-    : "Waiting behind current work"
+  const label = message.reason ?? (message.held ? "Held — waiting for earlier work" : "Waiting behind current work")
 
   return (
     <View style={styles.pendingBlock}>
-      <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
-        <PromptText text={message.prompt} style={styles.promptText} />
-      </View>
+      <PendingPrompt message={message} />
       <Text style={[styles.pendingStatus, { color: message.held ? theme.attention : theme.muted }]}>
         {label}
       </Text>
@@ -359,9 +386,7 @@ const OutboxItem = memo(function OutboxItem({
 
   return (
     <View style={styles.pendingBlock}>
-      <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
-        <PromptText text={message.prompt} style={styles.promptText} />
-      </View>
+      <PendingPrompt message={message} />
       <View style={styles.outboxMetaRow}>
         {sending && <ActivityIndicator size="small" color={theme.muted} style={styles.inlineSpinner} />}
         <Text
@@ -370,7 +395,7 @@ const OutboxItem = memo(function OutboxItem({
         >
           {statusLabel}
         </Text>
-        {failed && (
+        {failed && message.canRetry && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Retry sending message"
@@ -381,7 +406,7 @@ const OutboxItem = memo(function OutboxItem({
             <Text style={[styles.inlineActionLabel, { color: theme.foreground }]}>Retry</Text>
           </Pressable>
         )}
-        {!sending && (
+        {!sending && message.canEdit && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Edit unsent message"
@@ -675,6 +700,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
+  attachment: { flexDirection: "row", alignItems: "center", gap: 8 },
   promptText: { fontSize: 16, lineHeight: 22 },
   replyColumn: { gap: 8 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
