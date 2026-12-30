@@ -15,6 +15,15 @@ export const PHONE_PROTOCOL = 1
 /** The hub sends something at least this often, so a phone can tell a quiet connection from a dead one. */
 export const PHONE_HEARTBEAT_MS = 20_000
 
+export function phoneNetwork(address: string) {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(address)) return
+  const octets = address.split(".").map(Number)
+  if (octets.join(".") !== address || octets.some(value => value > 255)) return
+  const [a, b] = octets
+  if (a === 100 && b >= 64 && b <= 127) return "tailscale"
+  if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)) return "lan"
+}
+
 /** A pairing link is `helios://pair?url=<gateway origin>&code=<one-time code>&hub=<hub ID>&name=<computer name>`. */
 export type PhonePairRequest = { protocol: number; code: string; name: string }
 export type PhoneCredential = { hubId: string; hubName: string; phoneId: string; token: string }

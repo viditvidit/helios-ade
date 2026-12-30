@@ -3,7 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera"
 import * as Haptics from "expo-haptics"
 import * as Linking from "expo-linking"
-import { useRef, useState } from "react"
+import { type ComponentRef, useRef, useState } from "react"
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -19,16 +19,18 @@ import { SafeAreaView } from "react-native-safe-area-context"
 import { HeliosMark } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { errorMessage, isPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
+import { errorMessage, isPairingLink, manualPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
 
-type Mode = "welcome" | "scan" | "paste"
+type Mode = "welcome" | "scan" | "manual"
 
 export function PairingScreen() {
   const theme = useTheme()
   const incoming = useIncomingPairState()
   const [permission, requestPermission] = useCameraPermissions()
   const [mode, setMode] = useState<Mode>("welcome")
-  const [link, setLink] = useState("")
+  const [address, setAddress] = useState("")
+  const [code, setCode] = useState("")
+  const codeField = useRef<ComponentRef<typeof TextInput>>(null)
   const [localBusy, setLocalBusy] = useState(false)
   const [localError, setLocalError] = useState<string | undefined>()
   const submittingRef = useRef(false)
@@ -102,8 +104,8 @@ export function PairingScreen() {
               </Text>
               <Text style={[styles.subtitle, { color: theme.muted }]}>
                 {canAsk
-                  ? "Allow camera access to scan the QR code, or paste the pairing link instead."
-                  : "Enable camera access in Settings, or paste the pairing link instead."}
+                  ? "Allow camera access to scan the QR code, or enter the code manually."
+                  : "Enable camera access in Settings, or enter the code manually."}
               </Text>
             </View>
           </ScrollView>
@@ -122,10 +124,10 @@ export function PairingScreen() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={() => { clearErrors(); setMode("paste") }}
+              onPress={() => { clearErrors(); setMode("manual") }}
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
             >
-              <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Paste pairing link</Text>
+              <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code manually</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -181,10 +183,10 @@ export function PairingScreen() {
             <Pressable
               accessibilityRole="button"
               disabled={busy}
-              onPress={() => { clearErrors(); setMode("paste") }}
+              onPress={() => { clearErrors(); setMode("manual") }}
               style={({ pressed }) => [styles.scannerPaste, (pressed || busy) && styles.pressed]}
             >
-              <Text style={styles.scannerPasteLabel}>Paste pairing link</Text>
+              <Text style={styles.scannerPasteLabel}>Enter code manually</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -192,8 +194,18 @@ export function PairingScreen() {
     )
   }
 
-  if (mode === "paste") {
-    const canSubmit = !busy && link.trim().length > 0
+  if (mode === "manual") {
+    const pasted = address.trim().startsWith("helios:")
+    const canSubmit = !busy && !!address.trim() && (pasted || code.length === 8)
+    function submit() {
+      if (!canSubmit) return
+      try {
+        void submitLink(pasted ? address : manualPairingLink(address, code))
+      } catch (err) {
+        setLocalError(errorMessage(err, "Check the address and code."))
+      }
+    }
+    const inputStyle = [styles.input, { color: theme.foreground, backgroundColor: theme.secondary, borderColor: theme.border }]
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -211,28 +223,38 @@ export function PairingScreen() {
 
           <ScrollView contentContainerStyle={styles.pasteContent} keyboardShouldPersistTaps="handled">
             <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>
-              Paste pairing link
+              Enter code manually
             </Text>
+            <Text style={{ color: theme.muted }}>Use the address and code in Settings → Devices → Phones, or paste a pairing link.</Text>
             <TextInput
-              value={link}
-              onChangeText={value => {
-                setLink(value)
-                if (error) clearErrors()
-              }}
-              placeholder="helios://pair?…"
+              accessibilityLabel="IP address and port or pairing link"
+              value={address}
+              onChangeText={value => { setAddress(value); if (error) clearErrors() }}
+              placeholder="192.168.1.10:1423"
               placeholderTextColor={theme.muted}
               autoFocus
               autoCapitalize="none"
               autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="go"
+              keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
+              returnKeyType={pasted ? "go" : "next"}
               editable={!busy}
-              onSubmitEditing={() => { void submitLink(link) }}
-              accessibilityLabel="Pairing link"
+              onSubmitEditing={() => pasted ? submit() : codeField.current?.focus()}
               selectionColor={theme.mark}
-              multiline
-              style={[styles.input, { color: theme.foreground, backgroundColor: theme.secondary, borderColor: theme.border }]}
+              style={inputStyle}
             />
+            {!pasted && <TextInput
+              ref={codeField}
+              accessibilityLabel="Eight-digit pairing code"
+              value={code}
+              onChangeText={value => { setCode(value.replace(/\D/g, "").slice(0, 8)); if (error) clearErrors() }}
+              placeholder="8-digit code"
+              placeholderTextColor={theme.muted}
+              keyboardType="number-pad"
+              editable={!busy}
+              onSubmitEditing={submit}
+              selectionColor={theme.mark}
+              style={inputStyle}
+            />}
             {error && (
               <Text accessibilityRole="alert" style={[styles.errorText, { color: theme.destructive }]}>
                 {error}
@@ -245,7 +267,7 @@ export function PairingScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: !canSubmit, busy }}
               disabled={!canSubmit}
-              onPress={() => { void submitLink(link) }}
+              onPress={submit}
               style={({ pressed }) => [
                 styles.primaryButton,
                 { backgroundColor: theme.foreground, opacity: canSubmit ? (pressed ? 0.75 : 1) : 0.3 },
@@ -268,7 +290,7 @@ export function PairingScreen() {
           <HeliosMark size={48} />
           <Text accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>Helios</Text>
           <Text style={[styles.subtitle, { color: theme.muted }]}>
-            Scan the code on your computer to connect.
+            Open Settings → Devices → Phones on your computer to connect.
           </Text>
           {busy && (
             <View style={styles.busyRow}>
@@ -302,10 +324,10 @@ export function PairingScreen() {
           accessibilityRole="button"
           accessibilityState={{ disabled: busy }}
           disabled={busy}
-          onPress={() => { clearErrors(); setMode("paste") }}
+          onPress={() => { clearErrors(); setMode("manual") }}
           style={({ pressed }) => [styles.secondaryButton, (pressed || busy) && styles.pressed]}
         >
-          <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Paste pairing link</Text>
+          <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code manually</Text>
         </Pressable>
       </View>
     </SafeAreaView>
@@ -330,12 +352,11 @@ const styles = StyleSheet.create({
   input: {
     fontSize: 15,
     lineHeight: 22,
-    minHeight: 88,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    textAlignVertical: "top",
   },
   actions: { paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8 },
   primaryButton: {

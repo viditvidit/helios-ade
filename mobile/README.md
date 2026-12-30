@@ -19,7 +19,13 @@ npm run ios
 3. Run `npx expo start` in `mobile/`. Restart it if it was already running when you signed in.
 4. With the phone on the same Wi-Fi, scan the QR code with the Camera app and allow local network access.
 
-If the phone cannot reach the computer, allow incoming connections for Node in the macOS firewall, or run `npx expo start --tunnel`.
+If Expo Go cannot load the app, allow incoming connections for Node in the macOS firewall, or run `npx expo start --tunnel`.
+
+### Pair with Helios
+
+In **Settings → Devices → Phones**, enable access on a trusted network and select **Show codes**. Scan the QR inside Helios or choose **Enter code manually** and enter the displayed IP with its port and all eight digits. You can also paste the copied link into the address field. Either method pairs one phone within two minutes.
+
+Expo’s tunnel only loads the app. The phone must reach the gateway separately. Open `http://IP:PORT/mobile/v1/inbox` on the phone using the displayed address. “Pair this phone in Helios” confirms reachability without using a code.
 
 This is a standalone npm package with its own lockfile, so Expo's pinned React versions never affect the desktop or its releases. Add packages with `npx expo install`, and keep `react-dom` on the same version as `react`.
 
@@ -56,7 +62,7 @@ Import portable modules from the desktop through `@helios/shared/*`, which point
 
 ## Behavior
 
-- **Pairing** opens when unpaired, offering a QR scanner with paste-a-link as the fallback. Opening a `helios://pair` link pairs immediately when unpaired and asks first when already paired. Pairing the same computer again keeps its chats, drafts and unsent messages. A different computer replaces them once it answers.
+- **Pairing** opens when unpaired, offering a QR scanner, manual code entry and link pasting. Opening a `helios://pair` link pairs immediately when unpaired and asks first when already paired. Pairing the same computer again keeps its chats, drafts and unsent messages. A different computer replaces them once it answers.
 - **Chats** virtualizes the inbox with `FlashList`, supports pull to refresh, and filters by computer. The ⋯ menu switches between Activity and Projects (saved on the phone) and holds **Unpair** with confirmation.
 - When not live for more than about a second, a single quiet status line appears under the **Chats** title with tap-to-retry (or **Retry** when an app is too old). If the phone was removed on the computer, **Pair again** opens pairing over the saved chats. Saved chats stay readable offline.
 - In Activity, each tile opens the chats with that status. Pinned and recent open chats are listed below; completed chats stay behind their tile. In Projects, pinned chats lead each project and completed chats end it.

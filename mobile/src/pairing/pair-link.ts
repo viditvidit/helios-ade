@@ -1,8 +1,18 @@
+import { phoneNetwork } from "@helios/shared/phone"
 import * as Linking from "expo-linking"
 import { useEffect, useRef, useState } from "react"
 import { Alert } from "react-native"
 import { clearAllDrafts } from "@/chat/drafts"
 import { hub, type Connection } from "@/hub"
+
+export function manualPairingLink(address: string, code: string) {
+  const [ip, port, extra] = address.trim().split(":")
+  if (!phoneNetwork(ip) || extra !== undefined || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    throw new Error("Enter the private IP and port shown in Settings → Devices → Phones.")
+  }
+  if (!/^\d{8}$/.test(code)) throw new Error("Enter all eight digits of the pairing code.")
+  return "helios://pair?" + new URLSearchParams({ url: `http://${ip}:${port}`, code })
+}
 
 export function isPairingLink(url: string): boolean {
   const trimmed = url.trim()

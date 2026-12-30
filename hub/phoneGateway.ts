@@ -1,8 +1,8 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { networkInterfaces } from "node:os"
 import type { Socket } from "node:net"
-import { PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
+import { phoneNetwork, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
@@ -15,9 +15,8 @@ const hash = (token: string) => createHash("sha256").update(token).digest("hex")
 function addresses() {
   return Object.values(networkInterfaces()).flatMap(entries => (entries ?? []).flatMap(({ address, internal, family }) => {
     if (internal || family !== "IPv4") return []
-    const [a, b] = address.split(".").map(Number)
-    const tailscale = a === 100 && b >= 64 && b <= 127
-    return tailscale || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) ? [{ address, tailscale }] : []
+    const network = phoneNetwork(address)
+    return network ? [{ address, tailscale: network === "tailscale" }] : []
   })).sort((a, b) => Number(b.tailscale) - Number(a.tailscale))
 }
 
@@ -47,7 +46,7 @@ export class PhoneGateway {
   private address?: string
   private port: number
   private error?: string
-  private pairing?: { code: string; expiresAt: number; attempts: number }
+  private pairing?: { code: string; manualCode: string; expiresAt: number; attempts: number }
   private configuring = false
 
   constructor(context: ConstructorParameters<typeof PhoneCommands>[0], port: number) {
@@ -82,7 +81,7 @@ export class PhoneGateway {
     const phones = this.store.db.prepare("SELECT id,name,paired_at AS pairedAt FROM phones ORDER BY paired_at").all() as PhoneSettings["phones"]
     const params = new URLSearchParams({ url: `http://${address}:${port}`, code: pairing?.code ?? "", hub: this.store.hubId, name: hubName })
     return { addresses: addresses(), address, port, error, phones, listening: !!this.server?.listening,
-      pairing: pairing && pairing.expiresAt > Date.now() && pairing.attempts > 0 ? { link: "helios://pair?" + params, expiresAt: pairing.expiresAt } : undefined }
+      pairing: pairing && pairing.expiresAt > Date.now() && pairing.attempts > 0 ? { link: "helios://pair?" + params, manualCode: pairing.manualCode, expiresAt: pairing.expiresAt } : undefined }
   }
 
   async manage(input: PhoneAction) {
@@ -98,7 +97,11 @@ export class PhoneGateway {
       await this.start()
     } else if (input.action === "pair") {
       if (!this.server?.listening) throw new Error("Turn on phone access first.")
-      this.pairing = { code: randomBytes(18).toString("base64url"), expiresAt: Date.now() + 120_000, attempts: 8 }
+      this.pairing = {
+        code: randomBytes(18).toString("base64url"),
+        manualCode: String(randomInt(100_000_000)).padStart(8, "0"),
+        expiresAt: Date.now() + 120_000, attempts: 8,
+      }
     } else if (input.action === "remove" && typeof input.id === "string") {
       this.store.db.prepare("DELETE FROM phones WHERE id=?").run(input.id)
       this.stream.remove(input.id)
@@ -166,11 +169,11 @@ export class PhoneGateway {
 
   private pair(input: PhonePairRequest, response: ServerResponse) {
     const offer = this.pairing
-    if (!offer || offer.expiresAt <= Date.now()) return reply(response, 400, { error: "Request a new pairing link." })
-    if (offer.attempts <= 0) return reply(response, 429, { error: "Too many attempts. Request a new pairing link." })
+    if (!offer || offer.expiresAt <= Date.now()) return reply(response, 400, { error: "Show a new code on your computer." })
+    if (offer.attempts <= 0) return reply(response, 429, { error: "Too many attempts. Show a new code on your computer." })
     offer.attempts--
-    if (input?.protocol !== PHONE_PROTOCOL || input.code !== offer.code || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100) {
-      return reply(response, 400, { error: "Invalid pairing request." })
+    if (input?.protocol !== PHONE_PROTOCOL || (input.code !== offer.code && input.code !== offer.manualCode) || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100) {
+      return reply(response, 400, { error: "Check the pairing code or show a new one on your computer." })
     }
     const credential: PhoneCredential = { hubId: this.store.hubId, hubName, phoneId: randomUUID(), token: randomBytes(32).toString("base64url") }
     this.store.db.prepare("INSERT INTO phones VALUES (?,?,?,?)").run(credential.phoneId, input.name.trim(), hash(credential.token), Date.now())

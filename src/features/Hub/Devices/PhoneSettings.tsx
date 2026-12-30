@@ -58,16 +58,19 @@ export function PhoneSettings({ client }: { client: HubClient }) {
       {(settings?.error || error || (settings && !chosen)) && <SettingRow title="Connection" description={error || settings?.error || "No private address selected."}>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => settings?.address && chosen ? configure(chosen.address) : void refresh()}>Retry</Button>
       </SettingRow>}
-      {settings?.listening && <SettingRow title="Pair a phone" description={`Listening on ${address}:${settings.port}. Each link works once for two minutes.`}>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void refresh({ action: "pair" })}>{pairing ? "New link" : "Show QR code"}</Button>
+      {settings?.listening && <SettingRow title="Pair a phone" description={`Listening on ${address}:${settings.port}. Pair once within two minutes.`}>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void refresh({ action: "pair" })}>{pairing ? "New codes" : "Show codes"}</Button>
       </SettingRow>}
       {pairing && <div className="flex flex-wrap items-center gap-4 border-y p-4">
         <QRCodeSVG value={pairing.link} size={172} marginSize={4} title="Scan to pair with Helios" />
         <div className="min-w-0 flex-1 basis-44 space-y-2">
-          <p className="text-sm">Expires at {new Date(pairing.expiresAt).toLocaleTimeString()}</p>
-          <p className="select-all break-all font-mono text-xs text-muted-foreground">{pairing.link}</p>
+          <p className="select-all font-mono text-sm">{address}:{settings.port}</p>
+          {pairing.manualCode && <p className="select-all font-mono text-2xl tracking-wider" aria-label="Pairing code">
+            {pairing.manualCode.slice(0, 4)} {pairing.manualCode.slice(4)}
+          </p>}
+          <p className="text-xs text-muted-foreground">Expires at {new Date(pairing.expiresAt).toLocaleTimeString()}</p>
           <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(pairing.link).then(
-            () => setCopied(pairing.link), () => setError("Select and copy the link manually."))}>{copied === pairing.link ? "Copied" : "Copy link"}</Button>
+            () => setCopied(pairing.link), () => setError("Couldn’t copy the link. Enter the code on your phone."))}>{copied === pairing.link ? "Copied" : "Copy link"}</Button>
         </div>
       </div>}
       {settings?.phones.map(phone => <SettingRow key={phone.id} title={<span className="break-all">{phone.name}</span>} description={`Paired ${new Date(phone.pairedAt).toLocaleString()}`}>

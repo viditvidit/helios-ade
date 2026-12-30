@@ -71,7 +71,7 @@ helios_phones -d "$(jq -cn --arg address "$address" '{action:"configure",address
 helios_phones -d '{"action":"pair"}' | jq -r '.pairing.link'
 ```
 
-Open that private link on the phone. It works once for two minutes with eight attempts. Generating another invalidates it. Only the loopback management endpoint returns the link. Each phone receives an independent random token. SQLite stores its SHA-256 hash. List phones with `helios_phones | jq '.phones'` and revoke one with `helios_phones -d '{"action":"remove","id":"PHONE_ID"}'`. Revocation disconnects it immediately. Later authenticated requests return 401. Disabling with `helios_phones -d '{"action":"configure","address":null}'` keeps pairings. Stop this temporary hub with `kill "$hub_pid"`.
+Open that private link on the phone or enter the address, port and eight-digit code from the desktop. The link and manual code share eight attempts and expire together after one successful pairing, two minutes or regeneration. Only the loopback management endpoint returns the link. Each phone receives an independent random token. SQLite stores its SHA-256 hash. List phones with `helios_phones | jq '.phones'` and revoke one with `helios_phones -d '{"action":"remove","id":"PHONE_ID"}'`. Revocation disconnects it immediately. Later authenticated requests return 401. Disabling with `helios_phones -d '{"action":"configure","address":null}'` keeps pairings. Stop this temporary hub with `kill "$hub_pid"`.
 
 ### Reconnect and commands
 

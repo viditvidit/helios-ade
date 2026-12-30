@@ -5,7 +5,7 @@ export type PhoneSettings = {
   port: number
   listening: boolean
   error?: string
-  pairing?: { link: string; expiresAt: number }
+  pairing?: { link: string; manualCode: string; expiresAt: number }
   phones: { id: string; name: string; pairedAt: number }[]
 }
 export type PhoneAction = { action: "configure"; address: string | null } | { action: "pair" } | { action: "remove"; id: string }

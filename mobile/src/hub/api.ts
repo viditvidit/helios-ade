@@ -26,7 +26,12 @@ export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }
     if (result === undefined) throw new HubError("The connection dropped before the reply finished.", 0)
     return result
   } catch (error) {
-    throw error instanceof HubError ? error : new HubError("Can’t reach your computer.", 0)
+    if (error instanceof HubError) throw error
+    if (path === "/pair") {
+      const reason = abort.signal.aborted ? "Timed out after 15 seconds." : error instanceof Error ? error.message : ""
+      throw new HubError(`Can’t reach ${new URL(hub.url).host}. ${reason} Check your network and Local Network access, then try again.`, 0)
+    }
+    throw new HubError("Can’t reach your computer.", 0)
   } finally {
     clearTimeout(timer)
   }
