@@ -296,7 +296,7 @@ export class Store {
     return this.projectFolder(String(row?.project_id ?? ""), hostId, selected)
   }
 
-  save(command: HubCommand): HubSnapshot {
+  save(command: HubCommand, phoneChatId?: string): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
     validateProjects(command.projects, { allowMissingTurns: true })
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
@@ -378,7 +378,7 @@ export class Store {
           written.set(thread.id, signature)
         }
       }
-      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", this.projectIdsPayload(), Date.now())
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, phoneChatId ? "phone.chat." + phoneChatId : "workspace.saved", this.projectIdsPayload(), Date.now())
       const result = this.snapshot(false, false)
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
