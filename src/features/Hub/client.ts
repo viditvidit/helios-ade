@@ -4,9 +4,10 @@ import { accountDevice } from "@/shared/devices"
 import { delegatedResponseInProgress, delegationWait } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
-import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { ComputerReadinessInfo, HostCatalog, UploadFile, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
+import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot, RuntimeView, VisualReplies } from "@/shared/runtime"
+import { RunStream, type WireRuntime } from "@/shared/runDelta"
 import { activeRun, CATALOG_VERSION, runsByThread, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
@@ -20,12 +21,15 @@ class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
 class HubHttpError extends Error {}
 
+const noMoves: readonly import("@/shared/chatMove").ChatMoveView[] = []
+
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
     (id, action, attemptId) => this.api("/usage/login", { id, action, attemptId }))
   writePullRequest = (modelId: string, evidence: string) =>
     this.api<{ title: string; body: string }>("/pr/write", { modelId, evidence }, AbortSignal.timeout(180_000))
   models: Model[] = []
+  lastCatalog?: Catalog
   private acpOptions = new Map<string, Promise<AcpModelOptions>>()
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [] }
@@ -44,9 +48,16 @@ export class HubClient implements WorkspaceRunner {
     activeRun(run.state) && (run.hostId ?? "local") === computerId &&
     (run.workspaceRoots ?? [run.executionDirectory ?? run.projectDirectory]).some(root => root && overlappingDirectories(root, directory)))
   async refreshHosts() { return this.hosts = await this.api<HostCatalog>("/hosts") }
+  probeHost: NonNullable<WorkspaceRunner["probeHost"]> = async hostId => {
+    this.hosts = await this.api<HostCatalog>("/hosts/probe", { id: hostId })
+    if (this.hosts.hosts.find(host => host.id === hostId)?.status === "connected") {
+      await this.readDeviceCatalog("/devices?check=1&hostId=" + encodeURIComponent(hostId))
+      await this.catalog({ hostId })
+    }
+  }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
-    (await this.folderCatalog(projectId, checkHostId)).computers
+    (await this.folderCatalog(projectId, checkHostId)).computers.filter(computer => computer.folders?.length)
 
   // Calls that overlap share one /devices and /hosts read, since several views ask for the computer list together.
   private catalogReads = new Map<string, Promise<DeviceCatalog>>()
@@ -70,17 +81,31 @@ export class HubClient implements WorkspaceRunner {
     for (const folder of [...(project ? [project, ...project.folders ?? []] : []), ...mapped]) {
       if (folder.hostId !== "local" && !hosts.has(folder.hostId)) hosts.set(folder.hostId, folder.hostId)
     }
-    const computer = (hostId: string, name: string, available: boolean): WorkspaceComputer => {
+    const modelAccounts = new Set(this.models.map(model => model.id.split("/")[0]))
+    const computer = (hostId: string, name: string): WorkspaceComputer => {
+      const local = hostId === "local"
+      const host = this.hosts.hosts.find(row => row.id === hostId)
+      const device = devices.devices.find(row => row.hostId === hostId)
+      const check = devices.checks?.find(row => row.hostId === hostId)
+      const available = local || device?.status === "connected"
+      const filesAvailable = available || Boolean(device && host?.status === "connected")
+      const readiness: ComputerReadinessInfo = {
+        error: check?.error ?? device?.error ?? host?.error,
+        runtimeUpdate: device?.runtimeUpdate,
+        canRecoverRuntime: Boolean(device && devices.expectedCatalogVersion && !available && device.runtimeUpdate !== "newer"),
+        accountIds: this.modelCatalogReady ? this.lastCatalog?.accounts
+          .filter(account => (account.hostId ?? "local") === hostId && !account.error && !account.authRequired && modelAccounts.has(account.id))
+          .map(account => account.id) : undefined,
+      }
       const folders = [...new Set([
         ...(project?.hostId === hostId ? [project.directory] : []),
         ...mapped.filter(folder => folder.hostId === hostId).map(folder => folder.directory),
         ...(project?.folders ?? []).filter(folder => folder.hostId === hostId).map(folder => folder.directory),
       ])]
-      return { id: hostId, name, directory: folders[0] ?? "", available, folders, projectId: project?.id,
-        projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device" }
+      return { id: hostId, name, directory: folders[0] ?? "", available, filesAvailable, readiness, folders, projectId: project?.id,
+        projectDirectory: project?.directory, kind: local ? "local" : "device" }
     }
-    const computers = [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
-      computer(id, name, devices.devices.some(device => device.hostId === id && device.status === "connected")))]
+    const computers = [computer("local", "This computer"), ...[...hosts].map(([id, name]) => computer(id, name))]
     return { computers, workspaces: devices.workspaces }
   }
   async verifyProjectFolder(hostId: string, directory: string) {
@@ -90,13 +115,14 @@ export class HubClient implements WorkspaceRunner {
     this.api<{ directory: string }>("/project/clone", { url, parent }, AbortSignal.timeout(620_000)).then(result => result.directory)
   listProjectFolders = (hostId: string, directory: string) =>
     this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
-  async addProjectToDevice(projectId: string, hostId: string, destination: string, sourceDirectory?: string) {
+  async prepareDeviceCheckout(projectId: string, hostId: string, destination: string, sourceDirectory: string, allowCopy: boolean) {
     await this.queue
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
-    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
+    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory, prepare: allowCopy ? "clone-or-copy" : "clone" }, AbortSignal.timeout(190_000))
   }
   chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
-  removeChatWorktree = async (threadId: string) => { await this.api("/worktrees/remove", { threadId }); await this.refreshRuntime() }
+  runSetup = (threadId: string) => this.api<void>("/worktrees/setup", { threadId, action: "Run" })
+  removeChatWorktree = async (threadId: string, terminals: string[]) => { await this.api("/worktrees/remove", { threadId, terminals }); await this.refreshRuntime() }
   private chatRuns(threadId: string) {
     return runsByThread(this.runtime.runs).get(threadId) ?? []
   }
@@ -162,16 +188,33 @@ export class HubClient implements WorkspaceRunner {
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     return hostId ? this.hosts.hosts.find(host => host.id === hostId)?.name ?? "Remote computer" : undefined
   }
+  contextFor: NonNullable<WorkspaceRunner["contextFor"]> = (threadId, model, participantId, computer) => {
+    const account = model.id.split("/")[0]
+    const host = accountDevice(account)?.hostId ?? "local"
+    if (computer && computer.id !== host) return
+    const child = this.delegations.views().find(task => task.child.id === threadId)
+    const checkout = child?.directory ?? this.chatWorktree(threadId)?.directory ?? computer?.directory
+    const codex = model.providerKind === "codex"
+    const history = this.chatRuns(threadId).slice().reverse()
+    const revision = history.findIndex(run => run.replacesTurnId)
+    const runs = revision < 0 ? history : history.slice(0, revision + 1)
+    const latest = runs.find(run => run.accountId === account && (run.runtimeHostId ?? "local") === host &&
+      (run.modelId || activeRun(run.state)) && (!participantId || (codex && !child) || run.participantId === participantId) &&
+      (codex || !checkout || (run.executionDirectory ?? run.projectDirectory) === checkout))
+    if (!latest?.nativeThreadId) return
+    return runs.find(run => run.participantId === latest.participantId &&
+      run.nativeThreadId === latest.nativeThreadId && run.contextUsage)
+  }
   commandsFor: NonNullable<WorkspaceRunner["commandsFor"]> = (directory, threadId, modelId, participantId, computer) => {
     const account = modelId.split("/")[0]
     const host = accountDevice(account)?.hostId ?? "local"
     if (computer?.available === false || (computer?.id ?? "local") !== host) return
     const child = this.delegations.views().find(task => task.child.id === threadId)
-    const checkout = child?.directory ?? computer?.directory ?? (host === "local" ? directory : undefined)
+    const checkout = child?.directory ?? this.chatWorktree(threadId)?.directory ?? computer?.directory ?? (host === "local" ? directory : undefined)
     if (!checkout) return
     const matches = this.chatRuns(threadId).filter(run => run.accountId === account &&
       (!participantId || run.participantId === participantId) && !run.assignmentId && run.nativeThreadId &&
-      (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
+      (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? run.projectDirectory ?? directory) === checkout).reverse()
     const latest = matches[0]
     return latest && matches.find(run => run.participantId === latest.participantId &&
       run.nativeThreadId === latest.nativeThreadId && run.commands !== undefined)?.commands
@@ -208,18 +251,20 @@ export class HubClient implements WorkspaceRunner {
     // A chat worktree is pinned to its computer. Its registered source folder still routes the turn.
     const worktree = child ? undefined : this.chatWorktree(threadId)
     const targetId = child?.computerId ?? worktree?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
-    const computers = await this.computers(project?.id ?? "")
+    const { computers } = await this.folderCatalog(project?.id ?? "")
     const target = computers.find(computer => computer.id === targetId)
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
-    if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
+    if (child) return { ...target, directory: child.directory, projectFolder: child.projectFolder }
     if (worktree) return { ...target, directory: worktree.directory, projectDirectory: directory, projectFolder: worktree.checkout,
-      available: target.available && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false) }
-    if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false }
+      available: target.available && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false),
+      filesAvailable: (target.filesAvailable ?? target.available) && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false) }
+    if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false, filesAvailable: false }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
     const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
       projectFolder: folder || undefined,
-      available: target.available && !!folder && (target.folders?.includes(folder) ?? false) }
+      available: target.available && !!folder && (target.folders?.includes(folder) ?? false),
+      filesAvailable: (target.filesAvailable ?? target.available) && !!folder && (target.folders?.includes(folder) ?? false) }
   }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const child = this.delegations.views().find(task => task.child.id === threadId)
@@ -259,11 +304,35 @@ export class HubClient implements WorkspaceRunner {
   delegations: import("@/shared/delegation").DelegationAccess = {
     views: () => this.runtime.delegations ?? [],
     run: task => this.runtime.runs.find(run => run.id === task.id && run.threadId === task.child.id),
+    childRuns: threadId => this.chatRuns(threadId),
     action: async (id, action) => {
       const result = await this.api("/delegations/action", { id, action })
       await this.refreshRuntime()
       return result
     },
+    startCompare: async input => {
+      const result = await this.api<import("@/shared/delegation").DelegationView[]>("/compare", input)
+      await this.refreshRuntime()
+      return result
+    },
+    keepCompare: async id => {
+      const result = await this.api<{ delegation: import("@/shared/delegation").DelegationView }>("/compare/keep", { id })
+      await this.refreshRuntime()
+      return result
+    },
+    judgePrompt: (threadId, groupId) => this.api<{ prompt: string }>("/compare/judge-prompt", { threadId, groupId }),
+  }
+  chatMoves: import("@/shared/chatMove").ChatMoveAccess = {
+    views: () => this.runtime.moves ?? noMoves,
+    start: (threadId, destinationId, modelId) => this.moveAction<{ missingEnvironment: string[] }>({ action: "start", threadId, destinationId, modelId }),
+    check: id => this.moveAction({ action: "check", id }),
+    keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
+    dismiss: id => this.moveAction({ action: "dismiss", id }),
+  }
+  private async moveAction<T = void>(input: object) {
+    const result = await this.api<T>("/chats/move", input, AbortSignal.timeout(600_000))
+    await this.refreshRuntime()
+    return result
   }
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
@@ -275,11 +344,17 @@ export class HubClient implements WorkspaceRunner {
   private queueRemovalRevision = 0
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
+  /** Streams files from disk to a device checkout. The first line of the body lists them. */
+  upload<T>(input: Record<string, unknown>, files: UploadFile[], check = false): Promise<T> {
+    const manifest = JSON.stringify({ files: files.map(({ path, file }) => ({ path, size: file.size })) }) + "\n"
+    return this.api("/devices/upload?input=" + encodeURIComponent(JSON.stringify({ ...input, check })),
+      new Blob([manifest, ...(check ? [] : files.map(({ file }) => file))]), check ? undefined : null)
+  }
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
     const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal,
+      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), signal,
     })
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
@@ -296,9 +371,10 @@ export class HubClient implements WorkspaceRunner {
     const { hash } = await response.json()
     return { hash, name, mimeType, size: file.size }
   }
-  readAttachment = async (hash: string) => {
+  readAttachment = async (hash: string, signal?: AbortSignal) => {
+    const timeout = AbortSignal.timeout(30_000)
     const response = await fetch(`http://127.0.0.1:${this.port}/artifacts/${encodeURIComponent(hash)}`, {
-      headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000),
+      headers: { Authorization: `Bearer ${this.token}` }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!response.ok) throw new Error("Attachment is unavailable.")
     return response.blob()
@@ -333,10 +409,20 @@ export class HubClient implements WorkspaceRunner {
     await this.save(local)
     const snapshot = await this.api<HubSnapshot>("/imports/remote/link", {sourceId,projectId,keys,expectedRevision:this.revision})
     validateProjects(snapshot.projects);this.revision=snapshot.revision
-    return this.restore(snapshot,local)
+    return this.restore(snapshot, local, true)
   }
-  async catalog() {
-    const catalog = await this.api<Catalog>("/catalog").finally(() => this.usage.prefetch())
+  refreshModels = async (accountId?: string) => {
+    const catalog = await this.catalog({ refresh: true, accountId })
+    const error = accountId && catalog.accounts.find(account => account.id === accountId)?.error
+    if (error) throw new Error(error)
+  }
+  async catalog(options?: { refresh?: boolean; accountId?: string; hostId?: string }) {
+    const query = new URLSearchParams()
+    if (options?.refresh) query.set("refresh", "1")
+    if (options?.accountId) query.set("accountId", options.accountId)
+    if (options?.hostId) query.set("hostId", options.hostId)
+    const path = query.size ? `/catalog?${query}` : "/catalog"
+    const catalog = await this.api<Catalog>(path).finally(() => this.usage.prefetch())
     this.acpOptions.clear()
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
@@ -344,8 +430,10 @@ export class HubClient implements WorkspaceRunner {
       throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
     }
     this.models = catalog.models
+    this.lastCatalog = catalog
     this.modelCatalogReady = true
     this.usage.reconcile(catalog.accounts)
+    this.notifyRuntimeListeners()
     return catalog
   }
   private async refreshRuntime() {
@@ -360,9 +448,6 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}${this.runtime.delegationsVersion ? `&delegations=${encodeURIComponent(this.runtime.delegationsVersion)}` : ""}`)
       if (socketUpdates !== this.socketUpdates) return
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
-      for (const [id, state] of this.approvalResponses) {
-        if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
-      }
       this.applyRuntime(update, true)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
@@ -370,7 +455,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }
@@ -381,10 +466,24 @@ export class HubClient implements WorkspaceRunner {
     const usageAccounts = new Set<string>()
     if (runs) for (const run of update.runs) {
       const previous = runs.get(run.id)
-      // Only the poll can insert unseen runs in admission order with their delegation receipts.
+      // Only runtime reads and pushes can insert unseen runs in admission order with their delegation receipts.
       if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
       else if (!previous || (run.state !== "starting" && run.state !== "running")) continue
       if (previous && previous.sequence >= run.sequence) continue
+      // Full catch-up runs and HTTP replies may overlap a socket update.
+      if (previous?.turn && run.turn && previous.turn.id === run.turn.id) {
+        const before = previous.turn.parts
+        const parts = run.turn.parts
+        for (let i = 0; i < parts.length; i++) {
+          const old = before[i], part = parts[i]
+          if (!old || old === part || old.type !== part.type) continue
+          if (old.type === "text" && part.type === "text") {
+            if (old.text === part.text && old.phase === part.phase) parts[i] = old
+          } else if (old.type === "tool" && part.type === "tool" && old.output === part.output &&
+            JSON.stringify(old) === JSON.stringify(part)) parts[i] = old
+        }
+        if (parts.length === before.length && parts.every((part, i) => part === before[i])) run.turn.parts = before
+      }
       runs.set(run.id, run)
       this.runsChanged = true
       const dispatched = !!run.modelId && !previous?.modelId
@@ -404,22 +503,24 @@ export class HubClient implements WorkspaceRunner {
     if (!this.listeners.size || this.socket) return
     const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
     this.socket = socket
+    const stream = new RunStream()
     let watchdog: ReturnType<typeof setTimeout>
     const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
     resetWatchdog()
     socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
     socket.onmessage = event => {
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
       resetWatchdog()
       try {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
           if (this.connectionError) this.usage.refreshStale()
-          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", deltas: true, after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
-          const update = message.view as RuntimeView
-          for (const [id, state] of this.approvalResponses) if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
+          const view = message.view as WireRuntime
+          const update = { ...view, runs: stream.read(view.runs, message.frame) }
           this.runsChanged = false
           this.applyRuntime(update, true)
           this.connectionError = ""
@@ -439,6 +540,9 @@ export class HubClient implements WorkspaceRunner {
       this.socketDelay = Math.min(30_000, this.socketDelay * 2)
     }
   }
+  // Answered ids stay remembered rather than being dropped when the hub's next update omits them. Renders read this map
+  // alongside a runtime view that can lag by a transition, and forgetting an id first showed the answered card again.
+  // Approval ids are unique per request, so a remembered id never hides a later one.
   private approvalResponses = new Map<string, "sending" | "sent">()
   approvalResponse(id: string) { return this.approvalResponses.get(id) }
   async answerApproval(input: ApprovalAnswer) {
@@ -448,6 +552,7 @@ export class HubClient implements WorkspaceRunner {
     try {
       await this.api("/answer", input)
       this.approvalResponses.set(input.id, "sent")
+      if (this.approvalResponses.size > 500) this.approvalResponses.delete(this.approvalResponses.keys().next().value!)
     } catch (error) {
       this.approvalResponses.delete(input.id)
       throw error
@@ -499,7 +604,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
     const permission = request.mode === "build" && !request.operation ? turnPermission(model, request.permission) : undefined
-    const input = { worktree: request.worktree || undefined, id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
+    const input = { worktree: request.worktree || undefined, id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, freshSession: request.freshSession, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
@@ -692,7 +797,14 @@ export class HubClient implements WorkspaceRunner {
       snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
-    const [runtime] = await Promise.all([this.api<RuntimeView>("/runtime"), this.refreshHosts()])
+    const [{ commandSets, ...runtime }] = await Promise.all([this.api<RuntimeSnapshot>("/runtime?commandSets=1"), this.refreshHosts()])
+    for (const run of runtime.runs) for (const source of [run, run.turn]) {
+      if (source?.commandSet === undefined) continue
+      const commands = commandSets?.[source.commandSet]
+      if (!commands) throw new Error("Missing runtime command list")
+      source.commands = commands
+      delete source.commandSet
+    }
     this.runtime = runtime
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")

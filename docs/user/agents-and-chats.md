@@ -41,9 +41,9 @@ The handoff contains bounded, attributed excerpts and a summary of Git changes. 
 | Another model under the current participant's account | Uses the selected model in that participant's existing native session. |
 | An account already used by another participant | Resumes that participant's native session and includes relevant intervening work. |
 | A new account in this chat | Creates a participant and starts its native session when you send. Shared context includes earlier work from the chat. |
-| A device with another account | Uses that account and the device's mapped checkout. Earlier turns retain the account and folder recorded at execution. |
+| A device with another account | Uses a signed-in account there and the new verified worktree. Earlier turns retain the account and folder recorded at execution. |
 
-For the login example, a good first Codex message is “Apply Cursor's fix to token refresh. Read its diagnosis if you need the trace, then compare it with the current code.” Codex can see working-tree changes when it runs in the same checkout. On a different computer, the file changes need to reach that checkout separately through Git or a reviewed worker patch.
+For the login example, a good first Codex message is “Apply Cursor's fix to token refresh. Read its diagnosis if you need the trace, then compare it with the current code.” Codex can see working-tree changes when it runs in the same checkout. Selecting another project computer in an idle top-level chat [copies the working checkout’s changes](../device-workspaces.md#continue-a-chat-on-another-computer-with-its-code) into a new worktree there.
 
 ## Choose a mode
 
@@ -60,9 +60,11 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 
 Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. When a plan needs a decision, choose **Approve**, **Decline**, or **Cancel** beneath the preview. In Cursor, **Approve** switches the chat to **Agent** and starts implementation as soon as the planning prompt finishes. The same account, computer, and chat carry the work forward. In Codex, **Approve** starts implementation, **Decline** opens a field for requested changes, and **Cancel** dismisses the decision. Composer command feedback appears inline. Pending requests remain in the conversation.
 
-Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to toggle Codex Fast or Plan when available, add a Codex skill, or choose an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
+Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled skills. In **Apps → Skills**, use **Add & enable** for a new repository or turn on a downloaded plugin for the displayed project. Reopen `/` to see its skills with any agent. Type `/` inside a prompt to toggle Codex Fast or Plan when available, add a Codex skill, or choose an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
 
 **New session** opens a local draft. The chat appears in the sidebar when you send the first message. You can type and paste Markdown, or use **Attach files** to choose files. Paste and drop accept the same supported files. Click images and text attachments in the conversation to open them. Images require support from the selected agent.
+
+An agent can also attach images and videos to its reply. Ask it to include test screenshots or a recording as evidence. Click an image to enlarge it, choose **Play** to watch and seek through a video, or save either to Downloads. They stay available after the agent's worktree is removed or its computer disconnects.
 
 ## Reference another chat
 
@@ -80,7 +82,7 @@ You can change mode, permissions, model, or effort while the agent works. **Queu
 
 Queued follow-ups appear as one-line previews in the computer and branch dock. Choose **Steer** beside a queued message to send it to the active turn immediately. This action appears for text the running agent can accept on the saved route. The message leaves the queue and appears in the transcript. Other messages keep their queue order, and your composer draft stays in place. Select **Edit** to pull a message out of the queue and back into an empty composer. Select **Delete** to remove it. The hub sends messages still in the queue in order after the parent has handled its delegated results, using the settings, account, computer, and checkout selected when each message was queued, even if you reload the desktop.
 
-For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
+For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failure also holds the follow-up. If the connection drops during a device turn, reconnect without resending. The queue waits for confirmation of the original outcome before continuing. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
 
 ## Edit a sent message
 

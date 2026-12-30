@@ -13,14 +13,14 @@ const maxBytes = 512 * 1024 * 1024
 
 // Helios pins the standalone adapter release, which carries the Claude CLI beside it. Digests come from the GitHub release.
 export const claudeRelease = {
-  version: "0.113.0",
+  version: "0.118.1",
   assets: {
-    "darwin-arm64": { name: "claude-agent-acp-darwin-arm64.zip", sha256: "68064a101b35cb4b671861270909435c083fdcd35701043394d6e376b192b482" },
-    "darwin-x64": { name: "claude-agent-acp-darwin-x64.zip", sha256: "3ecfe12daa3171bc9a2dbdb07b616ac053e360aa548f69c61f051b8450d9078b" },
-    "linux-arm64": { name: "claude-agent-acp-linux-arm64.tar.gz", sha256: "b695145e2ef07bb8ff9ce8aa9277e5538ff834a6c625fc4b5710116ded228abf" },
-    "linux-x64": { name: "claude-agent-acp-linux-x64.tar.gz", sha256: "493595c4caef6dfb5d20f187ae96f887188262a281b0db95bb794d1977ddaf02" },
-    "linux-arm64-musl": { name: "claude-agent-acp-linux-arm64-musl.tar.gz", sha256: "1d0bc41870ea7eab5cd1c0d499143fc6ee8a47bdfa59cad0daf467166c32a04f" },
-    "linux-x64-musl": { name: "claude-agent-acp-linux-x64-musl.tar.gz", sha256: "f57b8a21a9519f7864449f835a9d99dddebd630d94c352ebd23b946569f1a9b8" },
+    "darwin-arm64": { name: "claude-agent-acp-darwin-arm64.zip", sha256: "70b58429c886114e06c808ae7f3fa5367999920d2859eceaff6321aa431cabf0" },
+    "darwin-x64": { name: "claude-agent-acp-darwin-x64.zip", sha256: "e3a36cbbeb9bd322ece5c8acd032a07858ad50a3a2f6b26a796caf1d8d7c54a5" },
+    "linux-arm64": { name: "claude-agent-acp-linux-arm64.tar.gz", sha256: "fe94ba58d0057920098b038c367af9ccf8bdc129cdaaf4f158876b22a54907bb" },
+    "linux-x64": { name: "claude-agent-acp-linux-x64.tar.gz", sha256: "803c87cf98d0b4e2b2ac14bf7d29b8c95618df77f6be6bf6b6d1170ec6b568d3" },
+    "linux-arm64-musl": { name: "claude-agent-acp-linux-arm64-musl.tar.gz", sha256: "61078c8cdcb82e9ace63b7ab7ba6910e2b5d526069ca95c0ab8615f3d93d771b" },
+    "linux-x64-musl": { name: "claude-agent-acp-linux-x64-musl.tar.gz", sha256: "a8da9bcf2ef1d717641e1f81a1a5b68747affe0fa0c4271a2a14eed629fd833c" },
   } as Record<string, { name: string; sha256: string }>,
 }
 

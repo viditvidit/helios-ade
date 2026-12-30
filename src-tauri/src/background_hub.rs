@@ -129,28 +129,38 @@ pub struct Connection {
     pub port: u16,
 }
 
-/// The hub this desktop talks to: the background hub when enabled, otherwise a child process.
+/// Connects to the background hub when enabled, otherwise starts a child. The launch-time start and the
+/// workspace share this path, so neither starts a second hub.
+pub fn connect(app: &AppHandle, consume_error: bool) -> Result<Value, String> {
+    let bundle = Bundle::new(app)?;
+    let hub = app.state::<ManagedHub>();
+    let mut background = hub.background.lock().map_err(|_| "Hub supervisor unavailable")?;
+    let settings = bundle.settings()?;
+    if settings.enabled && !hub.has_child() {
+        let connection = bundle.connect(settings.run_at_load)?;
+        let result = json!(connection);
+        *background = Some(connection);
+        return Ok(result);
+    }
+    *background = None;
+    drop(background);
+    #[cfg(target_os = "macos")]
+    return Ok(json!({
+        "token": hub.ensure_started(app, consume_error)?,
+        "port": crate::managed_hub::MANAGED_HUB_PORT.parse::<u16>().unwrap()
+    }));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = consume_error;
+        Err("Requires the packaged macOS app.".into())
+    }
+}
+
 #[tauri::command]
 pub async fn managed_hub_token(app: AppHandle) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let bundle = Bundle::new(&app)?;
-        let hub = app.state::<ManagedHub>();
-        let mut background = hub.background.lock().map_err(|_| "Hub supervisor unavailable")?;
-        let settings = bundle.settings()?;
-        if settings.enabled && !hub.has_child() {
-            let connection = bundle.connect(settings.run_at_load)?;
-            let result = json!(connection);
-            *background = Some(connection);
-            return Ok(result);
-        }
-        #[cfg(target_os = "macos")]
-        return Ok(json!({
-            "token": hub.start_child(&app)?,
-            "port": crate::managed_hub::MANAGED_HUB_PORT.parse::<u16>().unwrap()
-        }));
-        #[cfg(not(target_os = "macos"))]
-        return Err("Requires the packaged macOS app.".into());
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || connect(&app, true))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Settings → General → Background hub actions. They run the bundled `helios` CLI.

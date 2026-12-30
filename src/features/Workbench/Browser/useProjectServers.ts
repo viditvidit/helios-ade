@@ -18,6 +18,7 @@ export function useProjectServers(roots: readonly FileRoot[] | undefined, watchi
   useEffect(() => {
     if (!isTauri() || !directories || !watching) return
     let current = true
+    let timer: ReturnType<typeof setInterval> | undefined
     const check = () => void invoke<{ directory: string; port: number }[]>("project_listeners", { directories: directories.split("\n") })
       .then(found => {
         if (!current) return
@@ -29,9 +30,16 @@ export function useProjectServers(roots: readonly FileRoot[] | undefined, watchi
         setServers(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
       })
       .catch(error => console.warn("Couldn’t list running servers", error))
-    check()
-    const timer = setInterval(check, refreshMs)
-    return () => { current = false; clearInterval(timer) }
+    const sync = () => {
+      clearInterval(timer)
+      timer = undefined
+      if (document.hidden) return
+      check()
+      timer = setInterval(check, refreshMs)
+    }
+    sync()
+    document.addEventListener("visibilitychange", sync)
+    return () => { current = false; clearInterval(timer); document.removeEventListener("visibilitychange", sync) }
   }, [directories, watching])
   return servers
 }

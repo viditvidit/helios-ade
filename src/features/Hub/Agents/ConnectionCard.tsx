@@ -13,8 +13,8 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import type { AccountView } from "@/shared/runtime"
 
-export function ConnectionCard({ account, busy, active, signingIn, rename, signIn, deviceSignIn, remove, setup, changeHome }: {
-  account: AccountView; busy: boolean; active: boolean; signingIn: boolean
+export function ConnectionCard({ account, alsoOn, busy, active, signingIn, rename, signIn, deviceSignIn, remove, setup, changeHome }: {
+  account: AccountView; alsoOn?: { host: string; name: string }[]; busy: boolean; active: boolean; signingIn: boolean
   rename: (name: string) => Promise<void>; signIn: () => void; deviceSignIn?: () => void; remove: () => void; setup?: ReactNode
   changeHome?: (home: string) => Promise<void>
 }) {
@@ -27,22 +27,23 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
   const [homeError, setHomeError] = useState("")
   const id = useId()
   return <Collapsible className="min-w-0">
-    <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
-      <span className="block min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-2">
-          <AgentIcon agent={account.providerKind ?? "codex"} identity={account.registryId ?? account.binary} compact />
-          <strong className="wrap-anywhere text-sm">{account.name}</strong>
-          <Badge className="ml-auto" variant={account.error ? "error" : account.identity ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge>
-        </span>
-        <span className={`mt-1 block wrap-anywhere text-sm ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</span>
+    <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-start hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+      <AgentIcon agent={account.providerKind ?? "codex"} identity={account.registryId ?? account.binary} fallback="ACP" compact />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
+        <span className="text-sm font-medium">{account.name}</span>
+        <span className={`text-xs ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.authRequired ? (account.providerKind === "claude" && account.source !== "detected" ? "Invalid or missing API key" : "Sign in to this account") : account.identity ?? account.error ?? "Checking account"}</span>
         {account.identity && account.error && <span role="alert" className="mt-1 block wrap-anywhere text-sm text-destructive">{account.error}</span>}
-        <span className="mt-1 block text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? "Uses your existing Claude Code login." : account.providerKind === "acp" ? account.registryId ? "ACP Registry" : "Custom ACP command" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</span>
+        {alsoOn && alsoOn.length > 0 && <span className="mt-1 block text-xs text-muted-foreground">Same account on {alsoOn.map(entry => entry.name === account.name ? entry.host : `${entry.host} (as “${entry.name}”)`).join(", ")}</span>}
+        <span className="mt-1 block text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? account.source === "detected" ? "Uses your existing Claude Code login." : "Anthropic API key account." : account.providerKind === "acp" ? account.registryId ? "ACP Registry" : "Custom ACP command" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</span>
       </span>
+      <Badge variant={account.error ? "error" : account.identity && !account.authRequired ? "success" : "neutral"}>{account.identity && !account.error && !account.authRequired ? "Connected" : "Needs attention"}</Badge>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-wrap gap-2">
-        {account.authRequired && account.providerKind === "claude" && <p className="w-full text-sm text-muted-foreground">Run <code>claude</code> in a terminal on this computer and sign in. Helios picks up the login on the next check.</p>}
+        {account.authRequired && account.providerKind === "claude" && (account.source === "detected"
+          ? <p className="w-full text-sm text-muted-foreground">Run <code>claude</code> in a terminal on this computer and sign in. Helios picks up the login on the next check.</p>
+          : <p className="w-full text-sm text-muted-foreground">Remove and re-add this Claude account to replace its API key.</p>)}
         {account.providerKind === "claude" && account.error && <OpenUpdates />}
         {account.authRequired && !account.error && account.providerKind !== "claude" && account.providerKind !== "acp" && !(account.providerKind === "antigravity" && account.source === "detected") && <>
           <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>

@@ -4,6 +4,8 @@ import type { Devices } from './devices.ts'
 import type { Hosts } from './hosts.ts'
 import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
+import { DeviceTransfers } from './deviceTransfers.ts'
+import type { Readable } from 'node:stream'
 
 type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string; projectId?: string }
 export class DeviceWorkbench {
@@ -11,11 +13,13 @@ export class DeviceWorkbench {
   private runtime: Runtime
   private devices: Devices
   private hosts: Hosts
+  readonly transfers: DeviceTransfers
   constructor(store: Store, runtime: Runtime, devices: Devices, hosts: Hosts) {
     this.store = store; this.runtime = runtime; this.devices = devices; this.hosts = hosts
+    this.transfers = new DeviceTransfers(hosts)
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
-  private target(input: Scope) {
+  private target(input: Scope, readOnly = false) {
     const child = this.runtime.delegatedWorkspace(input.threadId)
     if (child && child.computerId !== "local") {
       if (input.hostId && input.hostId !== child.computerId) throw new Error("This delegated chat is bound to its recorded computer")
@@ -28,7 +32,9 @@ export class DeviceWorkbench {
 
     if (input.hostId) {
       const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
-      if (thread) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
+      if (thread) return readOnly
+        ? { hostId: input.hostId, directory: this.store.threadFolder(input.threadId, input.hostId, input.projectFolder) }
+        : this.devices.location(input.threadId, input.hostId, input.projectFolder)
       const projectId = this.store.registeredProjectId(input.projectId, input.projectDirectory)
       if (!projectId) throw new Error('Choose an available project folder on the selected computer')
       return { hostId: input.hostId, directory: this.store.projectFolder(projectId, input.hostId, input.projectFolder) }
@@ -42,11 +48,16 @@ export class DeviceWorkbench {
     const hostId = device?.hostId ?? run?.hostId
     if (!hostId) throw new Error('The participant has no remote workspace')
     if (run?.hostId === hostId && run.executionDirectory) return { hostId, directory: run.executionDirectory }
-    return this.devices.location(input.threadId, hostId)
+    return readOnly ? { hostId, directory: this.store.threadFolder(input.threadId, hostId) } : this.devices.location(input.threadId, hostId)
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
-    const location = this.target(input)
-    if (this.devices.connection(location.hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
+    // Only workspace reads can use SSH while the paired runtime is down.
+    const readOnly = input.command !== "project_save_file" && input.command !== "project_git_action"
+    const location = this.target(input, readOnly)
+    if (this.devices.connection(location.hostId).status !== "connected" &&
+        (!readOnly || this.hosts.host(location.hostId).status !== "connected")) {
+      throw new Error("The device runtime is unavailable. Reconnect it in Devices.")
+    }
     if (input.command === 'project_edit_file' || input.command === 'project_save_file') {
       if (input.directory !== location.directory) throw new Error('Open the file from its original checkout before editing.')
       return this.hosts.editFile(location, input, directory => {
@@ -59,6 +70,19 @@ export class DeviceWorkbench {
     return this.hosts.at(location, input, () => {
       if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile work on this checkout before changing Git state')
     })
+  }
+  upload(input: Scope & { id: string; directory: string; path: string; replace?: boolean; check?: boolean }, body: Readable) {
+    const location = this.target(input)
+    if (input.directory !== location.directory) throw new Error('Open Files on its original checkout before uploading.')
+    if (input.check) return this.transfers.check(location, input.path, body)
+    return this.transfers.upload(location, { id: input.id, path: input.path, replace: input.replace === true }, body, () => {
+      if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Wait for work on this checkout to finish before uploading.')
+    })
+  }
+  download(input: Scope & { id: string; directory: string; path: string }) {
+    const location = this.target(input, true)
+    if (input.directory !== location.directory) throw new Error('Open Files on its original checkout before downloading.')
+    return this.transfers.download(location, input)
   }
   /** The SSH destination and real checkout path for opening a device file in a desktop editor. */
   editor(input: Scope) {
@@ -81,16 +105,6 @@ export class DeviceWorkbench {
     }
     this.store.db.prepare('INSERT OR IGNORE INTO device_terminals VALUES (?,?,?)').run(input.sessionId, location.hostId, location.directory)
     return this.devices.call(location.hostId, '/device/terminal/attach', { ...input, directory: location.directory })
-  }
-  /** Ends every device shell opened from this hub. Used when the desktop quits. */
-  async closeAll() {
-    const hosts = this.store.db.prepare('SELECT DISTINCT host_id FROM device_terminals').all().map(row => String(row.host_id))
-    await Promise.allSettled(hosts.map(async hostId => {
-      if (this.devices.connection(hostId).status !== 'connected') return
-      await this.devices.call(hostId, '/device/terminal/close-all', {}, 8_000)
-      this.store.db.prepare('DELETE FROM device_terminals WHERE host_id=?').run(hostId)
-    }))
-    return {}
   }
   async terminal(path: string, input: { sessionId: string; [key: string]: unknown }) {
     const row = this.store.db.prepare('SELECT host_id FROM device_terminals WHERE id=?').get(input.sessionId)

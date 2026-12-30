@@ -1,10 +1,12 @@
 Agent SVGs from https://github.com/pheralb/svgl/tree/main/static/library
 File type icons from https://github.com/ridemountainpig/svgl-react
+KaTeX and its math fonts from https://github.com/KaTeX/KaTeX
 
 MIT License
 
 Copyright (c) 2022 Pablo Hdez
 Copyright (c) 2025 Yen Cheng Lin
+Copyright (c) 2013-2020 Khan Academy and other contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

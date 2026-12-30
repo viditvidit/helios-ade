@@ -1,12 +1,13 @@
 import { realpathSync } from "node:fs"
 import type { QueuedRun, QueuedRunAction, QueuedTurnSettings, RunRequest } from "../src/shared/runtime.ts"
 import { activeRun, sameAgentSettings } from "../src/shared/runtime.ts"
+import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 import type { ChatAttachment } from "../src/shared/chatAttachments.ts"
 
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
-type Queued = QueuedRun & QueueTarget & { afterRunId: string }
+export type Queued = QueuedRun & QueueTarget & { afterRunId: string; transfer?: import("./queueTransfers.ts").Transfer }
 
 function readQueueTarget(value: unknown): QueueTarget {
   const target = JSON.parse(String(value)) as QueueTarget
@@ -17,7 +18,7 @@ function readQueueTarget(value: unknown): QueueTarget {
 
 function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
-    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
+    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && !modelCommandCalls(row.prompt) && row.threadId === run.threadId &&
     row.request.participantId === run.participantId &&
     sameAgentSettings(row.request, { ...run.request, agentMode: !row.request.agentMode && !run.request.agentMode && !run.turn.implementationPlanId
       ? undefined : run.agentMode ?? run.request.agentMode }) &&
@@ -26,20 +27,26 @@ function canSteerInto(row: Queued, run?: StoredRun) {
 }
 
 export class AdmissionBusyError extends Error {}
-/** Other work on the checkout has an unverified outcome. User turns report it; queued delegations wait for its reconciliation. */
+/** Other work on the checkout has an unverified outcome. User turns report it; queued follow-ups and delegations wait for its reconciliation. */
 export class UncertainWorkError extends Error {}
 
+const unconfirmedReason = "Waiting to confirm how the previous turn ended."
+
+/** An uncertain run may still prove successful, so its follow-ups wait for the confirmed outcome. */
 function needsHold(run: StoredRun | undefined) {
-  return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
+  return !run || run.stopRequested || (!activeRun(run.state) && run.state !== "completed")
 }
 
 export class QueuedRuns {
   /** Called after the queue changes, so clients see it without asking. */
   onChange: () => void = () => {}
   private store: Store
+  route?: (row: Queued, rows: Queued[]) => boolean
+  describe?: (row: Queued, connected: Map<string, boolean>) => Partial<QueuedRun>
   private responseRoots: (threadId: string) => Map<string, string>
   constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
     this.store = store
+    store.db.exec("CREATE TABLE IF NOT EXISTS queue_transfers(id TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,host TEXT NOT NULL,phase TEXT NOT NULL)")
     this.responseRoots = responseRoots
   }
 
@@ -49,10 +56,13 @@ export class QueuedRuns {
     return [...roots].filter(([, root]) => root === origin).map(([id]) => id)
   }
 
-  private rows(): Queued[] {
-    return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
+  rows(transferHost?: string): Queued[] {
+    const filter = transferHost === undefined ? "" : "AND t.host=? AND t.phase<>'mac'"
+    return this.store.db.prepare(`SELECT q.*,t.token,t.host,t.phase FROM orchestration_queue q LEFT JOIN queue_transfers t ON t.id=q.id
+      WHERE state IN ('waiting','ready','held') ${filter} ORDER BY sequence`).all(...(transferHost === undefined ? [] : [transferHost])).map(row => {
       const target = readQueueTarget(row.request)
-      return { ...target, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
+      const transfer = row.token ? { token: String(row.token), host: String(row.host), phase: row.phase } as Queued["transfer"] : undefined
+      return { ...target, transfer, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
         state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
     })
   }
@@ -68,15 +78,16 @@ export class QueuedRuns {
     if (rows.length && runs) for (const run of runs) {
       if (run.state === "running" && !run.assignmentId) active.set(run.threadId, run)
     }
+    const connected = new Map<string, boolean>()
     return rows.map(row => {
       const { id, threadId, prompt, state, reason } = row
       const run = active.get(threadId)
-      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, ...this.describe?.(row, connected), steerRunId: canSteerInto(row, run) ? run?.id : undefined }
     })
   }
 
   add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }, attachments?: ChatAttachment[]) {
-    const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
+    const { id: _id, prompt: _prompt, operation: _operation, delegated: _delegated, freshSession: _freshSession, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: attachments?.length ? attachments : undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const checkout = selection?.checkout ?? previousCheckout
@@ -118,6 +129,11 @@ export class QueuedRuns {
     this.onChange()
   }
 
+  /** Keeps an unsent follow-up in line, saving only a changed state or reason. */
+  private wait(row: Queued, state: "waiting" | "ready", reason?: string) {
+    if (row.state !== state || row.reason !== reason) this.transaction(() => this.set(row, state, reason))
+  }
+
   private remove(row: Queued, state: "discarded" | "steered") {
     this.set(row, state)
     this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
@@ -127,7 +143,7 @@ export class QueuedRuns {
   prepareSteer(id: string, run?: StoredRun) {
     const row = this.rows().find(row => row.id === id)
     if (!row && run?.turn.steers?.some(steer => steer.id === id)) return
-    if (!row || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
+    if (!row || (row.transfer && row.transfer.phase !== "mac") || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
     return { prompt: row.prompt, attachments: row.request.attachments, consume: () => this.remove(row, "steered") }
   }
 
@@ -136,6 +152,7 @@ export class QueuedRuns {
     this.transaction(() => {
       const row = this.rows().find(row => row.id === id)
       if (!row) throw new Error("This follow-up is no longer queued")
+      if (row.transfer && row.transfer.phase !== "mac") throw new Error("Wait for this message to return from its device.")
       if (action === "resume") {
         if (row.state !== "held") throw new Error("Only a held follow-up can be resumed")
         this.set(row, "ready")
@@ -165,6 +182,7 @@ export class QueuedRuns {
     }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return
+    if (row.transfer && row.transfer.phase !== "mac" && (!run.dispatched || run.runtimeHostId !== row.transfer.host)) throw new Error("This message belongs to its device")
     if (JSON.stringify(row.request) !== JSON.stringify(run.request)) throw new Error("Run identity belongs to a queued follow-up")
     this.set(row, "dispatched")
   }
@@ -172,18 +190,33 @@ export class QueuedRuns {
   tick(runs: Map<string, StoredRun>, start: (queued: Queued) => void) {
     const rows = this.rows()
     for (const row of rows) {
-      if (row.state === "held") continue
+      if (this.route?.(row, rows) || row.state === "held") continue
       const previous = runs.get(row.afterRunId)
-      if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) continue
+      if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) {
+        this.wait(row, row.state)
+        continue
+      }
       const origin = row.originRunId ? runs.get(row.originRunId) : previous
-      if (previous?.state === "uncertain" || origin?.state === "uncertain" || (row.state === "waiting" && (needsHold(previous) || needsHold(origin)))) {
+      const uncertain = previous?.state === "uncertain" || origin?.state === "uncertain"
+      if ((row.state === "waiting" || uncertain) && (needsHold(previous) || needsHold(origin))) {
         this.transaction(() => this.set(row, "held", "The previous turn did not complete."))
         continue
       }
-      if ([...runs.values()].some(run => run.threadId === row.threadId && activeRun(run.state))) continue
+      if (uncertain) {
+        // Even a resumed follow-up goes back to waiting, so it is held if the run turns out to have failed.
+        this.wait(row, "waiting", unconfirmedReason)
+        continue
+      }
+      const active = [...runs.values()].filter(run => run.threadId === row.threadId && activeRun(run.state))
+      if (active.length) {
+        this.wait(row, row.state, active.some(run => run.state === "uncertain") ? unconfirmedReason : undefined)
+        continue
+      }
       try { start(row) }
       catch (error) {
-        if (!(error instanceof AdmissionBusyError)) this.transaction(() => this.set(row, "held", error instanceof Error ? error.message : String(error)))
+        const reason = error instanceof Error ? error.message : String(error)
+        if (error instanceof AdmissionBusyError || error instanceof UncertainWorkError) this.wait(row, row.state, reason)
+        else this.transaction(() => this.set(row, "held", reason))
       }
     }
   }

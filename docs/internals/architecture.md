@@ -64,7 +64,7 @@ Suppose the project maps to `/Users/you/Dev/shop` on a Mac and `/home/you/shop` 
 | **This computer** with Cursor | On the Mac, in the selected Cursor profile. | In `/Users/you/Dev/shop`. |
 | **Linux** with its own agent account | On Linux, in the device-owned provider profile. | In `/home/you/shop`. |
 
-If Linux is unreachable, Helios reports that the selected computer is unavailable and keeps Linux as the execution target. [Device setup and routing](../device-workspaces.md)
+These paths apply to new chats. Switching an existing top-level chat creates a new worktree on the selected computer. If either computer is unreachable, Helios keeps the chat on its original computer. [Device setup and routing](../device-workspaces.md)
 
 ## Where to read the code
 

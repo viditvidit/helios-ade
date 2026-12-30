@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core"
+import type { SidebarSample } from "@/app/Sidebar/SidebarCustomizer"
 import { AppearanceSettings } from "./components/AppearanceSettings"
 import { DesktopNotifications } from "./components/DesktopNotifications"
 import { UsageAlerts } from "./components/UsageAlerts"
@@ -23,6 +24,7 @@ import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { isMacDesktop } from "@/shared/useMacPreference"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { gitHubMergeMethods, type GitHubMergeMethod } from "@/shared/github"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { BackgroundHubSettings } from "./BackgroundHub"
 import { SettingRow } from "./components/SettingRow"
@@ -30,7 +32,7 @@ import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
 import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates", ReactNode>>
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates" | "worktrees", ReactNode>>
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -98,19 +100,21 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ active, runner, panels, activeSection, selectSection, sidebarHeader, header }: {
+export function SettingsPage({ active, runner, panels, activeSection, selectSection, sidebarHeader, header, sidebarSample }: {
   active: boolean; runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
   /** Top row of the sections sidebar, such as the window controls band and Back/Forward. */
   sidebarHeader?: ReactNode
   /** Top row above the section content, such as notices. */
   header?: ReactNode
+  /** What the sidebar row preview shows in Appearance. */
+  sidebarSample: SidebarSample
 }) {
   const { preferences: prefs, update, reset, storageError, keepAwakeError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
   const [visitedPanels, setVisitedPanels] = useState<SettingsSection[]>([])
   if (!active && visitedPanels.length) setVisitedPanels([])
-  if (active && (activeSection === "devices" || activeSection === "imports") && !visitedPanels.includes(activeSection)) {
+  if (active && ["devices", "imports", "worktrees", "updates"].includes(activeSection) && !visitedPanels.includes(activeSection)) {
     setVisitedPanels([...visitedPanels, activeSection])
   }
 
@@ -186,17 +190,30 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <SettingRow id="running-message-action" title="Follow-ups during a run" description={`Enter and the send button use this action. ${modifier}+Enter uses the other action. Steering requires a supported agent.`}>
                   <PreferenceSelect id="running-message-action" value={prefs.runningMessageAction} options={[["queue", "Queue"], ["steer", "Steer"]]} onChange={runningMessageAction => update({ runningMessageAction })} />
                 </SettingRow>
+                <SettingRow id="allow-parallel-threads" title="Allow Parallel Threads" description="Show Compare in the model picker to send one prompt to 2–4 models, each in its own linked chat using its account’s allowance or incurring API charges. Off by default.">
+                  <Switch id="allow-parallel-threads" checked={prefs.allowParallelThreads} onCheckedChange={allowParallelThreads => update({ allowParallelThreads })} />
+                </SettingRow>
                 <SettingRow id="visual-replies" title="Visual replies" description="Let agents answer with tables, stats, charts, checklists, and clickable choices. Applies to new turns.">
                   <PreferenceSelect id="visual-replies" value={prefs.visualReplies} options={[["prefer", "Prefer visuals"], ["auto", "When asked"], ["off", "Off"]]} onChange={visualReplies => update({ visualReplies })} />
                 </SettingRow>
                 {active && runner?.models?.length ? <SettingRow id="ask-model" title="Ask model" description="The agent and model that answer a selection you Ask about in a side chat.">
                   <ModelPicker models={runner.models} model={runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : undefined}
-                    usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
+                    usage={runner.usage} onRefresh={runner.refreshModels} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
               </FieldGroup>}
               {id === "general" && <BackgroundHubSettings />}
-              {id === "appearance" && <AppearanceSettings />}
-              {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
+              {id === "appearance" && <AppearanceSettings sidebarSample={sidebarSample} />}
+              {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "worktrees" || id === "updates") && panels?.[id]}
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-pull-requests">
+                <h3 id="settings-pull-requests" className="font-medium">Pull requests</h3>
+                <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                <SettingRow id="merge-method" title="Merge method" description="The method a pull request’s Merge button starts with. Repositories that don’t allow it use their first allowed method.">
+                  <PreferenceSelect id="merge-method" value={prefs.mergeMethod} options={Object.entries(gitHubMergeMethods) as [GitHubMergeMethod, string][]} onChange={mergeMethod => update({ mergeMethod })} />
+                </SettingRow>
+                <SettingRow id="delete-merged-branch" title="Delete branch after merging" description="Removes the pull request’s branch on GitHub after Helios merges it. Branches from forks stay.">
+                  <Switch id="delete-merged-branch" checked={prefs.deleteMergedBranch} onCheckedChange={deleteMergedBranch => update({ deleteMergedBranch })} />
+                </SettingRow>
+              </FieldGroup></section>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
                 <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">

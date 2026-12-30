@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import { groupUsage, usageLevel, resetLabel } from "@/features/Usage"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { showToast } from "@/shared/toasts"
 import type { UsageSource } from "@/shared/usage"
 
@@ -14,7 +14,7 @@ const hour = 36e5
  * A window is the limit plus its reset time, so the next window alerts again; recovering within a window re-arms it.
  */
 export function useUsageAlerts(usage: UsageSource | undefined, openUsage: () => void) {
-  const { preferences, update } = usePreferences()
+  const { preferences, update } = useWorkspacePreferences()
   const { usageAlerts, usageWarnAt, usageLowAt } = preferences
   const seenRef = useRef(preferences.usageAlertsSeen)
   seenRef.current = preferences.usageAlertsSeen

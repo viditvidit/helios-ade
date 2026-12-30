@@ -26,7 +26,7 @@ export function ScratchpadThumbnail({ board, markdown, images, theme, readAttach
       observer.disconnect()
       void Promise.allSettled(boardImages.map(async image => [
         image.hash,
-        await boardImageDataUrl(await readAttachment(image.hash), image.mimeType),
+        await boardImageDataUrl(await readAttachment(image.hash), image.mimeType, 640),
       ] as const)).then(results => {
         if (!cancelled) setImageData(new Map(results.flatMap(result => result.status === "fulfilled" ? [result.value] : [])))
       })
@@ -42,7 +42,8 @@ export function ScratchpadThumbnail({ board, markdown, images, theme, readAttach
   }, [board, theme, imageData])
   if (previewImage) {
     return <div ref={preview} className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-border/30 bg-background">
-      <img src={previewImage} alt="" draggable={false} loading="lazy" decoding="async" className="h-full w-full object-contain p-2" />
+      {/* Out of flow, because a percentage height in a box without a set height makes WebKit repeat layout at every flex ancestor. */}
+      <img src={previewImage} alt="" draggable={false} loading="lazy" decoding="async" className="absolute inset-0 size-full object-contain p-2" />
     </div>
   }
 

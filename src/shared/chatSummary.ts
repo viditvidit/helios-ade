@@ -5,10 +5,15 @@ import type { SavedTurn } from "./hub.ts"
 import { proposedPlanTag, type RunView } from "./runtime.ts"
 
 type SummaryTurn = SavedTurn & { pendingAdmission?: true }
+/** A summary keeps the files changed last; raise this if larger chats need exact counts. */
+export const maxChangedPaths = 500
+
 export type ChatSummary = {
   hasHistory: boolean
   hasFileChanges?: boolean
-  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
+  /** Files the chat's turns changed, relative to its checkout or absolute in another folder. */
+  changedPaths?: string[]
+  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "media" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
   preview: string
   lastAcceptedPromptAt?: number
   notification: string
@@ -25,7 +30,7 @@ export type ChatSummary = {
 type TurnFacts = { branch?: string; pullRequests: string[]; githubRefs: GitHubRef[] }
 // Turn objects are immutable in renderer state. Cached facts avoid rescanning old tool output while a new turn streams.
 const factsByTurn = new WeakMap<SummaryTurn, TurnFacts>()
-function turnFacts(turn: SummaryTurn): TurnFacts {
+export function turnFacts(turn: SummaryTurn): TurnFacts {
   const cached = factsByTurn.get(turn)
   if (cached) return cached
   let branch: string | undefined
@@ -69,12 +74,12 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
   const githubRefs = [...turns].reverse().flatMap(turn => turnFacts(turn).githubRefs.map(ref => ({ runId: turn.id, ref })))
   const run = [...runs].reverse().find(run => run.id === last?.id)
   const lastTurn = last && (() => {
-    const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, steers: _steers, commands: _commands, ...metadata } = last
+    const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, media: _media, steers: _steers, commands: _commands, ...metadata } = last
     const hasProposedPlan = parts.some(part => part.type === "text" && !part.phase && part.text.search(proposedPlanTag) !== -1)
     return { ...metadata, hasReply: parts.some(part => part.type === "text" && part.phase !== "reasoning" && Boolean(part.text.trim())), changedFiles: fileChanges?.length ?? 0, hasProposedPlan: hasProposedPlan || undefined }
   })()
   // Plain text, so the system notification shows no Markdown, links' paths, or plan tags.
-  const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
+  const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid|html-preview|svg-preview)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
   let lastAcceptedPromptAt: number | undefined
   for (let index = turns.length - 1; index >= 0; index--) {
     const turn = turns[index]
@@ -83,6 +88,10 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
       break
     }
   }
+  const changedPaths = new Set<string>()
+  for (let index = turns.length - 1; index >= 0 && changedPaths.size < maxChangedPaths; index--) {
+    for (const file of turns[index].fileChanges ?? []) if (changedPaths.size < maxChangedPaths) changedPaths.add(file.path)
+  }
   const hasFileChanges = turns.some(turn => !!turn.fileChanges?.length) || undefined
-  return { hasHistory: turns.length > 0, hasFileChanges, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
+  return { hasHistory: turns.length > 0, hasFileChanges, changedPaths: changedPaths.size ? [...changedPaths] : undefined, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
 }

@@ -1,5 +1,6 @@
 mod browser;
 mod browser_profiles;
+mod chat_media;
 mod chat_windows;
 mod background_hub;
 mod managed_hub;
@@ -89,6 +90,14 @@ pub fn run() {
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())
         .manage(chat_windows::ChatWindows::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if !tauri::is_dev() {
+                app.state::<managed_hub::ManagedHub>()
+                    .prestart(app.handle().clone());
+            }
+            Ok(())
+        })
         .on_window_event(chat_windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
@@ -123,7 +132,11 @@ pub fn run() {
             project::project_files,
             project::listeners::project_listeners,
             project::project_file,
+            project::project_pdf,
+            project::project_office,
+            project::project_model,
             project::chat_image,
+            chat_media::save_chat_media,
             project::project_search,
             project::project_changes,
             project::project_diff,
@@ -145,18 +158,9 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
                 let _ = set_keep_awake(false);
-                // Quitting ends every shell and the jobs running in it, on this computer and on devices.
-                let hub = app.state::<managed_hub::ManagedHub>();
-                let devices = hub.endpoint(app).map(|(port, token)| {
-                    std::thread::spawn(move || terminal::close_device_terminals(port, &token))
-                });
                 app.state::<terminal::Terminals>().shutdown();
-                if let Some(devices) = devices {
-                    let _ = devices.join();
-                }
-                if hub.has_child() {
-                    hub.stop();
-                }
+                // Ends only a hub this desktop started. A background hub keeps running.
+                app.state::<managed_hub::ManagedHub>().stop();
             }
         });
 }

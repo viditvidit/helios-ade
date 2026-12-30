@@ -1,21 +1,32 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { replyBlocks } from "./replyBlocks"
+import type { PluggableList, Plugin } from "unified"
+import { remarkReply } from "./remarkReply"
+import { QuoteButton } from "../Selection/SelectionToChat"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
+import { CopyButton } from "@/components/CopyButton"
 import { WebLink } from "@/components/WebLink"
-import { Children, createContext, memo, useContext, useMemo } from "react"
-import type { ComponentProps, ReactNode } from "react"
+import { Children, createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react"
+import type { ComponentProps, ComponentType, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
-import { MessageCode } from "./MessageCode"
+import { MarkdownCodeBlock, RenderBoundary, StreamingReply } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
+import type { FileRoot } from "@/features/Sessions"
+import { PreviewLinkRun } from "@/shared/previewLinks"
 import type { Root } from "mdast"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { GitHubLink } from "./GitHubLink"
 import { gitHubMentionRef, gitHubMentionScheme, githubMentions } from "./githubMentions"
+
+const MathFormula = lazy<ComponentType<{ raw: string }>>(() => import("@/components/MathFormula").catch(() => ({
+  default: ({ raw }) => <span>{raw}</span>,
+})))
 
 function mentionLinks(skillNames?: readonly string[]) {
   return (tree: Root) => {
@@ -33,7 +44,7 @@ function mentionLinks(skillNames?: readonly string[]) {
         let offset = 0
         for (const mention of promptTokens(value, skillNames)) {
           if (mention.start > offset) children.push({ type: "text", value: value.slice(offset, mention.start) })
-          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.kind === "skill" ? "$" + mention.name : mention.token)}`, children: [{ type: "text", value: mention.token }] })
+          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.kind === "skill" ? (mention.token.startsWith("/$") ? mention.token : "$" + mention.name) : mention.token)}`, children: [{ type: "text", value: mention.token }] })
           offset = mention.start + mention.token.length
         }
         if (offset < value.length) children.push({ type: "text", value: value.slice(offset) })
@@ -44,7 +55,11 @@ function mentionLinks(skillNames?: readonly string[]) {
   }
 }
 
-export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
+export const MessageFiles = createContext<{
+  directory: string
+  rootForRun: (runId?: string) => FileRoot | undefined
+  open: (path: string, directory?: string, root?: FileRoot) => void
+} | undefined>(undefined)
 export const MentionComputerName = createContext<((id: string) => string | undefined) | undefined>(undefined)
 export const FindReferencedThread = createContext<((nativeId: string) => (() => void) | undefined) | undefined>(undefined)
 
@@ -68,13 +83,28 @@ function filePath(href: string) {
   try { return decodeURIComponent(href.replace(/^file:\/\//i, "")) } catch { return href }
 }
 
-function FileMention({ path, preview }: { path: string; preview?: boolean }) {
+export function FileMention({ path, preview }: { path: string; preview?: boolean }) {
   const files = useContext(MessageFiles)
+  const project = useContext(ProjectRoots)
+  const runId = useContext(PreviewLinkRun)
   const target = files && fileTarget(path, files.directory)
   const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
   const label = <PromptTokenLabel mention={mention} />
-  return !preview && target && files ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
-    onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>{label}</button> : label
+  if (preview || !target || !files) return label
+  const open = () => {
+    // Resolve the run only on click, including after the user has switched checkouts.
+    const root = files.rootForRun(runId)
+    const file = root && root.directory !== files.directory ? fileTarget(path, root.directory) : target
+    if (!file) return
+    if (!file.directory) return files.open(file.path, undefined, root)
+    const absolute = file.directory + file.path
+    const sibling = project?.roots.filter(entry => entry.computerId === root?.computerId && absolute.startsWith(entry.directory + "/"))
+      .sort((a, b) => b.directory.length - a.directory.length)[0]
+    if (sibling) files.open(absolute.slice(sibling.directory.length + 1), undefined, sibling)
+    else files.open(file.path, file.directory, root)
+  }
+  return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
+    aria-label={`Open ${path}`} onClick={open}>{label}</button>
 }
 
 function InlineMention({ mention, preview }: { mention: PromptToken; preview: boolean }) {
@@ -87,7 +117,7 @@ function InlineMention({ mention, preview }: { mention: PromptToken; preview: bo
     if (preview || !root || !project) return label
     const folder = mention.kind === "folder"
     return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
-      aria-label={`${folder ? "Reveal" : "Preview"} ${mention.name} on ${project.nameFor(root)}`}
+      aria-label={`${folder ? "Reveal" : "Open"} ${mention.name} on ${project.nameFor(root)}`}
       onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
   }
   if (mention.kind === "file") return <FileMention path={mention.name} preview={preview} />
@@ -185,14 +215,21 @@ function renderLink({ href, children }: ComponentProps<"a">, preview = false) {
 const markdownComponents: Components = {
   a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
-  pre: ({ node, children }) => {
-    const code = node?.children[0]
-    const source = code?.type === "element" && code.tagName === "code" ? code.children[0] : undefined
-    if (source?.type !== "text" || code?.type !== "element") return <pre>{children}</pre>
-    const classes = code.properties.className
-    const language = Array.isArray(classes) ? classes.find(name => typeof name === "string" && name.startsWith("language-")) : undefined
-    // The Markdown renderer adds a newline after the source for its default pre element.
-    return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
+  pre: MarkdownCodeBlock,
+  table: ({ node, ...props }) => {
+    const markdown = node?.properties["data-markdown"]
+    if (typeof markdown !== "string") return <table {...props} />
+    return <div className="group/table relative first:[&>table]:mt-0! last:[&>table]:mb-0! [&_th:last-child]:pe-14!">
+      <table {...props} />
+      <span className="absolute end-1 top-1 flex opacity-0 group-hover/table:opacity-100 focus-within:opacity-100">
+        <QuoteButton text={markdown} content="table" />
+        <CopyButton text={markdown} content="table" />
+      </span>
+    </div>
+  },
+  span: ({ node, ...props }) => {
+    const raw = node?.properties["data-latex"]
+    return typeof raw === "string" ? <Suspense fallback={<span data-pending-gui>{raw}</span>}><MathFormula raw={raw} /></Suspense> : <span {...props} />
   },
 }
 const previewComponents: Components = {
@@ -203,11 +240,34 @@ const previewComponents: Components = {
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
+const MarkdownBlock = memo(function MarkdownBlock({ tree }: { tree: Root }) {
+  // Use the usual React Markdown conversion and URL policy without parsing twice.
+  const parsed: Plugin = function () { this.parser = () => tree }
+  return <Markdown remarkPlugins={[parsed]} urlTransform={transformUrl} components={markdownComponents} />
+})
+
+function ReplyMarkdown({ source, plugins }: { source: string; plugins: PluggableList }) {
+  const parse = useMemo(() => replyBlocks(plugins), [plugins])
+  // Match mdast-to-hast's root separators, including for text selections.
+  return parse(source).flatMap((tree, index) => {
+    const block = <MarkdownBlock key={index} tree={tree} />
+    return index ? ["\n", block] : [block]
+  })
+}
+
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames, preview }: { text: string; inBubble?: boolean; skillNames?: readonly string[]; preview?: boolean }) {
-  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
-  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
+  // Keep the same DOM and interactive blocks mounted when a stream settles.
+  const streaming = useContext(StreamingReply)
+  const [incremental] = useState(streaming)
   const source = useMemo(() => quoteLinks(text), [text])
+  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
+  const plugins = useMemo(() => [
+    remarkGfm, ...(preview ? [] : [remarkReply]), () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions]),
+  ], [preview, skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
+    <RenderBoundary source={source} fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}>
+      {incremental && !inBubble && !preview ? <ReplyMarkdown source={source} plugins={plugins} />
+        : <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>}
+    </RenderBoundary>
   </MarkdownSurface>
 })

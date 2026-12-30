@@ -1,9 +1,9 @@
 import { useEffect } from "react"
 import { summaryOf, type Project } from "@/features/Sessions"
-import { usePreferences, type ChatLifecycle } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences, type ChatLifecycle } from "@/shared/PreferencesProvider"
 
 export function useChatLifecycle(projects: Project[]) {
-  const { preferences, update } = usePreferences()
+  const { preferences, update } = useWorkspacePreferences()
   const { chatLifecycle } = preferences
   const lifecycle = new Map<string, ChatLifecycle>()
   const reopened: string[] = []

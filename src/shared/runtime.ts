@@ -26,8 +26,17 @@ export function participantDisplayLabel(name?: string, provider?: ProviderKind) 
   return participantLabel(name, provider).replace(/^(Codex|Cursor|Antigravity|Claude Code) [1-9]\d*$/, "$1")
 }
 
-export type AgentMode = { id: string; name: string }
-export type AgentCommand = { name: string; description: string }
+export type AgentMode = { id: string; name: string; description?: string }
+export type AgentCommand = { name: string; description: string; hint?: string }
+export const agentCommandName = /^[\w-](?:[\w.:-]{0,78}[\w-])?$/
+export function leadingSlashCommand(prompt: string): { name: string; text: string } | undefined {
+  const trimmed = prompt.trimStart()
+  // Dotted or namespaced commands only dispatch natively when inserted by the picker (`/$`), so typed paths like `/a.b` stay normal prompts.
+  const marked = /^\/\$([\w-](?:[\w.:-]{0,78}[\w-])?)(?=\s|$)/.exec(trimmed)
+  if (marked) return { name: marked[1], text: "/" + trimmed.slice(2) }
+  const plain = /^\/([\w-]{1,80})(?=\s|$)/.exec(trimmed)
+  if (plain) return { name: plain[1], text: trimmed }
+}
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { autoReview?: boolean; readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; currentMode?: string; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[] }
@@ -39,12 +48,13 @@ export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["po
 }
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
 export const codexPermissionRequest = "item/permissions/requestApproval"
+export const codexAsyncUserInputRequest = "codex/asyncUserInput"
 export const cursorPlanRequest = "cursor/create_plan"
 
 /** How strongly a turn asks the agent for generative UI components in its reply. */
 export type VisualReplies = "off" | "auto" | "prefer"
 export const visualRepliesModes: readonly VisualReplies[] = ["off", "auto", "prefer"]
-export type RunRequest = { id: string; visualReplies?: VisualReplies; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
+export type RunRequest = { /** Written by an agent, so a leading slash is not a native command. */ delegated?: true; freshSession?: true; id: string; visualReplies?: VisualReplies; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type QueuedTurnSettings = Pick<RunRequest, "modelId" | "mode" | "agentMode" | "permission" | "reasoningEffort" | "serviceTier" | "projectFolder"> & { computerId: string }
 type AgentSettings = Omit<QueuedTurnSettings, "computerId" | "projectFolder">
 export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
@@ -53,16 +63,21 @@ export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
 }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
 /** A run as the hub holds it, with its whole turn. */
-export type HubRunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; replacedNativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
+export type HubRunView = { contextUsage?: { usedTokens: number; maxTokens?: number; updatedAt?: number }; projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; replacedNativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
 /** A run as the desktop receives it. A snapshot leaves out the turn of a settled run, since its transcript loads with the chat; unfinished runs and deltas keep it. The other fields carry what the desktop reads without the turn: `commands` only on the latest run of a native session, `fileChanges` only on completed runs. */
-export type RunView = Omit<HubRunView, "turn"> & { turn?: SavedTurn; providerKind?: ProviderKind; continuationOf?: string; finishedAt?: number; reasoningEffort?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; commands?: AgentCommand[] }
+export type RunView = Omit<HubRunView, "turn"> & { replacesTurnId?: string; turn?: SavedTurn; providerKind?: ProviderKind; continuationOf?: string; finishedAt?: number; reasoningEffort?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; commands?: AgentCommand[] }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
-export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
+export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; unavailable?: boolean; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
 export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
-export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
+export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[]; moves?: import("./chatMove.js").ChatMoveView[] }
+type CommandRef = { commandSet?: number }
+export type RuntimeSnapshot = Omit<RuntimeView, "runs"> & {
+  runs: (RunView & CommandRef & { turn?: SavedTurn & CommandRef })[]
+  commandSets?: AgentCommand[][]
+}
 export type AgentLogin = { terminal?: boolean; verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
@@ -91,11 +106,12 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
 }
 
-export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action?: { type: string; url?: string; query?: string; queries?: string[] }; editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; path?: string | null; query?: string | null }[] }
+export type AsyncUserInputQuestion = { title: string; options?: string[] | null }
+export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action?: { type: string; url?: string; query?: string; queries?: string[] }; editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; delivery?: string | null; questions?: AsyncUserInputQuestion[] | null; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; path?: string | null; query?: string | null }[] }
 export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
-function nativeToolAction(item: NativeItem): ToolAction | undefined {
+export function nativeToolAction(item: NativeItem): ToolAction | undefined {
   if (item.toolAction) return item.toolAction
   if (item.type === "commandExecution") {
     const actions = item.commandActions ?? []
@@ -168,9 +184,44 @@ function itemPart(item: NativeItem): TranscriptPart | undefined {
   }
 }
 
+// Deltas can mutate an item (including individual reasoning summaries) in place.
+// Keep the JSON fields, including nested boundaries, without copying large strings.
+export function projectionFields(value: NativeItem | TranscriptPart) {
+  const fields: unknown[] = []
+  function visit(value: unknown) {
+    if (!value || typeof value !== "object") { fields.push(value); return }
+    const keys = Object.keys(value)
+    if (Array.isArray(value)) fields.push(Array, value.length, keys.length)
+    else fields.push(Object, keys.length)
+    for (const key of keys) {
+      fields.push(key)
+      visit((value as Record<string, unknown>)[key])
+    }
+  }
+  visit(value)
+  return fields
+}
+
+export function sameFields(previous: unknown[] | undefined, fields: unknown[]) {
+  return previous && previous.length === fields.length && previous.every((field, i) => field === fields[i])
+}
+
+const projections = new WeakMap<NativeItem, { fields: unknown[]; part?: TranscriptPart }>()
+
 export function itemParts(items: NativeItem[]): TranscriptPart[] {
   return items.flatMap(item => {
+    const fields = projectionFields(item)
+    const cached = projections.get(item)
+    if (cached && sameFields(cached.fields, fields)) return cached.part ? [cached.part] : []
     const part = itemPart(item)
+    projections.set(item, { fields, part })
     return part ? [part] : []
   })
+}
+
+export type SetupView = {
+  threadId: string; parent?: string; computerId: string; checkout: string; directory: string
+  requestId?: string; setup: string; copy: string[]; attempt: string
+  state: "checking" | "approval" | "running" | "failed" | "uncertain" | "done" | "dispatch"
+  output?: string; error?: string; duration?: number; code?: number | null
 }

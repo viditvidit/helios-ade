@@ -29,16 +29,15 @@ try:
                 try: data=os.read(fd,65536)
                 except OSError: data=b''
                 if not data:
-                    if config.get('argv'):
-                        deadline = time.monotonic() + 1.0
-                        while True:
-                            exited, status = os.waitpid(pid, os.WNOHANG)
-                            if exited:
-                                code = os.waitstatus_to_exitcode(status)
-                                break
-                            if time.monotonic() >= deadline:
-                                break
-                            time.sleep(0.02)
+                    deadline = time.monotonic() + 1.0
+                    while True:
+                        exited, status = os.waitpid(pid, os.WNOHANG)
+                        if exited:
+                            code = os.waitstatus_to_exitcode(status)
+                            break
+                        if time.monotonic() >= deadline:
+                            break
+                        time.sleep(0.02)
                     raise EOFError()
                 emit({'type':'data','bytes':list(data),'replay':False})
             else:

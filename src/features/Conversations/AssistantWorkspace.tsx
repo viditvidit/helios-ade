@@ -1,18 +1,21 @@
 import type { TurnReview } from "@/features/Sessions"
 import { PreviewLinks } from "@/shared/previewLinks"
 import { GitHubLinks } from "@/shared/githubLinks"
-import type { GitHubRef } from "@/shared/github"
+import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { requestPullRequest, TurnDiffTotals } from "@/features/Workbench"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type AgentCommand, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
+import { replyIndex } from "./Transcript/liveTurns"
 import { MessageFiles } from "./Transcript/MessageText"
+import { ReplyChat } from "./GenerativeUi/replyTargets"
 import { StableChatContexts } from "./Transcript/StableChatContexts"
 import { ComposerSlot } from "./composerSlot"
 import { PromptMentions } from "./Composer/PromptMentions"
@@ -20,10 +23,10 @@ import { FlushScratchpads } from "./Composer/scratchpadMentionCatalog"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
 import { DelegationCard } from "./Transcript/DelegationControls"
+import { CompareCard } from "./Transcript/CompareCard"
 import { AgentIcon } from "@/components/AgentIcon"
 import type { ReactNode } from "react"
-import { turnFileChanges } from "@/shared/turnFileChanges"
-import { TurnChangeCounts } from "./Transcript/TurnFiles"
+import { replyFileChanges } from "./Transcript/TurnFiles"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -38,17 +41,21 @@ import { MessageOutline } from "./Transcript/MessageOutline"
 import { replacesUnloadedTurn } from "@/shared/conversationHistory"
 import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { useWorkspacePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
-import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendCompare, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { addReferenceToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import type { ChatAttachment } from "@/shared/chatAttachments"
+import { ContextMeter } from "./Composer/ContextMeter"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
+import { heliosMenuCommands } from "./Composer/heliosCommands"
+import { modelCommandCalls } from "@/shared/heliosCommands"
+import { reasoningEffortOptions } from "@/components/Models/ReasoningEffortSlider"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
@@ -67,6 +74,8 @@ function revealScrollbar(element: HTMLElement) {
 }
 
 export type RuntimeComposerPanels = {
+  setups?: import("@/shared/runtime").SetupView[]
+  setupRow?: (id: string, compact?: boolean) => ReactNode
   requests: (inlinePlanId?: string) => ReactNode
   planActions: (approval: Approval) => ReactNode
   queuedFollowUps: QueueControls
@@ -74,7 +83,7 @@ export type RuntimeComposerPanels = {
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
-  commandComputer?: import("@/shared/hosts").WorkspaceComputer
+  projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
   directory: string
@@ -96,44 +105,52 @@ type Props = {
   runtimeRequests?: RuntimeComposerPanels
   edit: (update: SessionEdit) => void
   send: SendPrompt
+  sendCompare?: SendCompare
+  keepCompare?: (taskId: string) => Promise<void>
+  judgeCompare?: (groupId: string, modelId: string) => Promise<void>
   editFrom?: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
-  reviewChanges: (review?: TurnReview) => void
+  reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
+  movesCode?: boolean
+  /** Switches computers through the same action as the dock. */
+  chooseComputer?: (computer: import("@/shared/hosts").WorkspaceComputer) => void
   isSideChat?: boolean
   splitPane?: boolean
+  attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, movesCode, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
     const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
-    const root = recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }
+    const root = recorded || { computerId: computer?.id ?? "local", directory: computer?.directory ?? directory }
     openPreview?.({ ...root, url })
   }
   const openGitHub = useContext(GitHubLinks)
   // Shorthand like `PR #42` resolves through the checkout of the response that wrote it.
   function openGitHubLink(ref: GitHubRef, runId?: string) {
     const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
-    openGitHub?.(ref, recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }, session.id)
+    openGitHub?.(ref, recorded || { computerId: computer?.id ?? "local", directory: computer?.directory ?? directory }, session.id)
   }
   const approvals = useContext(PendingApprovals)
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
-  const { preferences, update: updatePreferences } = usePreferences()
+  const { preferences, update: updatePreferences } = useWorkspacePreferences()
   const historyPending = session.history === "none"
   const empty = !historyPending && session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "model">()
+  const [compareActive, setCompareActive] = useState(false)
+  const [compareSelection, setCompareSelection] = useState<string[]>([])
+  useEffect(() => { setCompareActive(false) }, [session.id])
   const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
   const sourceOnly = session.importInfo?.continuation === "history-only"
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const lastTurn = session.turns.at(-1)
-  const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
-    part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
-  const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined || file.deletions !== undefined), [lastTurn])
-  const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
+  const index = lastTurn ? replyIndex(lastTurn) : -1
+  const reply = lastTurn && index >= 0 ? `${lastTurn.id}:${index}` : undefined
   const slot = useContext(ComposerSlot)
   const [expandedChat, setExpandedChat] = useState<string>()
   const expanded = Boolean(slot && !isSideChat && !session.parentThreadId && expandedChat === session.id)
@@ -163,24 +180,40 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }, [slot, isSideChat, session.id, session.parentThreadId])
   const conversationId = useId()
   const historyLoading = historyPending || Boolean(sourceLoading && !session.turns.length)
-  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
-  const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
+  const { scroller, transcript, footer, container, atLatest, unread, latest, pauseAutoFollow, isFollowing, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
+  const models = computer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const olderPending = useRef(false)
+  const olderAnchor = useRef<{ node: HTMLElement; top: number; token?: number }>(undefined)
+  // Follow the existing prompt, independent of a growing reply below it and
+  // any scrolling during the fetch. Account for the loading row disappearing.
+  useLayoutEffect(() => {
+    const anchor = olderAnchor.current
+    if (!anchor || (loadingOlder && anchor.token === session.historyPageToken)) return
+    const scroll = scroller.current
+    if (scroll && transcript.current?.contains(anchor.node)) {
+      const top = anchor.node.getBoundingClientRect().top - transcript.current.getBoundingClientRect().top
+      const delta = Math.round(top - anchor.top)
+      scroll.scrollTop += delta
+      anchor.top += delta
+    }
+    if (!loadingOlder) olderAnchor.current = undefined
+  }, [loadingOlder, session.historyPageToken, scroller, transcript])
   // A loaded edit or retry of an unloaded turn hides everything earlier, so there is nothing more to page in.
   const hasEarlier = session.history === "partial" && !replacesUnloadedTurn(session.turns)
   async function pageOlder() {
     if (!history || !hasEarlier || olderPending.current || !scroller.current) return
     olderPending.current = true
     setLoadingOlder(true)
-    const element = scroller.current
-    const beforeHeight = element.scrollHeight
-    const beforeTop = element.scrollTop
+    const node = transcript.current?.querySelector<HTMLElement>("[data-chat-prompt-id]")?.closest<HTMLElement>("[data-turn-group]")
+      ?? transcript.current?.querySelector<HTMLElement>("[data-turn-group]")
+    if (node && transcript.current) olderAnchor.current = {
+      node, top: node.getBoundingClientRect().top - transcript.current.getBoundingClientRect().top, token: session.historyPageToken,
+    }
     pauseAutoFollow()
     try {
       await history.loadOlder(session.id)
-      requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = beforeTop + element.scrollHeight - beforeHeight })
     } catch (error) { setComposerNotice({ text: String(error), error: true }) }
     finally { olderPending.current = false; setLoadingOlder(false) }
   }
@@ -254,51 +287,146 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })
   }
   const latestByChild = new Map<string, DelegationView>()
-  for (const task of childTasks) latestByChild.set(task.child.id, task)
+  // Follow-ups to one child run in turn, so the running one stands for the chat until it settles.
+  for (const task of childTasks) {
+    if (!["starting", "running", "uncertain"].includes(latestByChild.get(task.child.id)?.state ?? "")) latestByChild.set(task.child.id, task)
+  }
   const activeDelegations = [...latestByChild.values()].filter(task => {
     const request = approvals.get(task.child.id)
     return ["queued", "preparing", "starting", "running", "uncertain"].includes(task.state) || Boolean(request && !request.sending)
   })
   const canRun = !!runner && !historyPending && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
-  const commandModel = commandComputer?.available === false ? undefined :
+  const availableComputerIds = useMemo(() => new Set(
+    (projectComputers ?? []).filter(entry => entry.available && entry.folders?.length).map(entry => entry.id),
+  ), [projectComputers])
+  const compareModels = useMemo(() => {
+    const all = runner?.models ?? []
+    if (!availableComputerIds.size) return models
+    return all.filter(item => availableComputerIds.has(accountDevice(item.id.split("/")[0])?.hostId ?? "local"))
+  }, [runner?.models, availableComputerIds, models])
+  const compareModelIds = useMemo(() => compareSelection.filter(id => compareModels.some(item => item.id === id)), [compareSelection, compareModels])
+  const canCompare = Boolean(preferences.allowParallelThreads && sendCompare && !sideChat && !childTask && !sourceOnly && compareModels.length >= 2)
+  const comparing = canCompare && compareActive
+  const commandModel = computer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const files = session.draftAttachments ?? []
   const [sendingFollowUp, setSendingFollowUp] = useState(false)
   const canAttach = Boolean(runner?.uploadAttachment && !sendingFollowUp)
-  const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
+  const imagesAllowed = comparing && compareModelIds.length
+    ? compareModelIds.every(id => {
+      const entry = compareModels.find(item => item.id === id)
+      return !entry || entry.providerKind === "codex" || entry.capabilities?.images === true
+    })
+    : (!commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true)
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
-  const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
+  useImperativeHandle(attachRef, () => async (chatId: string, file: File) => {
+    if (chatId !== session.id || !canAttach || sourceOnly) return "The original chat cannot accept attachments right now."
+    return attachments.add([file])
+  })
+  // Keep typing local to the chat pane so keystrokes don't re-render Desktop, the sidebar, or open workbench files.
+  const [localDraft, setLocalDraft] = useState<{ id: string; text: string; base: string }>(() => ({
+    id: session.id, text: session.draft, base: session.draft,
+  }))
+  const pendingDraft = useRef<{ id: string; text: string; timer: number } | undefined>(undefined)
+  const flushedDraft = useRef<{ id: string; text: string } | undefined>(undefined)
+  const latestEdit = useRef(edit)
+  useLayoutEffect(() => { latestEdit.current = edit })
+  const matchesFlush = flushedDraft.current?.id === session.id && flushedDraft.current.text === session.draft
+  const draft = localDraft.id === session.id && (localDraft.base === session.draft || matchesFlush) ? localDraft.text : session.draft
+  const latestDraft = useRef(draft)
+  useLayoutEffect(() => { latestDraft.current = draft })
+  useEffect(() => {
+    if (localDraft.id === session.id && localDraft.base === session.draft) return
+    if (flushedDraft.current?.id === session.id && flushedDraft.current.text === session.draft) {
+      flushedDraft.current = undefined
+      setLocalDraft(current => current.id === session.id ? { ...current, base: session.draft } : { id: session.id, text: session.draft, base: session.draft })
+      return
+    }
+    if (pendingDraft.current?.id === session.id) {
+      window.clearTimeout(pendingDraft.current.timer)
+      pendingDraft.current = undefined
+    }
+    setLocalDraft({ id: session.id, text: session.draft, base: session.draft })
+  }, [session.id, session.draft, localDraft.id, localDraft.base])
+  const cancelPendingDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pendingDraft.current = undefined
+  }, [])
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pendingDraft.current = undefined
+    flushedDraft.current = { id: pending.id, text: pending.text }
+    latestEdit.current(current => current.draft === pending.text ? {} : { draft: pending.text })
+  }, [])
+  const setDraftImmediate = useCallback((next: string) => {
+    cancelPendingDraft()
+    flushedDraft.current = { id: session.id, text: next }
+    setLocalDraft({ id: session.id, text: next, base: session.draft })
+  }, [cancelPendingDraft, session.id, session.draft])
+  const updateDraft = useCallback((next: string) => {
+    setComposerNotice(undefined)
+    setLocalDraft({ id: session.id, text: next, base: session.draft })
+    cancelPendingDraft()
+    // ponytail: 300ms debounce avoids Desktop re-renders per keystroke; blur, send, and unmount flush immediately.
+    const timer = window.setTimeout(() => flushDraft(), 300)
+    pendingDraft.current = { id: session.id, text: next, timer }
+  }, [cancelPendingDraft, flushDraft, session.id, session.draft])
+  const editComposer = useCallback((update: Partial<Session>) => {
+    if ("draft" in update && update.draft !== undefined) setDraftImmediate(update.draft)
+    edit(update)
+  }, [edit, setDraftImmediate])
+  const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary) => {
+    if (keepDraft || (mode && !operation)) flushDraft()
+    else setDraftImmediate("")
+    // Sending can load the whole earlier history above the view, so follow the new message even if the user had scrolled up.
+    latest()
+    return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary)
+  }, [flushDraft, latest, send, setDraftImmediate])
+  useEffect(() => {
+    window.addEventListener("pagehide", flushDraft)
+    return () => {
+      window.removeEventListener("pagehide", flushDraft)
+      flushDraft()
+    }
+  }, [flushDraft, session.id])
+  const commands = useComposerCommands({ session, draft, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit: editComposer, send: sendPrompt, setNotice: setComposerNotice,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
-  const currentComputerId = commandComputer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
+  const currentComputerId = computer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
   // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
-  const prompt = files.length ? session.draft : nativeCommandPrompt(session.draft)
+  const prompt = files.length ? draft : nativeCommandPrompt(draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
-    name: "side", description: "Open a side chat", select: () => {
-      edit({ draft: "" })
+    name: "side", description: "Open a side chat", group: "Helios", select: () => {
+      editComposer({ draft: "" })
       createSideChat(memberModel ?? models[0]?.id)
     },
   } : undefined
-  const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
+  const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommandCalls(prompt) ? "Send attachments in a regular message." : undefined)
+  const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
+    compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
-    (submitSide || Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length))
+    (submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(draft.trim() || files.length)))
   // A side chat opened by Ask sends its question once it can run.
   useEffect(() => {
-    if (!session.autoSend || !canSend || !session.draft.trim()) return
+    if (!session.autoSend || !canSend || !draft.trim()) return
     edit({ autoSend: false })
-    void send(prompt, undefined, undefined, false, undefined).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
-  }, [session.autoSend, canSend, session.draft, prompt, edit, send])
+    void sendPrompt(prompt, undefined, undefined, false, undefined).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+  }, [session.autoSend, canSend, draft, prompt, edit, sendPrompt])
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
-  const skillComputer = commandComputer?.id
-  const skillFolder = commandComputer?.projectFolder
-  const skillProject = commandComputer?.projectId
+  const skillComputer = computer?.id
+  const skillFolder = computer?.projectFolder
+  const skillProject = computer?.projectId
   // Codex lists native skills; every agent can use the project's Helios plugin skills.
   const nativeSkills = Boolean(commandModel?.capabilities?.skills)
   const listApps = runner?.apps
@@ -307,21 +435,61 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const loadScratchpads = useCallback(() => listScratchpads!(skillProject!), [listScratchpads, skillProject])
   const flushScratchpads = useContext(FlushScratchpads)
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject, nativeSkills), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject, nativeSkills])
+  const [, setCommandRevision] = useState(0)
+  const latestSessionCommands = useRef<AgentCommand[] | undefined>(undefined)
   const sessionCommands = native && commandModel
-    ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+    ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, computer)
+    : undefined
+  latestSessionCommands.current = sessionCommands
+  // Refresh the slash menu immediately if a live session publishes available_commands_update.
+  useEffect(() => {
+    if (!native || !commandModel || !runner?.subscribe || !runner.commandsFor) return
+    return runner.subscribe(() => {
+      const next = runner.commandsFor?.(directory, session.id, commandModel.id, session.participantId, computer)
+      if (next !== latestSessionCommands.current) setCommandRevision(revision => revision + 1)
+    })
+  }, [native, runner, directory, session.id, commandModel, session.participantId, computer])
+  const agentGroup = commandModel
+    ? participantDisplayLabel(commandModel.providerKind === "acp" ? commandModel.provider : undefined, commandModel.providerKind)
     : undefined
   const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
     ? [antigravityPlanCommand, ...agentCommands] : agentCommands
-  const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
-  const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
+  const availableCommands = native
+    ? providerCommands.map(command => ({ ...command, native: true, group: agentGroup }))
+    : providerCommands.map(command => ({ ...command, group: agentGroup }))
+  // `/pr` acts on the chat's own worktree when it has one, otherwise on the checkout the next turn uses.
+  const chatTree = runner?.chatWorktree?.(session.id)
+  const prRoot = chatTree?.state === "ready" ? { computerId: chatTree.computerId, directory: chatTree.directory }
+    : computer?.directory ? { computerId: computer.id, directory: computer.directory } : undefined
+  const prWork = preferences.chatGitWork[session.id]
+  const watchedRef = prWork?.url ? gitHubRefFromUrl(prWork.url) : undefined
+  const watchPr = watchedRef && "number" in watchedRef && watchedRef.repo && runner?.readGitHub && computer?.projectId ? async () => {
+    editComposer({ draft: "" })
+    const { repo, number } = watchedRef
+    try {
+      await runner.readGitHub!({ projectId: computer.projectId!, threadId: session.id, hostId: prWork.computerId, directory: prWork.directory, write: { kind: "watch", repo: repo!, number, enabled: true } })
+      setComposerNotice({ text: `Watching ${repo}#${number}. Helios wakes this chat when CI fails, the branch conflicts, or someone comments.` })
+    } catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
+  } : undefined
+  const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
+    delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
+    model: Boolean(models.length && !sourceOnly),
+    reasoning: Boolean(selectedModel && reasoningEffortOptions(selectedModel).length > 1),
+    compare: canCompare && !compareActive ? () => { editComposer({ draft: "" }); setCompareActive(true) } : undefined,
+    device: Boolean(chooseComputer && projectComputers && projectComputers.length > 1),
+    pr: !childTask && !sideChat && !sourceOnly && runner?.writePullRequest && prRoot ? () => { editComposer({ draft: "" }); requestPullRequest(session.id, prRoot); reviewChanges() } : undefined,
+    watch: !childTask && !sideChat && watchPr ? () => void watchPr() : undefined,
+  })]
+  // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
+  const menuCommands = [...heliosCommands, ...availableCommands.filter(command => native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase()))]
   const queued = session.queued
   const readOnlyPlan = !native && session.mode === "plan"
   const permission = turnPermission(commandModel, session.permission)
   const modeOptions = composerModes(providerKind, nativeModes, commandModel?.capabilities?.autoReview)
-  const modeValue = composerModeValue(providerKind, { mode: session.mode, permission, agentMode }, commandModel?.capabilities?.autoReview)
-  const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
-    computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
+  const modeValue = composerModeValue(providerKind, { mode: session.mode, permission, agentMode }, modeOptions, commandModel?.capabilities?.autoReview)
+  const queueSettings: QueuedTurnSettings | undefined = commandModel && (computer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
+    computerId: currentComputerId, projectFolder: computer?.projectFolder, modelId: commandModel.id,
     mode: native ? "build" : session.mode, agentMode: native ? selectedNativeMode : undefined,
     permission: readOnlyPlan ? undefined : permission, ...modelTurnSettings(commandModel, session),
   } : undefined
@@ -333,24 +501,39 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     Boolean(runner?.queueFollowUp)
   const activeSteerRunId = nativeRunning && !parked && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
     !lastTurn.steers?.some(steer => steer.state === "sending") ? lastTurn.id : undefined
-  const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
+  const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/") && !modelCommandCalls(followUp)
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
-  const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  // While comparing, only a valid 2–4 model send submits; queued or steered follow-ups never stand in for it.
+  const canSubmit = comparing ? canSendCompare : canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
+  // Include adjacent continuations under the same prompt, just like the reply's files card.
+  let responseStart = session.turns.length - 1
+  while (responseStart > 0 && roots.get(session.turns[responseStart - 1].id) === responseRoot) responseStart--
+  const parentResponseFiles = useMemo(() => parentExecuting || parked ? replyFileChanges(session.turns.slice(responseStart)) : [],
+    [parentExecuting, parked, session.turns, responseStart])
+  const childResponseFiles = (parentExecuting || parked) && responseRoot && runner?.delegations ? childTasks.flatMap(task => {
+    if (task.compare || (roots.get(task.parentRunId) ?? task.parentRunId) !== responseRoot) return []
+    const run = runner.delegations!.run(task)
+    if (!run || (run.state !== "completed" && run.state !== "running")) return []
+    return run.fileChanges ?? run.turn?.fileChanges ?? []
+  }) : []
+  const responseFiles = childResponseFiles.length ? [...parentResponseFiles, ...childResponseFiles] : parentResponseFiles
+  const latestDiff = responseFiles.some(file => file.additions || file.deletions)
   const responseActiveTasks = childTasks.filter(task =>
     (task.state === "uncertain" || delegationWait(task) === "waiting") &&
     (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
   const pauseTargets = parked ? (responseActiveTasks.length ? responseActiveTasks : pendingTask ? [pendingTask] : []) : []
-  const pausableTasks = pauseTargets.filter(task => task.state !== "preparing" && task.state !== "uncertain")
+  const pausableTasks = pauseTargets.filter(task => !task.compare && task.state !== "uncertain" && task.continuation !== "discarded")
   const pauseUnavailable = pauseTargets.length && !pausableTasks.length
-    ? (pauseTargets[0].state === "preparing" ? "Preparing the delegated checkout" : "Reconcile the delegated task first")
+    ? (pauseTargets[0].state === "uncertain" ? "Reconcile the delegated task first"
+      : pauseTargets[0].compare ? "Stop attempts from the comparison card" : "Stopping the delegated task")
     : undefined
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
-  const showResume = !running && !session.draft.trim() && !files.length
+  const showResume = !running && !draft.trim() && !files.length
   const heldTasks = lastTurn ? childTasks.filter(task => task.continuation === "held" && task.result !== undefined &&
     (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot) : []
   const resumableTasks = showResume ? heldTasks.filter(task => pausedThisSession(task.id)) : []
@@ -377,7 +560,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }
   function resumeResponse(turnId: string) {
     setComposerNotice(undefined)
-    void send("", undefined, undefined, true, undefined, turnId).catch(error => {
+    void sendPrompt("", undefined, undefined, true, undefined, turnId).catch(error => {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     })
   }
@@ -385,11 +568,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   async function submitFollowUp(action: "queue" | "steer") {
     if (sendingFollowUp || attachments.busy || (!followUp && !files.length)) return
     if (!lastTurn || !(action === "steer" ? canSteer : canQueue)) {
-      setComposerNotice({ text: attachmentBlock ?? (action === "steer" ? "This turn can’t accept steering right now." : "This turn can’t queue a follow-up right now."), error: true })
+      setComposerNotice({ text: attachmentBlock ?? (action === "steer" ? modelCommandCalls(followUp) ? "Queue this message so its delegation commands run in their own turn." : "This turn can’t accept steering right now." : "This turn can’t queue a follow-up right now."), error: true })
       return
     }
     setComposerNotice(undefined)
-    const draft = session.draft
+    const submitted = draft
     const id = crypto.randomUUID()
     setSendingFollowUp(true)
     try {
@@ -400,7 +583,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       await flushScratchpads?.(followUp)
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp, attachments: files.length ? files : undefined })
       else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings, files.length ? files : undefined)
-      edit(current => current.draft === draft ? { draft: "", draftAttachments: undefined } : {})
+      if (latestDraft.current === submitted) {
+        setDraftImmediate("")
+        edit(current => current.draft === submitted || current.draft === session.draft ? { draft: "", draftAttachments: undefined } : {})
+      }
     } catch (error) {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally { setSendingFollowUp(false) }
@@ -408,12 +594,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   async function restoreQueuedFollowUp(prompt: string, withdraw: () => Promise<void>, restored?: ChatAttachment[]) {
     if (sendingFollowUp || attachments.busy) throw new Error("Wait for the composer to finish its current action.")
-    if (session.draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
+    if (draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
 
     setSendingFollowUp(true)
     try {
       await withdraw()
-      edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${prompt}` : prompt, ...(restored?.length ? { draftAttachments: restored } : {}) }))
+      const next = latestDraft.current.trim() ? `${latestDraft.current}\n\n${prompt}` : prompt
+      setDraftImmediate(next)
+      edit({ draft: next, ...(restored?.length ? { draftAttachments: restored } : {}) })
       setComposerNotice(undefined)
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
     } finally { setSendingFollowUp(false) }
@@ -460,7 +648,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           const status = needsInput ? "needs input" : task.state === "uncertain" ? "needs reconciliation" :
             task.continuation === "held" ? "pausing" : task.state
           const description = `${task.child.title || task.prompt || "Delegated task"} (${status})`
-          return <button key={task.child.id} type="button" disabled={!openDelegation}
+          return <div className="flex shrink-0 items-center gap-1" key={task.child.id}><button type="button" disabled={!openDelegation}
             onClick={() => openDelegation?.(task.child.id)} title={description}
             aria-label={`${agentName}: ${description}`}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/30 bg-card px-2 py-1 text-xs font-medium text-foreground hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
@@ -469,10 +657,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
               : <HeliosMark cubesOnly size={14} decorative loading monochrome={sideChat} />}
             {kind && <AgentIcon agent={kind} identity={model?.agentId ?? model?.provider ?? run?.participantName} size={14} />}
             <span className="whitespace-nowrap">{agentName}</span>
-          </button>
+          </button>{runtimeRequests?.setupRow?.(task.child.id, true)}</div>
         })}
       </div>}
-      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} change={async input => {
+      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} computerName={delegationComputerName ?? runner?.computerName} change={async input => {
         if (input.action === "steer" && (session.history === "partial" || session.history === "none")) {
           if (!history) throw new Error("Connect to the hub to load this conversation.")
           await history.loadComplete(session.id)
@@ -482,7 +670,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }), item.attachments)} />}
     </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
-      <form ref={form} className="@container/composer" aria-label="Prompt composer" onDragEnter={event => {
+      <form ref={form} className="@container/composer" aria-label="Prompt composer" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) flushDraft()
+      }} onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
         event.preventDefault()
         dragDepth.current++
@@ -506,8 +696,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         if (sendingFollowUp || attachments.busy || attachmentBlock) return
         setComposerNotice(undefined)
         if (submitSide) sideCommand?.select()
-        else if (commands.submit) commands.submit()
-        else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
+        else if (!comparing && commands.submit) commands.submit()
+        else if (comparing && canSendCompare && sendCompare) {
+          setDraftImmediate("")
+          latest()
+          void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
+            .then(() => setCompareActive(false))
+            .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+        } else if (comparing) return
+        else if (canSend) void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined)
         else if (running) void submitFollowUp(primaryFollowUp)
       }}>
         <input ref={picker} type="file" hidden multiple accept={attachmentAccept} aria-label="Select attachments" onChange={event => {
@@ -520,15 +717,18 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
-        <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
+        <PromptMentions chatId={session.id} directory={directory} projectId={computer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
+          commands={menuCommands} agentLabel={agentGroup} models={compareModels} usage={runner?.usage}
+          switchModel={models.length && !sourceOnly ? { models, current: memberModel, choose: modelId => { if (modelId !== session.modelId) chooseModel(modelId) } } : undefined}
+          switchReasoning={selectedModel && reasoningEffortOptions(selectedModel).length > 1 ? { model: selectedModel, current: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) } : undefined}
+          chooseComputer={chooseComputer} movesCode={movesCode} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
-          value={session.draft} readOnly={sendingFollowUp}
+          value={draft} readOnly={sendingFollowUp}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
-          change={draft => { setComposerNotice(undefined); edit({ draft }) }}
+          change={updateDraft}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.altKey || composing) return
@@ -537,10 +737,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             if (event.shiftKey) {
               if (!modified || !empty || sideChat || running || !canSend || !canSubmit || commands.submit) return
               event.preventDefault()
-              if (!event.repeat) void send(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+              if (!event.repeat) void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
               return
             }
-            if (running && modified) {
+            if (running && modified && !comparing) {
               const mac = navigator.platform.startsWith("Mac")
               const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
               if (!alternate) return
@@ -565,9 +765,24 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
+          {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, computer)}
+            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? sendPrompt : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
+            label="Select model" onAgentSettings={openAgentSettings} onRefresh={runner?.refreshModels} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }}
+            compare={canCompare ? {
+              models: compareModels,
+              selected: compareModelIds,
+              active: compareActive,
+              computerName: delegationComputerName ?? runner?.computerName,
+              onToggle: active => {
+                setCompareActive(active)
+                if (active && !compareModelIds.length && memberModel && compareModels.some(item => item.id === memberModel)) {
+                  setCompareSelection([memberModel])
+                }
+              },
+              onChange: setCompareSelection,
+            } : undefined} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
             disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTargets.length ? "Pause delegated work" : "Pause response"}
             title={pauseUnavailable ?? (pauseTargets.length ? "Pause delegated work" : "Interrupt the current turn")}
@@ -586,7 +801,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   function floating(conversation: ReactNode) {
     if (!compact || !slot) return null
     return createPortal(<div data-browser-overlay={expanded || undefined} className={expanded
-      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-footer-height:0px] [--conversation-bottom-fade:16px]"
+      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-bottom-fade:16px]"
       : "flex min-h-0 flex-col gap-1.5"}>
       <Button data-browser-overlay type="button" size="xs" variant={expanded ? "ghost" : "outline"}
         className={expanded ? "pointer-events-auto m-1.5 shrink-0 self-end" : "pointer-events-auto me-1 shrink-0 self-end rounded-full bg-card shadow-sm"}
@@ -601,7 +816,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>, slot, "full-view-composer")
   }
 
-  if (empty) return <div data-chat-workspace data-chat-id={session.id} onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
+  const scriptsAllowed = Boolean(runner && !session.importInfo && session.mode === "build" && childTask?.policy?.mode !== "read-only"
+    && agentMode?.toLowerCase() !== "plan" && !updatingFiles && !loading)
+  const replyChat = useMemo(() => ({ threadId: session.id, projectId: computer?.projectId, runner, scriptsAllowed }),
+    [session.id, computer?.projectId, runner, scriptsAllowed])
+  if (empty) return <div data-chat-workspace data-chat-id={session.id} data-quick-inset onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
     {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
@@ -616,11 +835,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   // Generative UI clicks send like the composer when idle; during a run they become a draft to queue or steer.
   const sendFromUi = session.importInfo || !runner ? undefined : (message: string) => {
     setComposerNotice(undefined)
-    if (canRun && !session.draft.trim() && !files.length) {
-      void send(message, undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+    if (canRun && !latestDraft.current.trim() && !files.length) {
+      void sendPrompt(message, undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
       return
     }
-    edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${message}` : message }))
+    const next = latestDraft.current.trim() ? `${latestDraft.current}\n\n${message}` : message
+    setDraftImmediate(next)
+    edit({ draft: next })
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
   }
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.
@@ -628,31 +849,36 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
   // The main chat scrolls beneath the floating header, so its top fade is solid behind the header and eases out below it.
   const underHeader = !splitPane && !sideChat && !expanded
-  const conversation = <div className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:start-0 data-fade-top:before:end-1.5 data-fade-top:before:top-0 data-fade-top:before:z-1 ${underHeader
+  const conversation = <div ref={container} className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:start-0 data-fade-top:before:end-1.5 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:transform-gpu ${underHeader
     ? "[--transcript-find-top:3rem] data-fade-top:before:h-[76px] data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:from-50% data-fade-top:before:to-transparent"
-    : "data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade"}`} data-fade-top={!atTop || undefined}>
+    : "data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade"}`}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
+    <div data-workspace-focus data-focus-default data-quick-inset className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none [contain:strict] pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
       const scroll = event.currentTarget
       const top = scroll.scrollTop
       events.onScroll(scroll, top)
       revealScrollbar(scroll)
-      if (!historyLoading && top <= 1) void pageOlder()
+      if (!historyLoading && !isFollowing() && top <= 1 && scroll.scrollHeight > scroll.clientHeight + 1) void pageOlder()
     }}>
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
-        <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
+        <ReplyChat.Provider value={replyChat}><StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
-            open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt) => { latest(); return editFrom(turnId, prompt) } : undefined}
+          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
+            open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
+          renderCompare={tasks => openDelegation && runner?.delegations && <CompareCard tasks={tasks} access={runner.delegations}
+            open={openDelegation} openChanges={chatId => reviewChanges(undefined, chatId)} models={runner.models} judgeModels={runner.chatWorktree?.(session.id) ? models : compareModels}
+            usage={runner.usage} computerName={delegationComputerName ?? runner.computerName}
+            keepCompare={keepCompare} judgeCompare={judgeCompare} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
-            implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
-            revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
+            implement={() => void sendPrompt(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
+            revise={feedback => void sendPrompt(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts></ReplyChat.Provider>
+        {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>{historyPending ? "Loading conversation…" : "Loading linked conversation…"}</span>
@@ -680,25 +906,26 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       </div>
     </div>
     </div>
-  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+  // Size containment keeps layout from typing in the composer inside this pane.
+  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [contain:size_layout] [--conversation-bottom-fade:60px]">
     {floating(conversation)}
     {!expanded && conversation}
-    <div ref={footer} className={[
+    <div ref={footer} data-quick-inset className={[
       "pointer-events-none absolute start-0 end-1.5 bottom-0 isolate z-2 pe-[calc(var(--quick-rail-inset,0px)-6px)]",
-      "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
+      "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background before:transform-gpu",
       "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
-    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
+    <div data-quick-inset className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-[calc((100%+6px-var(--quick-rail-inset,0px))/2)] -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
       <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
-        {running && latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
+        {latestDiff && <TurnDiffTotals files={responseFiles} compact />}
         {!running && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}
     </div>
   </div>
-}
+})

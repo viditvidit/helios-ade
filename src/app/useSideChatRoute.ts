@@ -36,8 +36,10 @@ export function useSideChatRoute({ chat, runner, projectId, directory, projectFo
     const mapped = row?.folders ?? (row?.directory ? [row.directory] : [])
     const folders = [...new Set([...registered, ...mapped])]
     const folder = (runner?.lastCheckout?.(chatId, hostId, folders) || folders.find(folder => folder === row?.directory) || folders[0]) ?? ""
+    const available = !!folder && (row?.available ?? kind === "local")
+    const filesAvailable = !!folder && (row?.filesAvailable ?? row?.available ?? kind === "local")
     return { id: hostId, kind, name: row?.name ?? (kind === "local" ? "This computer" : runner?.computerName?.(hostId) ?? hostId),
-      directory: folder, projectDirectory: directory, projectFolder: folder, projectId, folders, available: !!folder && (row?.available ?? kind === "local") } satisfies WorkspaceComputer
+      directory: folder, projectDirectory: directory, projectFolder: folder, projectId, folders, available, filesAvailable, readiness: row?.readiness } satisfies WorkspaceComputer
   })
 
   useEffect(() => {
@@ -53,20 +55,21 @@ export function useSideChatRoute({ chat, runner, projectId, directory, projectFo
 
   const route = resolved?.key === key ? resolved : undefined
   const computer = route?.computer
+  const filesAccessible = Boolean(computer && (computer.filesAvailable ?? computer.available))
   const access = useMemo(() => {
-    if (!chatId || !computer?.available || !directory) return
+    if (!chatId || !filesAccessible || !computer || !directory) return
     return runner?.workspaceFor?.(chatId, participant, chat?.modelId, computer) ??
       checkoutAccess(runner, { computerId: computer.id, directory: computer.directory }, directory, projectId)
-  }, [chatId, computer, directory, projectId, runner, participant, chat?.modelId])
+  }, [chatId, filesAccessible, computer, directory, projectId, runner, participant, chat?.modelId])
   const checkouts = useMemo(() => {
-    if (!computer?.available || !access || !directory) return []
+    if (!filesAccessible || !computer || !access || !directory) return []
     const folders = delegatedDirectory || worktree ? [computer.directory] : [...new Set([computer.directory, ...computer.folders ?? []])]
     return folders.flatMap(folder => {
       const root = { computerId: computer.id, directory: folder }
       const owner = folder === computer.directory ? access : checkoutAccess(runner, root, directory, projectId)
       return owner ? [{ root, access: owner }] : []
     })
-  }, [computer, access, directory, projectId, runner, delegatedDirectory, worktree])
+  }, [filesAccessible, computer, access, directory, projectId, runner, delegatedDirectory, worktree])
   const error = route?.error ?? (computer?.available === false ? `${computer.name} is unavailable. Reconnect it or choose another computer.` : undefined)
   return { computer, access, checkouts, error, retry: () => setAttempt(value => value + 1) }
 }

@@ -1,6 +1,7 @@
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { mkdirSync, rmSync } from "node:fs"
+import { createReadStream, mkdirSync, readFileSync, rmSync } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
@@ -8,7 +9,9 @@ import { DeviceRuns } from "./deviceRuns.ts"
 import { Push } from "./push.ts"
 import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
+import { collectDeviceResources } from "./deviceResources.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
+import type { EnvironmentValue } from "../src/shared/hosts.ts"
 import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
 import { realpath, stat } from "node:fs/promises"
@@ -27,8 +30,14 @@ import { PreviewPorts } from "./previewPorts.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
+import { nativeModesByAccount } from "./modelCommandContext.ts"
 import { Delegations } from "./delegations.ts"
+import { WorktreeCleanup } from "./worktreeCleanup.ts"
+import { ProjectEnvironment } from "./projectEnvironment.ts"
+import { WorktreeSetup } from "./worktreeSetup.ts"
+import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
+import { ChatMoves } from "./chatMoves.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
@@ -46,7 +55,9 @@ import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
-import { wireRuntime } from "./runtimeWire.ts"
+import { ReplyMediaFiles } from "./replyMedia.ts"
+import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
+import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -56,9 +67,14 @@ const startedAt = Date.now()
 const release = process.env.HELIOS_HUB_RELEASE ?? ""
 const launchd = process.env.HELIOS_HUB_SUPERVISOR === "launchd"
 const desktopManaged = !launchd && process.env.HELIOS_DESKTOP_MANAGED === "1"
+const autoStart = process.env.HELIOS_DEVICE_SYSTEMD === "1"
+if (autoStart) {
+  const connection = JSON.parse(readFileSync(process.env.HELIOS_DEVICE_CONNECTION!, "utf8"))
+  process.env.HELIOS_HUB_TOKEN = connection.token
+  process.env.HELIOS_HUB_PORT = String(connection.port)
+}
 const token = process.env.HELIOS_HUB_TOKEN ?? (launchd ? hubToken(directory) : undefined)
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
-if (launchd || desktopManaged) await adoptLoginPath()
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
@@ -86,6 +102,7 @@ const store = (() => {
     throw error
   }
 })()
+if (launchd || desktopManaged) await adoptLoginPath()
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
@@ -122,17 +139,21 @@ if (scratchpads) {
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
+const environment = runtime.environment = deviceTerminals.environment = new ProjectEnvironment(store, directory)
+const setup = new WorktreeSetup(store, runtime, deviceTerminals)
 const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
+const replyMedia = new ReplyMediaFiles(store, runtime, devices)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
 const appActions = apps && new AppActions(store, runtime, apps)
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
+devices.resolveRunThread = id => runtime.recordedRun(id)?.threadId
 async function stopHostRuns(hostId: string) {
   const active = () => store.runtimeTurns().filter(run => run.hostId === hostId && activeRun(run.state))
   const runs = active()
@@ -143,7 +164,13 @@ async function stopHostRuns(hostId: string) {
   }
 }
 
+const cleanup = new WorktreeCleanup(store, runtime, directory, deviceTerminals)
 const delegations = new Delegations(store, runtime, directory)
+// Created after the other owners of chat work, so its idle check includes them.
+const environmentOn = (hostId: string, input: { directory: string; name?: string; value?: string | null }) => hostId === "local" ? environment.change(input)
+  : devices.call<EnvironmentValue[]>(hostId, "/project/environment", { ...input, hostId: "local" })
+const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, chatWorktrees,
+  async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
@@ -185,6 +212,8 @@ const hostCatalog = () => {
 }
 async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
+  // Only devices reach this: an agent's own call is handled by the computer running it, in /context/team.
+  if (input.tool === attachTool.name) return replyMedia.receive(caller, input.args)
   if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
   if (input.tool === "helios_project_exec") return projectOperations.start(caller, input.args)
   if (input.tool === "helios_apps_search" || input.tool === "helios_apps_execute") {
@@ -197,6 +226,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     const delegation = { ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0]
     return delegationApprovals.gate(caller, store.delegationPolicy(runProject(caller)), delegation) ?? delegations.tool(delegation, caller.id)
   }
+  if (input.tool === discardDelegationTool.name) return delegations.discard(input.args?.taskId, caller.threadId)
   if (input.tool === "helios_delegation_status") {
     if (input.args?.waitForTaskId !== undefined) {
       if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
@@ -209,11 +239,12 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
     return { delegations: delegations.list(caller.threadId, caller.id), policy: store.delegationPolicy(projectId) ?? { mode: "off" }, targets: hosts.map(id => {
+      const models = catalog.models.filter(model => modelRunsOn(model.id, id))
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {
         id, name: projectAccess.name(id), available: online && !reason, reason, folders: store.projectFolders(projectId, id),
-        defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
+        defaultModelId: defaults[id], nativeModesByAccount: nativeModesByAccount(models), models: models
           .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", supportsReadOnlyPlan: model.capabilities?.readOnlyPlan === true })),
       }
     }) }
@@ -240,6 +271,7 @@ store.runtimeTurns = threadId => runtime.recordedRuns(threadId)
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
+let samplingResources = false
 let updatingDevice = false
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
@@ -257,6 +289,10 @@ const server = createServer(async (request, response) => {
   if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
+  // Keep long Git operations within the move deadline even on clients with a shorter header timeout.
+  const progress = devicePost && /^\/device\/(workspace$|moves\/)/.test(request.url ?? "")
+    ? setInterval(() => { if (!response.destroyed && !response.headersSent) response.writeProcessing() }, 120_000)
+    : undefined
   try {
     if (updatingDevice && request.method === "POST") throw new Error("The device runtime is restarting for an update.")
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -273,11 +309,26 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/device/health") {
       const update = stopBlockers()
-      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
+      let resources
+      // Only background polls scan mounts. A stalled scan must not consume another worker on each poll.
+      if (url.searchParams.has("resources") || url.searchParams.has("path")) {
+        if (samplingResources) throw new Error("Device resource scan still in progress")
+        const projectDirs = store.db.prepare("SELECT directory FROM projects WHERE host_id='local'").all().map(row => String(row.directory))
+        const checkoutPaths = [...url.searchParams.getAll("path"), ...projectDirs, ...update.openTerminals.map(t => t.directory)]
+        const owners = [
+          ...runtime.activeProcesses().map(item => ({ kind: "run" as const, id: item.runId, pid: item.pid, directory: item.directory })),
+          ...deviceTerminals.terminalProcesses().map(item => ({ kind: "terminal" as const, id: item.sessionId, pid: item.pid, directory: item.directory })),
+        ]
+        samplingResources = true
+        try { resources = await collectDeviceResources({ checkoutPaths, dataDirectory: directory, owners }) }
+        finally { samplingResources = false }
+      }
+      result = { ...update, autoStart, deviceQueue: !!runtime.deviceQueue, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0, ...(resources ? { resources } : {}) }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
+    else if (request.method === "GET" && url.pathname === "/devices/health") result = devices.health()
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
@@ -286,13 +337,20 @@ const server = createServer(async (request, response) => {
       const version = delegations.version()
       let list: ReturnType<Delegations["list"]> | undefined
       const current = () => list ??= delegations.list()
-      result = { ...wireRuntime(runtime.view(after), current, after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
+      const view = wireRuntime(runtime.view(after), current, after)
+      const snapshot = !after && url.searchParams.get("commandSets") === "1" ? compactCommands(view) : view
+      result = { ...snapshot, ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
     else if (request.method === "GET" && url.pathname === "/project/preview-ports") result = await previewPorts.listDevicePorts(url.searchParams.get("projectId"), url.searchParams.get("computerId") ?? "", url.searchParams.get("directory") ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
-    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/hosts/aliases") result = hosts.aliases()
+    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog({
+      refresh: url.searchParams.get("refresh") === "1",
+      accountId: url.searchParams.get("accountId") ?? undefined,
+      hostId: url.searchParams.get("hostId") ?? undefined,
+    })
     else if (request.method === "GET" && url.pathname === "/apps/key") result = appConnections().keyStatus()
     else if (request.method === "GET" && url.pathname === "/apps/catalog") result = await appConnections().catalog(url.searchParams.get("query") ?? "", url.searchParams.get("refresh") === "1")
     else if (request.method === "GET" && url.pathname === "/apps/connections") result = appConnections().list()
@@ -337,9 +395,22 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
-      const bytes = store.artifact(url.pathname.slice(11))
-      response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+      const file = store.artifactPath(url.pathname.slice(11))
+      const { size } = await stat(file)
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable" })
+      await pipeline(createReadStream(file), response).catch(() => response.destroy())
+      return
+    } else if (devicePost && url.pathname.startsWith("/device/moves/")) {
+      result = await deviceService.moves.receive(url.pathname.slice("/device/moves/".length), Number(request.headers["content-length"]), request)
+    } else if (request.method === "GET" && url.pathname.startsWith("/device/moves/")) {
+      const file = deviceService.moves.bundle(url.pathname.slice("/device/moves/".length))
+      const { size } = await stat(file)
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size })
+      await pipeline(createReadStream(file), response).catch(() => response.destroy())
+      return
+    } else if (request.method === "POST" && url.pathname === "/devices/upload") {
+      result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
+    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -399,9 +470,15 @@ const server = createServer(async (request, response) => {
           case "/devices/connect": result = await devices.connect(input.hostId, input.detectOnly === true); break
           case "/devices/update": result = await devices.updateRuntime(input.hostId, input.stopProcesses === true); break
           case "/devices/setup-project":
-            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
+            if (input.prepare !== undefined && input.prepare !== "clone" && input.prepare !== "clone-or-copy") throw new Error("Invalid device setup mode")
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory, input.prepare)
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
+          case "/project/environment": result = await environmentOn(input.hostId, input); break
+          // Read by the desktop when it opens a local shell.
+          case "/desktop/environment": result = Object.entries(await environment.values(input.directory)); break
+          case "/devices/download": result = await deviceWorkbench.download(input); break
+          case "/devices/transfer": result = input.cancel === true ? deviceWorkbench.transfers.cancel(input.id) : deviceWorkbench.transfers.progress(input.id); break
           case "/devices/editor": result = deviceWorkbench.editor(input); break
           case "/devices/preview": result = await deviceWorkbench.preview(input); break
           case "/devices/terminal/attach": result = await deviceWorkbench.attach(input); break
@@ -411,14 +488,21 @@ const server = createServer(async (request, response) => {
           case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
           case "/device/terminal/read": result = await deviceTerminals.read(input.sessionId, input.owner, input.after, Number(input.wait ?? 0)); break
           case "/device/terminal/status": result = await deviceTerminals.status(input.sessionId, input.owner); break
-          case "/device/terminal/close-all": await deviceTerminals.closeAll(); result = {}; break
-          case "/devices/terminal/close-all": result = await deviceWorkbench.closeAll(); break
+          case "/devices/terminal/stop":
+            await devices.call(input.hostId, "/device/terminal/control", { sessionId: input.sessionId, owner: input.owner, id: input.sessionId, action: { kind: "stop" } })
+            result = await devices.check(input.hostId)
+            break
           case "/device/terminal/control": await deviceTerminals.control(input); result = {}; break
           case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
           case "/skills": result = await runtime.skills(input); break
           case "/device/skills":
             if (process.env.HELIOS_DEVICE !== "1") throw new Error("Skill lookup is available on a connected device")
             result = (await runtime.skillCatalog(input.accountId, input.directory, true)).map(({ name, description }) => ({ name, description }))
+            break
+          case "/device/queue":
+          case "/device/queue/withdraw":
+            if (!runtime.deviceQueue) throw new Error("Only paired devices can receive queued messages")
+            result = url.pathname === "/device/queue" ? runtime.deviceQueue.receive(input) : runtime.deviceQueue.withdraw(input.receipts)
             break
           case "/device/runs": result = await deviceService.admit(input); break
           case "/device/control": result = await deviceService.control(input); break
@@ -467,16 +551,46 @@ const server = createServer(async (request, response) => {
           case "/hosts/save":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
             result = hosts.save(input); break
+          case "/hosts/sign-in": result = hosts.signIn(input); break
           case "/hosts/probe": result = await hosts.probe(input.id); break
           case "/hosts/remove":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
             result = hosts.remove(input.id); github.remove(input.id); break
-          case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId)); result = runtime.view(); break
+          case "/device/setup":
+            if (process.env.HELIOS_DEVICE !== "1") throw new Error("Device only")
+            result = input.job ? await launch(deviceTerminals, input.job, environment) : await defaults(input.directory)
+            break
+          case "/worktrees/preferences": result = setup.preferences(input) ?? {}; break
+          case "/worktrees/list": result = await cleanup.list(); break
+          case "/worktrees/change": await cleanup.change(input); result = {}; break
+          case "/worktrees/setup":
+            if (input.action === "Run") {
+              const tree = runtime.chatWorktree(input.threadId)
+              if (!tree || tree.state !== "ready" || runtime.workspaceActive(tree.directory, false, tree.computerId) || runtime.workspaceLocked(tree.directory) || setup.lock(tree.directory, tree.computerId)) throw new Error("Worktree unavailable or busy")
+              setup.begin(tree)
+            } else await setup.action(input)
+            result = {}
+            break
+          case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId), cleanup, input.terminals ?? []); result = runtime.view(); break
+          case "/chats/move":
+            if (process.env.HELIOS_DEVICE === "1") throw new Error("Move chats from the coordinating desktop.")
+            if (input.action === "start") result = await chatMoves.start(input.threadId, input.destinationId, input.modelId)
+            else if (input.action === "check") { await chatMoves.check(input.id); result = {} }
+            else if (input.action === "keepOriginal") { chatMoves.keepOriginal(input.id); result = {} }
+            else if (input.action === "dismiss") { chatMoves.dismiss(input.id); result = {} }
+            else throw new Error("Invalid move action")
+            break
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
+          case "/compare": result = delegations.startCompare(input); break
+          case "/compare/keep": result = await delegations.keepCompare(input.id); break
+          case "/compare/judge-prompt": result = delegations.judgePrompt(input.threadId, input.groupId); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
+            const relayed = deviceService.owns(caller.id)
+            result = input.tool === attachTool.name
+              ? await replyMedia.attach(caller, input.args, relayed ? media => deviceService.context(caller.id, "team", { tool: attachTool.name, args: { media } }) : undefined)
+              : relayed ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
             break
           }
           case "/context/read": {
@@ -503,7 +617,6 @@ const server = createServer(async (request, response) => {
           case "/imports/resume": result = await resumeImport(input); break
           case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
-          case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
           case "/usage/login": result = await runtime.cursorUsageLogin(input.id, input.action, input.attemptId); break
           case "/login": result = await runtime.login(input.id, input.code, input.mode); break
           case "/login/terminal": result = await runtime.loginTerminal(input.id, input.input); break
@@ -513,7 +626,9 @@ const server = createServer(async (request, response) => {
           case "/runs/queue/action": result = await runtime.changeFollowUp(input); break
           case "/runs": result = await runtime.startInteractive(input); break
           case "/steer": result = await runtime.steer(input); break
-          case "/stop": result = await runtime.stop(input.threadId, input.runId); break
+          case "/stop":
+            await Promise.all([input.runId ? undefined : delegations.stopChildren(input.threadId), runtime.stop(input.threadId, input.runId)])
+            result = runtime.view(); break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break
           case "/apps/key": result = input.remove === true ? appConnections().removeKey() : await appConnections().saveKey(input.key); break
@@ -527,12 +642,17 @@ const server = createServer(async (request, response) => {
             const id = projectId(input.projectId)
             if (input.connectionIds !== undefined) appConnections().setProjectConnections(id, input.connectionIds)
             if (input.pluginKeys !== undefined) pluginSkills().setProjectPlugins(id, input.pluginKeys)
+            if (input.pluginKey !== undefined) {
+              if (typeof input.enabled !== "boolean") throw new Error("Choose whether to enable the plugin.")
+              pluginSkills().setProjectPlugins(id, [input.pluginKey], input.enabled ? "enable" : "disable")
+            }
             if (input.defaultApp !== undefined) appConnections().setProjectDefault(id, input.defaultApp, input.defaultConnectionId ?? null)
             result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
             break
           }
           case "/plugins/sources":
-            result = input.action === "add" ? await pluginSkills().add(input.url) : input.action === "refresh" ? await pluginSkills().refresh(input.id)
+            result = input.action === "add" ? await pluginSkills().add(input.url, input.projectId === undefined ? undefined : projectId(input.projectId))
+              : input.action === "refresh" ? await pluginSkills().refresh(input.id)
               : input.action === "remove" ? pluginSkills().remove(input.id) : (() => { throw new Error("Unknown plugin source action") })()
             break
           case "/scratchpads":
@@ -553,9 +673,13 @@ const server = createServer(async (request, response) => {
       ...(error instanceof WorktreePreparationRejected ? { code: "worktree_preparation_rejected" } : {}),
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
-  } finally { if (devicePost) deviceRequests-- }
+  } finally {
+    clearInterval(progress)
+    if (devicePost) deviceRequests--
+  }
 })
-server.requestTimeout = 30_000
+// A large file upload is one long request. Every request is still authenticated before its body is read.
+server.requestTimeout = 6 * 3_600_000
 if (launchd || desktopManaged) {
   delete process.env.HELIOS_DESKTOP_MANAGED
   delete process.env.HELIOS_HUB_SUPERVISOR
@@ -587,6 +711,7 @@ server.listen(port, "127.0.0.1", () => {
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
+  if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling()
   deviceRuns.reconcile()
 })
 let closing = false
@@ -596,6 +721,7 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  devices.stopHealthPolling()
   push.close()
   await projectOperations.close()
   runtime.stopRegistryInstalls()

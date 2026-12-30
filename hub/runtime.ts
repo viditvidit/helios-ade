@@ -1,3 +1,4 @@
+import { deviceBoot } from "./deviceBoot.ts"
 import { customAcpConfig, publicAcpConfig, storedAcpConfig } from "./acpAccount.ts"
 import { acpAuthMethods } from "./acpAuth.ts"
 import { discoverAcpAgents } from "./acpDiscovery.ts"
@@ -8,16 +9,24 @@ import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
+import { isHeliosContextTitle } from "../src/shared/previewText.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
-import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
+import { codexAsyncUserInputRequest, codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
 import type { ProviderKind } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
+import { cursorAgentMode, resolveAcpMode } from "../src/shared/acpMode.ts"
+import { modelCommandCalls } from "../src/shared/heliosCommands.ts"
+import { modelCommandContext } from "./modelCommandContext.ts"
+import { projectCommandContext, projectCommands } from "./projectCommands.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { providerRuns } from "./providerRuns.ts"
+import { DeviceQueue, resultsNeeded } from "./deviceQueue.ts"
+import { QueueTransfers } from "./queueTransfers.ts"
 import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
 import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
@@ -35,7 +44,7 @@ import type { CursorUsageLogin } from "../src/shared/usage.ts"
 import { loginCallback } from "./agentLogin.ts"
 import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
-import { claudeCli, codexBinary, codexHome } from "./detection.ts"
+import { claudeCli, claudeVersion, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
 import { usageLimitNotice } from "./usageLimitNotice.ts"
 import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
@@ -47,21 +56,29 @@ import { codexTurnFiles } from "./codexTurnDiff.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
-import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
+import { captureTurnFiles, captureTurnStart, type TurnSnapshot } from "./turnSnapshots.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments, type ChatAttachment } from "../src/shared/chatAttachments.ts"
+import { replyMediaLimit, type ReplyMedia } from "../src/shared/replyMedia.ts"
 import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, leadingSlashCommand, nativeToolAction, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AgentTerminalInput } from "./hostTerminals.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+
+// JSON omits undefined optional fields, including those restored from SQLite.
+function sameRecord<T extends object>(a: T, b: T) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof T)[])
+  for (const key of keys) if (!isDeepStrictEqual(a[key], b[key])) return false
+  return true
+}
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -98,6 +115,35 @@ function providerPrompt(run: StoredRun) {
 }
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
+
+export function codexAsyncQuestions(raw: NativeItem["questions"]): Approval["questions"] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return
+  const questions = raw.flatMap((entry, index) => {
+    const title = typeof entry?.title === "string" ? entry.title.trim() : ""
+    if (!title) return []
+    const options = Array.isArray(entry.options)
+      ? entry.options.filter((option): option is string => typeof option === "string" && option.trim().length > 0).map(label => ({ label: label.trim() }))
+      : []
+    return [{ id: `q${index + 1}`, question: title, options: options.length ? options : null }]
+  })
+  return questions.length ? questions : undefined
+}
+
+function questionHeading(question: string) {
+  const firstLine = question.trim().split(/\r?\n/, 1)[0].trim()
+  if (firstLine.length <= 100) return firstLine
+  const sentence = /^(?:(?:Q\d+|\d+)[.)]\s+)?.{1,100}?[.?!](?=\s|$)/i.exec(firstLine)?.[0]
+  return sentence && sentence.length <= 100 ? sentence : `${firstLine.slice(0, 99).trimEnd()}…`
+}
+
+export function formatAsyncUserInputAnswers(questions: NonNullable<Approval["questions"]>, answers: NonNullable<ApprovalAnswer["answers"]>) {
+  return questions.map((question, index) => {
+    const heading = questionHeading(question.question)
+    const numbered = /^(?:Q\d+|\d+)[.):\s-]/i.test(heading)
+    const label = (questions.length > 1 && !numbered) || heading.startsWith("/") ? `${index + 1}. ${heading}` : heading
+    return `${label}\n${answers[question.id].answers.join(", ")}`
+  }).join("\n\n")
+}
 /** A Map that reports each change, so a new or cleared approval reaches connected clients. */
 class ObservedMap<K, V> extends Map<K, V> {
   private changed: () => void
@@ -110,7 +156,14 @@ class ObservedMap<K, V> extends Map<K, V> {
 /** How long a successful non-Claude agent probe is reused by catalog reads. */
 const ACP_DISCOVERY_TTL = 30_000
 
+// Leave room between committed event cursors for live pushes. Even after a crash,
+// the next SQLite event sorts above every cursor sent before the last flush.
+const CURSOR_STRIDE = 1024
+
 export class Runtime {
+  private cursor = 0
+  private streamFlush = new Map<StoredRun, { timer: ReturnType<typeof setTimeout>; deadline: number }>()
+  private turnSnapshots = new WeakMap<StoredRun, TurnSnapshot>()
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
   projectContext: (run: StoredRun) => string = () => ""
@@ -126,9 +179,19 @@ export class Runtime {
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   chatWorktree: (threadId: string) => ChatWorktreeView | undefined = () => undefined
+  removedTrees: () => import("../src/shared/worktrees.ts").RetainedTree[] = () => []
+  removedTree: (path: string) => boolean = () => false
+  setup?: import("./worktreeSetup.ts").WorktreeSetup
+  environment?: import("./projectEnvironment.ts").ProjectEnvironment
   chatWorktrees: () => ChatWorktreeView[] = () => []
   prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
+  adoptChatWorktree: (worktree: Omit<ChatWorktreeView, "state"> & { workerId: string; projectFolder?: string }) => void = () => { throw new Error("Worktrees are unavailable") }
+  /** A move to another computer is in progress, so the chat accepts no turns. */
+  chatMoving: (threadId: string) => boolean = () => false
+  chatMoves: () => import("../src/shared/chatMove.ts").ChatMoveView[] = () => []
   delegationEvidence: (runId: string) => string | undefined = () => undefined
+  /** Describes the delegated work that a stop interrupted, for the turn that resumes the stopped response. */
+  stoppedDelegations: (runId: string) => string = () => ""
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
@@ -156,6 +219,8 @@ export class Runtime {
   private shuttingDown = false
   private removing = new Set<string>()
   private followUps: QueuedRuns
+  readonly deviceQueue?: DeviceQueue
+  private transfers?: QueueTransfers
   private queueTimer: ReturnType<typeof setInterval>
   private logins = new Map<string, { timer: ReturnType<typeof setTimeout>; loginId?: string; close?: () => void; ended?: boolean }>()
   private processes = new Map<string, Promise<Codex>>()
@@ -207,19 +272,47 @@ export class Runtime {
     this.cursorUsageAuth = new CursorUsageAuth(store.hubId)
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
-    this.followUps.onChange = () => this.touch()
+    this.followUps.onChange = () => { this.transfers?.queueChanged(); this.touch() }
+    if (process.env.HELIOS_DEVICE === "1") this.deviceQueue = new DeviceQueue(store, this)
+    else if (devices) {
+      const transfers = this.transfers = new QueueTransfers(store, devices, this, this.followUps)
+      this.followUps.route = (row, rows) => transfers.route(row, rows)
+      this.followUps.describe = (row, connected) => {
+        const status = transfers.describe(row, connected)
+        if (!status.unavailable && row.request.computerId !== "local" && [...this.approvals.values()].some(item => item.threadId === row.threadId)) {
+          return { reason: "Waiting on Mac · approval" }
+        }
+        return status
+      }
+    }
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
+      CREATE TABLE IF NOT EXISTS suppressed_detections(key TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
+    for (const row of store.db.prepare("SELECT account_id FROM removed_accounts").all()) {
+      this.deleteAccountRecord(String(row.account_id))
+    }
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
+    store.orchestration.flushStreams = threadId => {
+      for (const run of this.streamFlush.keys()) if (!threadId || run.threadId === threadId) this.flushStream(run)
+    }
+    const boot = deviceBoot(store)
     const previousByThread = new Map<string, StoredRun>()
+    const membersByThread = new Map<string, Participant[]>()
     for (const run of store.orchestration.loadRuns()) {
+      run.sequence *= CURSOR_STRIDE
+      this.cursor = Math.max(this.cursor, run.sequence)
       for (const steer of run.turn.steers ?? []) if (steer.state === "sending") steer.state = "uncertain"
-      const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
+      let members = membersByThread.get(run.threadId)
+      if (!members) {
+        members = this.participants.list(run.threadId)
+        membersByThread.set(run.threadId, members)
+      }
+      const member = members.find(p => p.id === run.participantId) ?? members[0]
       if (member && !run.participantId) {
         run.participantId = member.id; run.participantName = member.name
         run.turn.participantId = member.id; run.turn.participantName = member.name
@@ -235,7 +328,11 @@ export class Runtime {
       if (run.dispatched) previousByThread.set(run.threadId, run)
       this.rememberRun(run)
       if (activeRun(run.state)) {
-        if (run.state !== "uncertain") {
+        if (boot?.changed && !run.runtimeHostId && !run.acpOutcome) {
+          run.state = "interrupted"
+          run.turn.stopped = true
+          run.turn.error = "The Linux device restarted. The turn was interrupted and was not replayed."
+        } else if (run.state !== "uncertain") {
           run.state = run.dispatched ? "uncertain" : "failed"
           run.turn.error = run.dispatched ? "The hub restarted while the agent was working. Its outcome is unverified." : "The hub restarted before dispatching the turn."
         }
@@ -244,13 +341,26 @@ export class Runtime {
         this.persist(run)
       }
     }
+    boot?.record()
     const recorded = (id: string) => this.runs.has(id)
     for (const [threadId, runs] of this.runsByThread) {
-      const member = this.participants.list(threadId)[0]
+      const member = membersByThread.get(threadId)?.[0]
       if (!member || !store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) continue
       const settled = runs.filter(run => !activeRun(run.state))
       // A thread whose settled runs all have context items needs no repair, which spares reading and rewriting its whole history at startup.
       if (!this.context.recordedAll(threadId, settled.map(run => run.id))) this.context.seed(threadId, member, recorded, settled.map(run => run.turn))
+    }
+    const latestByThread = new Map<string, StoredRun>()
+    for (const run of this.runs.values()) if (!run.assignmentId) latestByThread.set(run.threadId, run)
+    for (const row of store.db.prepare("SELECT run_id,data FROM orchestration_requests WHERE status='pending' AND json_extract(data,'$.method')=?").all(codexAsyncUserInputRequest)) {
+      const run = this.runs.get(String(row.run_id))
+      const approval = JSON.parse(String(row.data)) as Approval
+      if (run && run.state === "completed" && latestByThread.get(run.threadId) === run && approval.questions?.length &&
+        store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(run.threadId)) {
+        this.approvals.set(approval.id, { ...approval, rpcId: approval.id, accountId: run.accountId })
+      } else if (run) {
+        store.orchestration.request(approval, "closed")
+      }
     }
     this.recovering = false
     for (const run of this.runs.values()) {
@@ -264,13 +374,18 @@ export class Runtime {
       try {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
+          if ((this.deviceQueue || request.computerId !== "local") && [...this.approvals.values()].some(item => item.threadId === queued.threadId)) throw new AdmissionBusyError("Waiting on Mac · approval")
+          if (this.deviceQueue?.owns(queued.id)) {
+            if (this.deviceQueue.needsResults(queued)) throw new AdmissionBusyError(resultsNeeded)
+            return this.deviceQueue.start(queued)
+          }
           const delegation = this.delegationBarrier(request.threadId, queued.afterRunId)
-          if (delegation === "waiting") return
+          if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work.")
           if (delegation === "held" && queued.state === "waiting") throw new Error("The preceding delegated work needs attention.")
           if (request.computerId !== "local") {
             const device = accountDevice(request.modelId.split("/")[0])
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
-            if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
+            if (this.devices!.connection(device.hostId).status !== "connected") throw new AdmissionBusyError("Waiting for the original computer to reconnect.")
           }
           const directory = this.followUpCheckout(request.threadId, request.computerId!, request.projectFolder)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
@@ -293,11 +408,62 @@ export class Runtime {
     const run = typeof caller === "string" ? this.contextCaller(caller) : caller
     return this.context.read(run.threadId, args, referencedChats(run), referencedScratchpads(run))
   }
+  /** Records media on the reply it was attached to. The same file again only updates its name and caption. */
+  attachMedia(runId: string, files: ReplyMedia[]) {
+    const run = this.runs.get(runId)
+    if (!run || run.state !== "running" || run.stopRequested) throw new Error("The requesting turn is no longer active")
+    const media = new Map([...run.turn.media ?? [], ...files].map(file => [file.hash, file]))
+    if (media.size > replyMediaLimit) throw new Error(`A reply can have up to ${replyMediaLimit} images and videos.`)
+    run.turn.media = [...media.values()]
+    this.persist(run)
+  }
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
+  private clearStream(run: StoredRun) {
+    clearTimeout(this.streamFlush.get(run)?.timer)
+    this.streamFlush.delete(run)
+  }
+
+  private flushStream(run: StoredRun) {
+    if (!this.streamFlush.has(run)) return
+    // The delta was already announced. Save a copy so SQLite's event ID
+    // doesn't replace the live cursor or trigger another push.
+    const save = () => this.store.orchestration.saveRun({ ...run }, { method: "stream.delta" })
+    if (this.store.db.isTransaction) {
+      // A snapshot inside an import may roll back. Keep the timer until an independent commit.
+      save()
+      return
+    }
+    this.store.transaction(save)
+    this.clearStream(run)
+  }
+
+  private stream(run: StoredRun) {
+    if (this.shuttingDown || run.stopRequested || run.state !== "running" || (this.cursor + 1) % CURSOR_STRIDE === 0) {
+      this.persist(run)
+      return
+    }
+    const pending = this.streamFlush.get(run)
+    if (!pending) {
+      const timer = setTimeout(() => {
+        // Nothing catches an error thrown here, so it would stop the hub. The text stays pending, and the
+        // next update or the end of the turn saves it again and reports a failure on this run.
+        try { this.flushStream(run) } catch (error) { console.error("Couldn’t save streamed text yet", error) }
+      }, 150)
+      this.streamFlush.set(run, { timer, deadline: performance.now() + 150 })
+    } else if (performance.now() >= pending.deadline) {
+      // A provider can deliver a burst without yielding to the timer.
+      this.flushStream(run)
+    }
+    run.sequence = ++this.cursor
+    this.touch()
+  }
+
   private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
+      this.cancelTurnDiff(run)
+      this.turnSnapshots.delete(run)
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
     }
@@ -307,21 +473,25 @@ export class Runtime {
       this.turnDiffs.delete(run)
       if (run.dispatched && !this.recovering) run.turn.finishedAt ??= Date.now()
     }
+    // This projection includes any outstanding text before requests, receipts and context are recorded.
+    const projection = { ...run }
     this.store.transaction(() => {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId, run.replacedNativeThreadId)
-      this.store.orchestration.saveRun(run, event)
+      this.store.orchestration.saveRun(projection, event)
       duringSave?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
       this.store.orchestration.syncRequests(run, pending)
       if (!this.runs.has(run.id)) {
-        this.store.orchestration.writeReceipt(run, this.runDigest(run.request))
+        this.store.orchestration.writeReceipt(projection, this.runDigest(run.request))
         this.followUps.dispatched(run)
       }
       if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
     })
+    this.clearStream(run)
+    run.sequence = this.cursor = projection.sequence * CURSOR_STRIDE
     if (!activeRun(run.state)) this.store.orchestration.releaseRunBody(run)
     this.touch()
   }
@@ -333,12 +503,18 @@ export class Runtime {
         pid: run.runtimePid!, directory, runId: run.id,
       })) : [])
   }
+  activeProcesses() {
+    return [...this.runs.values()].flatMap(run => activeRun(run.state) && run.runtimePid
+      ? [{ runId: run.id, pid: run.runtimePid, directory: run.executionDirectory ?? run.request.directory }] : [])
+  }
 
-  view(after = 0): HubRuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
-  })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  })), approvals: [...this.approvals.values()]
+    .sort((a, b) => Number(a.method === codexAsyncUserInputRequest) - Number(b.method === codexAsyncUserInputRequest))
+    .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -447,7 +623,7 @@ export class Runtime {
     try {
       const home = codexHome()
       detection.homeFound = Boolean(home)
-      if (home && !this.accountAtHome(home, this.accounts(true))) {
+      if (home && !this.suppressedDetection(`codex:${home}`) && !this.accountAtHome(home, this.accounts(true))) {
         const id = randomUUID()
         this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
@@ -477,7 +653,7 @@ export class Runtime {
       throw new Error("Choose an existing Codex home folder that the user running Helios can read and write")
     }
     if (this.accountAtHome(home, this.accounts(true).filter(account => account.id !== accountId))) {
-      throw new Error("This Codex home is already registered. Restore the existing connection if it was removed.")
+      throw new Error("This Codex home is already registered.")
     }
     return home
   }
@@ -488,20 +664,29 @@ export class Runtime {
     if (hostId && hostId !== "local") {
       if (!this.devices) throw new Error("Device-owned agents are unavailable")
       if (kind !== "codex") this.devices.requireCurrentCatalog(hostId)
+      if (kind === "claude" && this.devices.catalog().devices.find(device => device.hostId === hostId)?.runtimeUpdate !== "current") {
+        throw new Error("Update the Helios device runtime in Settings → Updates before adding a Claude Code (API key) account.")
+      }
       const created = await this.devices.call<{ id?: string }>(hostId, "/accounts", { name, kind, key, acp })
       return { id: created.id ? deviceAccount(hostId, created.id) : undefined }
     }
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
     if (kind !== "codex" && !isAcpKind(kind as ProviderKind)) throw new Error("Unknown coding agent")
-    if (kind === "claude") throw new Error("Sign in with Claude Code on this computer. Helios uses that login automatically.")
+    if (kind === "claude" && !key) throw new Error("Sign in with Claude Code on this computer, or enter an Anthropic API key to add a separate account.")
     const config = kind === "acp" ? customAcpConfig(acp) : undefined
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
     this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
-      if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-      if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+      if (home) {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${home}`)
+      }
+      if (kind !== "codex") {
+        this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+        if (kind === "cursor" && !key) this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run("cursor")
+      }
       if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
     })
     return { id }
@@ -529,7 +714,10 @@ export class Runtime {
       if (this.ownsNativeChats(id)) throw new Error(boundError)
       // Recheck after closing the process in case another connection registered this home.
       const checked = this.checkCodexHome(home, id)
-      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+      this.store.transaction(() => {
+        this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
+        this.store.db.prepare("DELETE FROM suppressed_detections WHERE key=?").run(`codex:${checked}`)
+      })
       return {}
     } finally { this.changingCodexHomes.delete(id) }
   }
@@ -651,6 +839,26 @@ export class Runtime {
     this.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(name.trim(), id)
     return { id, name: name.trim() }
   }
+  private detectionKey(account?: Pick<AccountView, "source" | "providerKind" | "home">) {
+    if (!account || account.source !== "detected") return undefined
+    const kind = account.providerKind ?? "codex"
+    return kind === "codex" ? `codex:${account.home}` : kind
+  }
+  private suppressedDetection(key: string) {
+    return Boolean(this.store.db.prepare("SELECT 1 FROM suppressed_detections WHERE key=?").get(key))
+  }
+  private deleteAccountRecord(id: string) {
+    const suppression = this.detectionKey(this.accounts(true).find(account => account.id === id))
+    let hadSecret = false
+    this.store.transaction(() => {
+      if (suppression) this.store.db.prepare("INSERT OR IGNORE INTO suppressed_detections VALUES (?)").run(suppression)
+      this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
+      this.store.db.prepare("DELETE FROM account_sources WHERE account_id=?").run(id)
+      hadSecret = this.agentSetup.deleteRows(id)
+      this.store.db.prepare("DELETE FROM accounts WHERE id=?").run(id)
+    })
+    if (hadSecret) this.agentSetup.removeSecret(id)
+  }
   async removeAccount(id: unknown) {
     if (typeof id === "string" && this.changingCodexHomes.has(id)) throw new Error("Wait for the Codex home update to finish")
     if (typeof id === "string" && this.logins.has(id)) throw new Error("Cancel sign-in before removing this account")
@@ -660,8 +868,7 @@ export class Runtime {
     if (this.agentSetup.signingIn(id) || this.cursorUsageAuth.active(id)) throw new Error("Finish the current sign-in before removing this account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
-    // Retain native bindings and credentials; removed accounts require explicit restoration.
-    this.store.db.prepare("INSERT OR IGNORE INTO removed_accounts VALUES (?)").run(id)
+    this.deleteAccountRecord(id)
     this.removing.add(id)
     const pending = this.processes.get(id)
     try { if (pending) await (await pending.catch(() => undefined))?.close() }
@@ -670,14 +877,6 @@ export class Runtime {
       this.removing.delete(id)
     }
     return { removed: true }
-  }
-  async restoreAccount(id: unknown) {
-    const remote = typeof id === "string" && accountDevice(id)
-    if (remote) return this.devices!.call(remote.hostId, "/accounts/restore", { id: remote.accountId })
-    if (typeof id === "string" && this.removing.has(id)) throw new Error("Account removal is still finishing. Try restoring it shortly.")
-    if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
-    this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
-    return { restored: true }
   }
   async writePullRequest(input: { modelId: string; evidence: string }) {
     if (typeof input.modelId !== "string" || typeof input.evidence !== "string" || !input.evidence.trim() || input.evidence.length > 70_000) throw new Error("Missing or invalid pull request writing context.")
@@ -776,7 +975,7 @@ export class Runtime {
       home: resolve(process.env.GEMINI_HOME || join(homedir(), ".gemini")) }
     let binary: string
     try { binary = acpBinary(native) } catch { return false }
-    if (this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
+    if (this.suppressedDetection("antigravity") || this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) return true
     const agent = new AcpAgent(native, binary, this.directory, acpEnvironment(native), () => {})
     try {
       await agent.open(this.directory, [])
@@ -794,6 +993,11 @@ export class Runtime {
     return true
   }
   private async claudeLogin(account: AcpAccount) {
+    if (account.source !== "detected") {
+      return account.keySaved
+        ? { authenticated: true, identity: "API key", subscription: false }
+        : { authenticated: false }
+    }
     const cli = await claudeCli()
     if (!cli) throw new Error("Install Claude Code on this computer and sign in with claude")
     return claudeCliLogin(cli, acpEnvironment(account))
@@ -803,7 +1007,7 @@ export class Runtime {
   }
   /** Registers the computer's signed-in Claude Code login. The CLI answers locally, without the adapter. */
   private async detectClaude() {
-    if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
+    if (this.suppressedDetection("claude") || this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
     let home: string
     try { home = realpathSync(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))) } catch { return }
     const native: AcpAccount = { id: "", name: "Local Claude Code", providerKind: "claude", source: "detected", home }
@@ -823,7 +1027,7 @@ export class Runtime {
    * single-use OAuth token, so Claude's result stays cached per account, adapter release and login until a probe fails. Other
    * agents reuse a successful probe for `ACP_DISCOVERY_TTL`, since each probe starts an agent process.
    */
-  private discoveries = new Map<string, { at: number; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
+  private discoveries = new Map<string, { at: number; pending: boolean; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
   async acpModelOptions(modelId: unknown): Promise<import("../src/shared/runner.ts").AcpModelOptions> {
     if (typeof modelId !== "string" || modelId.length > 4096) throw new Error("Select an ACP model")
     const separator = modelId.indexOf("/")
@@ -847,7 +1051,7 @@ export class Runtime {
     } finally { await agent.close() }
   }
 
-  private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
+  private async acpModels(account: AcpAccount, forceRefresh = false): Promise<Catalog["models"]> {
     try {
       let subscription = false
       if (account.providerKind === "claude") {
@@ -869,23 +1073,45 @@ export class Runtime {
             account.acpAuthMethods = authMethods
           }
           await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
-          if (account.providerKind === "acp") await agent.waitForCatalog()
           // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
           // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
           if (subscription) await agent.claudeUsage(8_000).catch(() => {})
+          await agent.waitForCatalog(1_500, account.providerKind !== "acp")
           return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
-      const key = JSON.stringify([account.id, binary, account.usageAccountKey])
+      // The CLI's version joins the key, so a CLI updated in place is probed again on the next catalog read.
+      const cli = env.CLAUDE_CODE_EXECUTABLE
+      const key = JSON.stringify([account.id, binary, cli, cli && claudeVersion(cli), account.usageAccountKey])
       let cached = this.discoveries.get(key)
-      if (cached && account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL) cached = undefined
+      const previous = cached
+      if (cached && !cached.pending && (forceRefresh || (account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL))) cached = undefined
       if (!cached) {
-        const entry = { at: Date.now(), result: discover() }
+        const entry = { at: Date.now(), pending: true, result: discover() }
+        entry.result = entry.result.then(value => {
+          entry.pending = false
+          return value
+        }, error => {
+          const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+          if (this.discoveries.get(key) === entry) {
+            if (previous && !authError) this.discoveries.set(key, previous)
+            else this.discoveries.delete(key)
+          }
+          throw error
+        })
         cached = entry
         this.discoveries.set(key, entry)
-        entry.result.catch(() => { if (this.discoveries.get(key) === entry) this.discoveries.delete(key) })
       }
-      const { models, capabilities, authMethods } = await cached.result
+      let resolved: Awaited<typeof cached.result>
+      try {
+        resolved = await cached.result
+      } catch (error) {
+        const authError = record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))
+        if (!previous || authError) throw error
+        account.error = String(error)
+        resolved = await previous.result
+      }
+      const { models, capabilities, authMethods } = resolved
       if (authMethods) account.acpAuthMethods = authMethods
       account.capabilities = capabilities
       account.identity ??= account.providerKind === "acp" ? "ACP connected" : "Signed in"
@@ -907,11 +1133,18 @@ export class Runtime {
       return []
     }
   }
-  async catalog(): Promise<Catalog> {
-    const remote = this.devices ? this.devices.catalogs() : Promise.resolve([])
+  async catalog(options?: { refresh?: boolean; accountId?: string; hostId?: string }): Promise<Catalog> {
+    const refresh = Boolean(options?.refresh)
+    const remoteTarget = options?.accountId ? accountDevice(options.accountId) : undefined
+    const remoteOptions = refresh
+      ? remoteTarget ? { refresh: true, hostId: remoteTarget.hostId, accountId: remoteTarget.accountId }
+        : options?.hostId === "local" ? undefined
+        : { refresh: true, hostId: options?.hostId }
+      : undefined
+    const remote = this.devices ? this.devices.catalogs(remoteOptions) : Promise.resolve([])
     const detection = await this.detect()
     detection.antigravity = await this.detectAntigravity()
-    if (!this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
+    if (!this.suppressedDetection("cursor") && !this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
       const cursor: AcpAccount = { id: "", name: "Local Cursor", providerKind: "cursor", source: "detected", home: this.directory }
       let installed = false
       try { acpBinary(cursor); installed = true } catch { /* Cursor is optional. */ }
@@ -919,12 +1152,15 @@ export class Runtime {
     }
     await this.detectClaude()
     const accounts = this.accounts()
-    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
+    const shouldRefreshLocal = (accountId: string) => refresh && !remoteTarget &&
+      (!options?.hostId || options.hostId === "local") && (!options?.accountId || options.accountId === accountId)
+    const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account, shouldRefreshLocal(account.id)) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
-      removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
+      // Keep the catalog field for CATALOG_VERSION compatibility.
+      removedAccounts: [] }
   }
   stopRegistryInstalls() { for (const operation of this.registryOperations.values()) operation.controller?.abort() }
   get signingIn() { return this.logins.size > 0 || [...this.registryOperations.values()].some(operation => operation.controller) || this.agentSetup.active() || this.cursorUsageAuth.active() }
@@ -1101,11 +1337,19 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)
     const projectId = thread ? String(thread.project_id) : this.store.registeredProjectId(input.projectId, input.projectDirectory)
     if (!projectId) throw new Error("Open a registered project before loading skills")
-    const plugins = this.projectSkills(projectId)
-    // Only Codex lists native skills. Plugin skills reach every agent through the context bridge.
+    const plugins = [...this.localProjectCommands(input, projectId), ...this.projectSkills(projectId)]
+    // Only Codex lists native skills. Plugin skills and project commands reach every agent through the hub.
     if (input.native === false) return plugins
     try { return [...await this.nativeSkills(input, projectId), ...plugins] }
     catch (error) { if (plugins.length) return plugins; throw error }
+  }
+  /** Project commands from `.helios/commands` in the chat's checkout on this computer. */
+  private localProjectCommands(input: { threadId: string; computerId?: string; projectFolder?: string }, projectId: string) {
+    if (input.computerId && input.computerId !== "local") return []
+    const own = this.delegatedWorkspace(input.threadId) ?? this.chatWorktree(input.threadId)
+    let checkout: string
+    try { checkout = own?.computerId === "local" && own.directory ? own.directory : this.store.projectFolder(projectId, "local", input.projectFolder) } catch { return [] }
+    return projectCommands(checkout).map(({ name, description }) => ({ name, description: `Project command · ${description}` }))
   }
   private async nativeSkills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }, projectId: string) {
     const projectFolder = (hostId: string) => this.store.projectFolder(projectId, hostId, input.projectFolder)
@@ -1123,11 +1367,14 @@ export class Runtime {
   async startInteractive(request: RunRequest & { worktree?: boolean }) {
     const { worktree, ...input } = request ?? {} as RunRequest
     if (worktree !== undefined && worktree !== true) throw new Error("Invalid worktree choice")
-    if (worktree) await this.prepareChatWorktree(input)
     const ids = input?.mentionedChatIds
     if (ids !== undefined && (!Array.isArray(ids) || ids.some(id => typeof id !== "string"))) throw new Error("Invalid chat mentions")
     const submitted = new Set(ids)
     const userReferences = submitted.size && typeof input.prompt === "string" ? mentionedChatIds(input.prompt).filter(id => submitted.has(id)) : []
+    if (worktree) {
+      await this.prepareChatWorktree({ ...input, mentionedChatIds: userReferences })
+      if (this.setup?.hasRequest(input.id, input.threadId)) return this.view()
+    }
     return this.start(input, { allowFolderSwitch: true, userReferences })
   }
 
@@ -1152,7 +1399,9 @@ export class Runtime {
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
+    if (!deviceChat && this.chatMoving(input.threadId)) throw new AdmissionBusyError("This chat is moving to another computer. Wait for the move to finish.")
     if (!continuationOf && !resumeOf && !deviceChat) {
+      if (this.transfers?.reserved(input.threadId)) throw new AdmissionBusyError("Wait for the device queue or add another follow-up.")
       const delegation = this.delegationBarrier(input.threadId)
       if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
       if (delegation === "held") throw new Error("Reconcile the uncertain delegated task before starting another turn.")
@@ -1216,7 +1465,10 @@ export class Runtime {
     const projectScope = deviceChat ? deviceChat.projectScope : delegated ? undefined : [this.store.hubId, String(thread.project_id)] as const
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
+    const isolated = delegated ?? worktree
+    if (isolated?.computerId === "local" && this.removedTree(isolated.directory)) throw new Error("Recreate this branch in Settings → Worktrees before continuing")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
+    if (isolated && this.setup?.lock(isolated.directory, isolated.computerId)) throw new Error("Finish worktree setup first")
     const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? worktree?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
@@ -1259,7 +1511,8 @@ export class Runtime {
     const previousRuns = currentRuns.filter(run => run.dispatched).reverse()
     const supersededParticipant = revisionStart >= 0 && chatRuns.some(run => run.participantId === input.participantId) &&
       !currentRuns.some(run => run.participantId === input.participantId)
-    const participantId = input.replacesTurnId || supersededParticipant ? undefined : input.participantId
+    const fresh = input.freshSession === true && allowFolderSwitch
+    const participantId = fresh || input.replacesTurnId || supersededParticipant ? undefined : input.participantId
     const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
       ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
     const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && participantId && input.computerId !== undefined
@@ -1269,7 +1522,7 @@ export class Runtime {
     const automaticBinding = codex && allowFolderSwitch && !delegated &&
       (!participantId || previousRuns.some(run => run.participantId === participantId))
     const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : participantId, input.modelId, candidate => {
-      if (input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
+      if (fresh || input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous && source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
         (source.source_directory && source.source_directory !== physicalDirectory))) return false
@@ -1297,6 +1550,7 @@ export class Runtime {
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.rememberRun(run)
+    if (!run.assignmentId) this.clearAsyncQuestions(run.threadId, "superseded")
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
       // The result was delivered, so verify once that the agent exited. The run stays flagged for Reconcile only if that check fails.
       if (run.acpOutcome && !run.runtimeHostId) void this.reconcile(run.id).catch(() => undefined) })
@@ -1315,7 +1569,12 @@ export class Runtime {
       remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget({ userText: run.request.prompt, attachments: run.request.attachments, usage }))
     if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
-    const evidence = this.delegationEvidence(run.id)
+    let evidence = this.delegationEvidence(run.id)
+    // A continuation stopped before dispatch never delivered its results, so the resumed run carries them.
+    for (let stopped = run.resumeInput && run; !evidence && stopped?.request.resumeOf;) {
+      stopped = this.runs.get(stopped.request.resumeOf)
+      if (stopped) evidence = this.delegationEvidence(stopped.id)
+    }
     if (evidence) {
       let origin = this.runs.get(run.turn.continuationOf ?? "")
       const steering: string[] = []
@@ -1328,10 +1587,20 @@ export class Runtime {
       if (steering.length) run.context.text += `\nUser steering for that request, in order (quoted): ${JSON.stringify(steering.join("\n").slice(-12_000))}`
       run.context.text += `\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
+    if (run.request.resumeOf && run.injectedContext === undefined) run.context.text += this.stoppedDelegations(run.request.resumeOf)
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
-    const plugins = [this.pluginContext(run), this.delegationContext(run)].filter(Boolean).join("\n")
+    const modelCaps = this.catalogModels.find(entry => entry.id === run.request.modelId)?.capabilities
+    const expectedAgentMode = run.agentMode ?? (isAcpKind(run.turn.providerKind)
+      ? (run.turn.providerKind === "acp" ? run.request.agentMode ?? modelCaps?.currentMode
+        : resolveAcpMode(run.turn.providerKind, modelCaps?.modes ?? [], run.request.permission, run.request.agentMode) ?? run.request.agentMode ?? modelCaps?.currentMode ?? "default")
+      : undefined)
+    const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
+      run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
+        projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
+      run.injectedContext === undefined && !this.context.delegatedParent(run.threadId) && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,
+        { computerId: run.hostId ?? run.runtimeHostId ?? "local", projectFolder: run.request.projectFolder, writesAllowed: projectWritesAllowed(run, expectedAgentMode) })].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
@@ -1361,8 +1630,59 @@ export class Runtime {
     }
     const account = this.accounts().find(account => account.id === run.accountId)
     if (!account) throw new Error("The selected account is unavailable")
+    // The owning computer takes one baseline for the prompt, before either provider starts.
+    if (!run.request.operation && (run.request.mode === "build" || isAcp(account))) {
+      const roots = run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]
+      if (!this.overlapsTurn(run, roots)) {
+        const before = await captureTurnStart(roots)
+        if (run.state !== "starting") return
+        if (before) this.turnSnapshots.set(run, before)
+      }
+    }
     if (!previous) run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
     return this.adapter(run.turn.providerKind).start({ run, member, account, importedNativeId })
+  }
+  private overlapsTurn(run: StoredRun, roots: string[]) {
+    for (const other of this.runs.values()) {
+      if (other === run || other.hostId !== run.hostId) continue
+      if (!activeRun(other.state) && (other.turn.startedAt ?? 0) < (run.turn.startedAt ?? 0)) continue
+      if (roots.some(root => runOverlaps(other, root))) return true
+    }
+    return false
+  }
+  private async turnFiles(run: StoredRun, final: boolean) {
+    const save = final ? (bytes: Buffer) => ({ runId: run.id, hash: this.store.putArtifact(bytes) }) : undefined
+    const latest = this.turnDiffs.get(run)
+    const reported = latest && (!run.nativeTurnId || latest.turnId === run.nativeTurnId) ? codexTurnFiles(latest.diff, save) : undefined
+    const before = this.turnSnapshots.get(run)
+    if (!before) return reported
+    const roots = before.map(snapshot => snapshot.directory)
+    if (this.overlapsTurn(run, roots)) return reported
+    const changes = await captureTurnFiles(before, reported, save)
+    if (!changes || this.overlapsTurn(run, roots)) return reported
+    return changes.length || reported ? changes : undefined
+  }
+  private cancelTurnDiff(run: StoredRun) {
+    clearTimeout(this.turnDiffTimers.get(run))
+    this.turnDiffTimers.delete(run)
+  }
+  private scheduleTurnDiff(run: StoredRun, item?: NativeItem) {
+    if (run.state !== "running" || run.stopRequested) return
+    if (item) {
+      if (!this.turnSnapshots.has(run)) return
+      const kind = nativeToolAction(item)?.kind
+      if (!item.editedPaths?.length && kind !== "edit" && kind !== "move" && kind !== "delete" && kind !== "execute") return
+    }
+    this.cancelTurnDiff(run)
+    const timer = setTimeout(async () => {
+      const files = await this.turnFiles(run, false)
+      // A later edit or completion supersedes this read even if Git was still running.
+      if (this.turnDiffTimers.get(run) !== timer || run.state !== "running") return
+      if (JSON.stringify(files) === JSON.stringify(run.turn.fileChanges)) return
+      run.turn.fileChanges = files
+      this.persist(run)
+    }, 300)
+    this.turnDiffTimers.set(run, timer)
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
@@ -1386,7 +1706,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_delegation_discard: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_attach: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -1395,9 +1715,12 @@ export class Runtime {
     const reviewer = autoReview ? "auto_review" : "user"
     if (reviewer === "auto_review" && !modern) throw new Error("This Codex runtime does not support Auto-review")
     const roots = run.workspaceRoots ?? [directory]
+    const environment = await this.environment?.values(directory) ?? {}
+    if (run.state !== "starting") return
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { ...(modern && { runtimeWorkspaceRoots: roots }), config: {
       ...(!full && !plan && { "sandbox_workspace_write.writable_roots": roots }), "mcp_servers.helios_context": contextServer,
+      ...Object.fromEntries(Object.entries(environment).map(([name, value]) => [`shell_environment_policy.set.${name}`, value])),
       ...(modern && { "features.request_permissions_tool": !plan && approvalPolicy === "on-request" }),
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
@@ -1449,8 +1772,10 @@ export class Runtime {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
+    const environment = await this.environment?.values(cwd)
+    if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const additionalDirectories = (run.workspaceRoots ?? []).filter(root => root !== cwd)
-    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message), additionalDirectories)
+    const agent = new AcpAgent(account, binary, cwd, { ...env, ...environment }, message => this.receiveAcp(run, agent, message), additionalDirectories)
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
     this.previewRuns.add(run)
@@ -1458,12 +1783,6 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
-    const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
-      .filter((root, index, roots) => roots.indexOf(root) === index)
-    let before: NonNullable<Awaited<ReturnType<typeof captureAcpTurnStart>>>[] | undefined
-    const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
-      runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const priorSession = run.nativeThreadId
       const sessionId = await agent.open(cwd, [mcp], priorSession, this.agentSetup.authMethod(account)).catch(error => {
@@ -1494,8 +1813,10 @@ export class Runtime {
       run.turn.reasoningEffort = account.providerKind === "acp" ? agent.reasoningOptions.defaultReasoningEffort
         : run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       const input = run.resumeInput ?? run.request
-      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
-      if (account.providerKind === "acp" && commandName && agent.commands === undefined) await agent.waitForCatalog()
+      const trimmedPrompt = input.prompt.trimStart()
+      const command = !input.attachments?.length || !trimmedPrompt.startsWith("/$") ? leadingSlashCommand(trimmedPrompt) : undefined
+      const commandName = command?.name
+      if (commandName && agent.commands === undefined) await agent.waitForCatalog(1_500, true)
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.turn.commands = agent.commands
       const advertised = agent.commands ?? (commandName && !run.assignmentId
@@ -1503,7 +1824,7 @@ export class Runtime {
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && !run.request.delegated && !modelCommandCalls(input.prompt) && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
@@ -1513,35 +1834,20 @@ export class Runtime {
       const omittedPadImages = !nativeCommand && !agent.capabilities.images && run.scratchpadImages?.length
         ? `[Note: ${run.scratchpadImages.length} scratchpad image(s) omitted because this agent does not accept image inputs.]` : ""
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
-      const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
+      const prompt = nativeCommand ? [{ type: "text", text: command!.text }] : [
         { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
-      if (!captureRoots.some(overlapping)) {
-        const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
-        // Partial coverage would hide edits from uncovered folders, so fall back to the provider's edit receipts.
-        if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
-      }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.turn.commands = agent.commands
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)
-      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !captureRoots.some(overlapping)) {
-        const snapshots = before
-        const results = await Promise.all(captureRoots.map((root, index) =>
-          captureAcpTurnFiles(root, snapshots[index], bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))))
-        if (!run.stopRequested && run.state === "running" && !captureRoots.some(overlapping) && results.every(files => files !== undefined)) {
-          const captured = new Set<string>()
-          const changes = results.flatMap((files, index) => files.flatMap(file => {
-            const absolute = join(captureRoots[index], file.path)
-            if (captured.has(absolute)) return []
-            captured.add(absolute)
-            return [index === 0 ? file : { ...file, path: absolute }]
-          }))
-          if (changes.length) run.turn.fileChanges = changes
-        }
-      }
+      this.flushStream(run)
+      this.cancelTurnDiff(run)
+      const files = stopReason !== "cancelled" && stopReason !== "refusal" ? await this.turnFiles(run, true) : undefined
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
       if (run.state === "running") {
+        run.turn.fileChanges = run.stopRequested ? undefined : files
         if (!nativeCommand) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
         run.acpOutcome = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
         this.persist(run)
@@ -1593,7 +1899,9 @@ export class Runtime {
       if (reason !== "end_turn" || run.turn.providerKind !== "cursor" || stopping()) return reason
       const plan = this.store.orchestration.lastRequest(run.id, cursorPlanRequest, "answered")
       if (plan?.decision !== "accept" || plan.id === run.turn.implementationPlanId) return reason
-      const mode = await agent.setMode("agent", true)
+      const agentMode = cursorAgentMode(agent.capabilities.modes)
+      if (!agentMode) throw new Error("Cursor did not advertise Agent mode to implement the approved plan")
+      const mode = await agent.setMode(agentMode, true)
       if (stopping()) return "cancelled"
       run.agentMode = mode
       run.turn.implementationPlanId = plan.id
@@ -1619,10 +1927,15 @@ export class Runtime {
       if (this.recordNativeTitle(run, update.title)) this.persist(run)
       return
     }
-    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") run.contextUsage = { usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") {
+      run.contextUsage = { updatedAt: Date.now(), usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
+      this.persist(run)
+      return
+    }
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
+      this.flushStream(run)
       if (this.stoppingAcp.has(run.id)) { agent.rpc.reject(message.id); return }
       const pending = acpApproval(message, kind)
       if (!pending) { agent.rpc.reject(message.id); return }
@@ -1651,14 +1964,26 @@ export class Runtime {
     const item = cursor && message.method === "cursor/update_todos"
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
       : acpItem(message, run.items, kind)
+    const chunk = message.method === "session/update" && (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk")
+    const commandsChanged = !isDeepStrictEqual(run.turn.commands, agent.commands)
     if (item) {
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
-      if (index < 0) run.items.push(item)
-      else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      const next = index < 0 ? item : { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      if (!commandsChanged && isDeepStrictEqual(run.items[index], next)) return
+      if (!chunk) this.flushStream(run)
+      if (index < 0) run.items.push(next)
+      else run.items[index] = next
+      if (item.status === "completed") this.scheduleTurnDiff(run, item)
       run.turn.parts = itemParts(run.items)
     }
-    if (!item && run.turn.commands === agent.commands) return
+    if (!commandsChanged) {
+      if (!item) return
+      if (chunk) {
+        this.stream(run)
+        return
+      }
+    }
     run.turn.commands = agent.commands
     this.persist(run)
   }
@@ -1677,9 +2002,9 @@ export class Runtime {
       this.persist(run)
     }
   }
-  private clearApprovals(runId: string) {
+  private clearApprovals(runId: string, keepAsyncQuestions = false) {
     const run = this.runs.get(runId)
-    for (const [id, approval] of this.approvals) if (approval.runId === runId) {
+    for (const [id, approval] of this.approvals) if (approval.runId === runId && (!keepAsyncQuestions || approval.method !== codexAsyncUserInputRequest)) {
       this.approvals.delete(id)
       if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") {
         if (!activeRun(run.state) && !run.items.length) run.items = this.store.orchestration.nativeItems(run.id)
@@ -1687,10 +2012,50 @@ export class Runtime {
       }
     }
   }
+  private recordAsyncQuestions(run: StoredRun, item: NativeItem) {
+    if (run.assignmentId || item.type !== "agentMessage") return
+    const questions = codexAsyncQuestions(item.questions)
+    if (!questions) return
+    const id = `async:${run.id}:${item.id}`
+    if (this.approvals.has(id) || this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) return
+    for (const [existingId, existing] of this.approvals) {
+      if (existing.runId === run.id && existing.method === codexAsyncUserInputRequest) this.approvals.delete(existingId)
+    }
+    this.approvals.set(id, {
+      id, rpcId: item.id, accountId: run.accountId, runId: run.id, threadId: run.threadId,
+      participantId: run.participantId, participantName: run.participantName,
+      method: codexAsyncUserInputRequest,
+      details: JSON.stringify({ itemId: item.id, delivery: item.delivery ?? "async", questions: item.questions }, null, 2),
+      questions,
+    })
+  }
+  private settleAsyncQuestion(run: StoredRun, id: string, decision: string) {
+    const removed = this.approvals.delete(id)
+    if (!removed && !this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='pending'").get(id)) return
+    if (activeRun(run.state)) {
+      this.persist(run, { method: "approval/answered" }, { id, decision })
+      return
+    }
+    this.store.transaction(() => {
+      this.store.orchestration.recordDecision(run, id, decision)
+      const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
+        .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
+      this.store.orchestration.syncRequests(run, pending)
+    })
+    this.touch()
+  }
+  private clearAsyncQuestions(threadId: string, decision: string, runId?: string) {
+    for (const [id, approval] of [...this.approvals]) {
+      if (approval.method !== codexAsyncUserInputRequest || approval.threadId !== threadId || (runId && approval.runId !== runId)) continue
+      const run = this.runs.get(approval.runId)
+      if (run) this.settleAsyncQuestion(run, id, decision)
+      else this.approvals.delete(id)
+    }
+  }
   /** Keeps the title the agent gave the chat's original native session; delegated and later sessions don't rename it. */
   private recordNativeTitle(run: StoredRun, title: unknown) {
     const text = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 120) : ""
-    if (!text || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
+    if (!text || isHeliosContextTitle(text) || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
     // A delegated chat keeps its request title: its first native prompt opens with Helios context, which agents may title instead.
     if (this.context.delegatedParent(run.threadId)) return false
     const runs = this.recordedRuns(run.threadId).filter(other => !other.assignmentId)
@@ -1699,7 +2064,7 @@ export class Runtime {
     run.turn.nativeTitle = text
     return true
   }
-  private receive(accountId: string, frame: Frame) {
+  private async receive(accountId: string, frame: Frame) {
     if (frame.method === "account/login/completed") {
       const login = this.logins.get(accountId)
       if (login && frame.params?.loginId === login.loginId) login.ended = true
@@ -1717,19 +2082,16 @@ export class Runtime {
     if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
       const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
-      if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+      if (typeof used === "number") {
+        run.contextUsage = { updatedAt: Date.now(), usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+        this.persist(run)
+      }
       return
     }
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
-        clearTimeout(this.turnDiffTimers.get(run))
-        this.turnDiffTimers.set(run, setTimeout(() => {
-          const latest = this.turnDiffs.get(run)
-          if (!latest || !activeRun(run.state) || (run.nativeTurnId && run.nativeTurnId !== latest.turnId)) return
-          const files = codexTurnFiles(latest.diff)
-          if (files) { run.turn.fileChanges = files; this.persist(run) }
-        }, 300))
+        this.scheduleTurnDiff(run)
       }
       return
     }
@@ -1744,6 +2106,7 @@ export class Runtime {
     }
     if (frame.id !== undefined && frame.method) {
       if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
+      this.flushStream(run)
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
       if (frame.method === "item/commandExecution/requestApproval") {
         approval.options = commandApprovalChoices(p).map(({ id, label }) => ({ id, label }))
@@ -1764,48 +2127,68 @@ export class Runtime {
       recordApprovalActivity(run, approval, "requested")
       this.persist(run, { approval }); return
     }
+    const previousTurnId = run.nativeTurnId
+    let delta = false
+    let changed = false
     if (!run.goalStatus && typeof p.turnId === "string") run.nativeTurnId = p.turnId
     if (frame.method === "turn/started" && typeof (p.turn as { id?: string } | undefined)?.id === "string") {
       run.nativeTurnId = (p.turn as { id: string }).id
-      if (run.goalStatus) run.goalTurnActive = true
+      if (run.goalStatus && !run.goalTurnActive) { run.goalTurnActive = true; changed = true }
     } else if (run.goalStatus && (frame.method === "thread/goal/updated" || frame.method === "thread/goal/cleared")) {
       const status = frame.method === "thread/goal/cleared" ? "paused" : (p.goal as { status?: string } | undefined)?.status
-      if (status) run.goalStatus = status
-      if (!run.goalTurnActive) this.finishGoal(run)
+      if (status && status !== run.goalStatus) { run.goalStatus = status; changed = true }
+      if (!run.goalTurnActive) {
+        this.finishGoal(run)
+        changed ||= !activeRun(run.state)
+      }
     } else if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       let item = run.items.find(i => i.id === p.itemId)
-      if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
+      if (!item) { item = { id: p.itemId, type: "agentMessage" }; run.items.push(item) }
+      delta = item.text === undefined || p.delta.length > 0
       item.text = (item.text ?? "") + p.delta
     } else if (frame.method === "item/reasoning/summaryTextDelta" && typeof p.itemId === "string" && typeof p.delta === "string" && Number.isSafeInteger(p.summaryIndex) && Number(p.summaryIndex) >= 0 && Number(p.summaryIndex) < 1000) {
       let item = run.items.find(i => i.id === p.itemId)
       if (!item) { item = { id: p.itemId, type: "reasoning", summary: [] }; run.items.push(item) }
       item.summary ??= []
       const index = Number(p.summaryIndex)
+      delta = item.summary[index] === undefined || p.delta.length > 0
       item.summary[index] = (item.summary[index] ?? "") + p.delta
     } else if (frame.method === "item/commandExecution/outputDelta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       const item = run.items.find(i => i.id === p.itemId)
-      if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
+      if (item) {
+        delta = item.aggregatedOutput == null || p.delta.length > 0
+        item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
+      }
     } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
       const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
       // The turn already records the user prompt and artifact references.
-      if (item.type === "userMessage") return
+      if (item.type === "userMessage") {
+        if (run.nativeTurnId !== previousTurnId) this.persist(run, frame)
+        return
+      }
       const index = run.items.findIndex(i => i.id === item.id)
-      if (index < 0) run.items.push(item)
-      else {
-        const previous = run.items[index]
-        item.aggregatedOutput ??= previous.aggregatedOutput
+      const previous = run.items[index]
+      if (previous) {
+        if (item.aggregatedOutput !== undefined || previous.aggregatedOutput !== undefined) item.aggregatedOutput ??= previous.aggregatedOutput
         if (!item.commandActions?.length && previous.commandActions?.length) item.commandActions = previous.commandActions
         if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
-        run.items[index] = { ...previous, ...item }
       }
+      const next = previous ? { ...previous, ...item } : item
+      if (!isDeepStrictEqual(previous, next)) {
+        this.flushStream(run)
+        if (index < 0) run.items.push(next)
+        else run.items[index] = next
+        changed = true
+        this.recordAsyncQuestions(run, item)
+      }
+      if (frame.method === "item/completed") this.scheduleTurnDiff(run, item)
     } else if (frame.method === "turn/completed") {
+      changed = true
+      this.flushStream(run)
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
-      const latest = this.turnDiffs.get(run)
-      clearTimeout(this.turnDiffTimers.get(run))
-      if (turn.status !== "completed" && !limit) delete run.turn.fileChanges
-      if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+      this.cancelTurnDiff(run)
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1815,15 +2198,22 @@ export class Runtime {
         }
         this.finishGoal(run)
       } else {
+        const files = turn.status === "completed" || limit ? await this.turnFiles(run, true) : undefined
+        if (!activeRun(run.state) || run.nativeTurnId !== turn.id) return
+        run.turn.fileChanges = files
         run.state = turn.status === "completed" || limit ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
         if (run.state === "interrupted") run.turn.stopped = true
       }
       if (limit && !run.goalStatus) this.endWithNotice(run, limit)
       else if (turn.error) run.turn.error = turn.error.message
-      this.clearApprovals(run.id)
+      this.clearApprovals(run.id, turn.status === "completed")
     }
+    // Unhandled notifications (including plan deltas and moderation metadata)
+    // can still be the first frame to identify the native turn.
+    if (!changed && !delta && run.nativeTurnId === previousTurnId) return
     run.turn.parts = itemParts(run.items)
-    this.persist(run, frame)
+    if (delta && run.nativeTurnId === previousTurnId) this.stream(run)
+    else this.persist(run, frame)
   }
   private finishGoal(run: StoredRun) {
     if (run.goalStatus === "complete") run.state = "completed"
@@ -1836,7 +2226,9 @@ export class Runtime {
   async answer(input: ApprovalAnswer) {
     const approval = this.approvals.get(input.id)
     const run = approval && this.runs.get(approval.runId)
-    if (!approval || !run || run.state !== "running" || run.stopRequested) throw new Error("This approval is no longer pending")
+    const asyncCodex = approval?.method === codexAsyncUserInputRequest
+    if (!approval || !run || (!asyncCodex && (run.state !== "running" || run.stopRequested))) throw new Error("This approval is no longer pending")
+    this.flushStream(run)
     if (approval.method === "helios/projectCommand") {
       const decision = input.decision
       if (decision !== "accept" && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
@@ -1847,7 +2239,7 @@ export class Runtime {
     }
     let response: unknown
     if (approval.questions) {
-      if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
+      if (!((approval.providerKind || asyncCodex) && input.decision === "cancel")) for (const q of approval.questions) {
         const answers = input.answers?.[q.id]?.answers
         if (!Array.isArray(answers) || !answers.length || !answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
         if (q.options?.some(option => option.id !== undefined)) {
@@ -1856,6 +2248,30 @@ export class Runtime {
           const customAllowed = q.allowsOther ? custom.length <= 1 && custom.every(a => a.trim().length > 0) : custom.length === 0
           if ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || !customAllowed) throw new Error("Select the offered answers")
         }
+      }
+      if (asyncCodex) {
+        if (input.decision === "cancel") {
+          this.settleAsyncQuestion(run, approval.id, "cancel")
+          return this.view()
+        }
+        const prompt = formatAsyncUserInputAnswers(approval.questions, input.answers!)
+        if (prompt.length > 100_000) throw new Error("Shorten your answers before sending")
+        if (run.state === "running" && !run.stopRequested && run.nativeTurnId) {
+          try {
+            await this.steer({ id: randomUUID(), runId: run.id, prompt })
+            this.settleAsyncQuestion(run, approval.id, "answered")
+            return this.view()
+          } catch (error) {
+            if (activeRun(run.state)) throw error
+          }
+        }
+        if (run.state !== "completed") throw new Error("This question is no longer pending")
+        this.start({
+          ...run.request, id: randomUUID(), participantId: run.participantId ?? run.request.participantId, prompt,
+          attachments: undefined, operation: undefined, replacesTurnId: undefined, resumeOf: undefined, mentionedChatIds: undefined,
+        })
+        this.settleAsyncQuestion(run, approval.id, "answered")
+        return this.view()
       }
       response = { answers: input.answers }
     } else if (approval.method === "item/commandExecution/requestApproval") {
@@ -1900,6 +2316,7 @@ export class Runtime {
     if (input?.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
+    if (modelCommandCalls(input.prompt)) throw new Error("Queue this message so its delegation commands run in their own turn")
     const run = this.runs.get(input.runId)
     const existing = run?.turn.steers?.find(steer => steer.id === input.id)
     if (run && existing) {
@@ -1919,6 +2336,7 @@ export class Runtime {
     if (run.runtimeHostId && input.attachments?.length) this.devices!.requireCurrentCatalog(run.runtimeHostId)
     // Resolve attachments before recording the steer, so an unsupported image is rejected rather than left uncertain.
     const media = run.runtimeHostId ? [] : attachmentInputs(this.store, input.attachments, providerSteer ? "codex" : "acp", providerSteer ? true : agent?.capabilities.images === true)
+    this.flushStream(run)
     const steer: RunSteer = { id: input.id, prompt: input.prompt, attachments: input.attachments?.length ? input.attachments : undefined, state: "sending", position: steerPosition(run.turn.parts) }
     const references = mentionedChatIds(input.prompt)
     const padRefs = mentionedScratchpadIds(input.prompt)
@@ -1950,6 +2368,7 @@ export class Runtime {
         if ((consumeQueued || references.length || padRefs.length || input.attachments?.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
         throw error
       }
+      this.clearAsyncQuestions(run.threadId, "superseded", run.id)
       return this.view()
     }
     const prompt = [
@@ -1961,6 +2380,7 @@ export class Runtime {
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
+    this.clearAsyncQuestions(run.threadId, "superseded", run.id)
     return this.view()
   }
   private followUpCheckout(threadId: string, computerId: string, projectFolder?: string) {
@@ -1984,6 +2404,7 @@ export class Runtime {
       typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
     const run = this.runs.get(input.runId)
     if (!run || run.assignmentId || !run.participantId) throw new Error("Select a chat turn to queue a follow-up")
+    if (this.chatMoving(run.threadId)) throw new Error("This chat is moving to another computer. Send your message after the move finishes.")
     const settings = input.settings
     if (settings === undefined) this.followUps.add(input.id, input.prompt, run, undefined, input.attachments)
     else {
@@ -1998,16 +2419,23 @@ export class Runtime {
         checkout: this.followUpCheckout(run.threadId, computerId, projectFolder),
       }, input.attachments)
     }
+    this.clearAsyncQuestions(run.threadId, "superseded")
+    if (this.transfers && run.runtimeHostId) {
+      const rows = this.followUps.rows()
+      const row = rows.find(item => item.id === input.id)
+      if (row) this.transfers.route(row, rows)
+    }
     return this.view()
   }
-  changeFollowUp(input: QueuedRunAction) {
+  async changeFollowUp(input: QueuedRunAction) {
     if (!input || typeof input.id !== "string" || !["resume", "discard", "edit", "steer"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
+    await this.transfers?.takeBack(input.id)
     if (input.action === "steer") {
       const queued = this.followUps.prepareSteer(input.id, this.runs.get(input.runId))
       if (!queued) return this.view()
       return this.steer({ id: input.id, runId: input.runId, prompt: queued.prompt, attachments: queued.attachments }, queued.consume)
     }
-    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
     this.followUps.change(input)
     return this.view()
   }
@@ -2015,6 +2443,7 @@ export class Runtime {
   async stop(threadId: string, runId?: string) {
     const run = this.runsByThread.get(threadId)?.find(r => (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
+    this.flushStream(run)
     if (!run.assignmentId) this.holdFollowUps(run.threadId)
     if (run.acpOutcome && run.state === "running") return this.view()
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
@@ -2075,8 +2504,20 @@ export class Runtime {
     run.turn.stopped = undefined
     return true
   }
-  deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
+  deviceHosts() {
+    const hosts = this.transfers?.hosts() ?? new Set<string>()
+    for (const run of this.runs.values()) if (run.runtimeHostId && run.dispatched && activeRun(run.state)) hosts.add(run.runtimeHostId)
+    return hosts
+  }
+  /** The newest device cursor that still replays every run this hub believes is unfinished there, even if the device settled it earlier. */
+  deviceCursor(hostId: string, after: number) {
+    for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
+      after = Math.min(after, Math.max(0, (run.deviceSequence ?? 0) - 1))
+    }
+    return after
+  }
   deviceUnavailable(hostId: string, error: unknown) {
+    this.transfers?.unavailable(hostId)
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
       if (run.state === "uncertain" && run.turn.error === message) continue
@@ -2084,29 +2525,37 @@ export class Runtime {
     }
   }
   acceptDevice(hostId: string, update: HubRuntimeView) {
+    const received = this.transfers?.accept(hostId, update)
     const affected = new Set<string>()
     const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
       staleApprovals.add(id)
-      affected.add(approval.runId)
     }
     for (const approval of update.approvals) {
-      const run = this.runs.get(approval.runId)
+      const run = this.runs.get(approval.runId) ?? received?.get(approval.runId)
       if (run?.runtimeHostId !== hostId) continue
       const id = `${hostId}:${approval.id}`
       if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
       staleApprovals.delete(id)
-      this.approvals.set(id, { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName })
+      const next = { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName }
+      if (isDeepStrictEqual(this.approvals.get(id), next)) continue
+      this.approvals.set(id, next)
       affected.add(run.id)
     }
-    for (const id of staleApprovals) this.approvals.delete(id)
+    for (const id of staleApprovals) {
+      affected.add(this.approvals.get(id)!.runId)
+      this.approvals.delete(id)
+    }
     for (const incoming of update.runs) {
-      const run = this.runs.get(incoming.id)
+      const run = this.runs.get(incoming.id) ?? received?.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
+      // A reconnect can repeat a device cursor after the coordinator marked the run uncertain.
+      const previous = incoming.sequence === run.deviceSequence ? { ...run, context: run.context && { ...run.context } } : undefined
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) {
         if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
         run.replacedNativeThreadId = run.nativeThreadId
       }
+      run.contextUsage = incoming.contextUsage
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
       // Older device views only include the top-level model after dispatch.
@@ -2120,11 +2569,21 @@ export class Runtime {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
       const nativeTitle = run.turn.nativeTitle
-      run.turn = { ...incoming.turn, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, media: run.turn.media, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
       this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
+      if (previous) {
+        run.turn.runState = run.state
+        run.turn.contextStatus = run.contextStatus
+        if (!activeRun(run.state)) run.turn.finishedAt ??= previous.turn.finishedAt
+        if (sameRecord(previous.turn, run.turn) && sameRecord(previous, { ...run, turn: previous.turn })) {
+          run.turn = previous.turn
+          continue
+        }
+      }
       this.persist(run)
+      if (received?.has(run.id)) this.rememberRun(run)
       affected.delete(run.id)
     }
     for (const id of affected) {
@@ -2138,6 +2597,7 @@ export class Runtime {
   }
   async close() {
     this.shuttingDown = true
+    this.store.orchestration.flushStreams()
     clearInterval(this.queueTimer)
     for (const id of this.logins.keys()) this.clearLogin(id)
     this.agentSetup.close()

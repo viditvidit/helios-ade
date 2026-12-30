@@ -1,5 +1,6 @@
-import { gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubPulse, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
+import { gitHubImageSource, gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubImage, type GitHubPulse, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
 import { GitHubError, githubConnection, githubRemotes, type GitHubConnection } from "./githubTransport.ts"
+import { deleteMergedBranch, pullStatus } from "./githubPull.ts"
 
 type User = { login?: string }
 type RemoteItem = {
@@ -70,22 +71,28 @@ const entry = (row: RemoteComment, kind: GitHubActivity["kind"]): GitHubActivity
   diffHunk: kind === "inline" && row.diff_hunk && row.diff_hunk.length <= 120_000 ? row.diff_hunk : undefined,
 })
 
-type ReactionNodes = { nodes: ({ id: string; reactionGroups?: { content: string; viewerHasReacted: boolean; reactors: { totalCount: number } }[] } | null)[] }
+type ReactionNodes = { nodes: ({ id: string; viewerCanUpdate?: boolean; viewerCanDelete?: boolean; reactionGroups?: { content: string; viewerHasReacted: boolean; reactors: { totalCount: number } }[] } | null)[] }
 type ReviewThreads = { repository: { pullRequest: { reviewThreads: { nodes: {
   id: string; isResolved: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; comments: { nodes: { databaseId: number | null }[] }
 }[] } } | null } | null }
 
-// Reactions and thread resolution are only in GraphQL. A failed lookup leaves those controls out rather than blocking the read.
+// Reactions, edit and delete permission, and thread resolution are only in GraphQL. A failed lookup leaves those controls out rather than blocking the read.
 async function reactions(connection: GitHubConnection, ids: string[]) {
   const groups = new Map<string, GitHubReactionGroup[]>()
+  const editable = new Set<string>()
+  const deletable = new Set<string>()
   for (let start = 0; start < ids.length; start += 100) {
-    const result = await connection.graph<ReactionNodes>(`query Reactions($ids: [ID!]!) { nodes(ids: $ids) { ... on Reactable {
-      id reactionGroups { content viewerHasReacted reactors { totalCount } } } } }`, { ids: ids.slice(start, start + 100) })
-    for (const node of result.nodes) if (node?.reactionGroups) groups.set(node.id, node.reactionGroups
-      .filter(group => group.content in gitHubReactions && (group.reactors.totalCount > 0 || group.viewerHasReacted))
-      .map(group => ({ content: group.content as GitHubReactionGroup["content"], count: group.reactors.totalCount, viewer: group.viewerHasReacted })))
+    const result = await connection.graph<ReactionNodes>(`query Reactions($ids: [ID!]!) { nodes(ids: $ids) { id
+      ... on Updatable { viewerCanUpdate } ... on Deletable { viewerCanDelete } ... on Reactable { reactionGroups { content viewerHasReacted reactors { totalCount } } } } }`, { ids: ids.slice(start, start + 100) })
+    for (const node of result.nodes) {
+      if (node?.viewerCanUpdate) editable.add(node.id)
+      if (node?.viewerCanDelete) deletable.add(node.id)
+      if (node?.reactionGroups) groups.set(node.id, node.reactionGroups
+        .filter(group => group.content in gitHubReactions && (group.reactors.totalCount > 0 || group.viewerHasReacted))
+        .map(group => ({ content: group.content as GitHubReactionGroup["content"], count: group.reactors.totalCount, viewer: group.viewerHasReacted })))
+    }
   }
-  return groups
+  return { groups, editable, deletable }
 }
 
 type CommitStats = { repository: { pullRequest: { commits: { nodes: { commit: { oid: string; additions: number; deletions: number } }[] } } | null } | null }
@@ -116,7 +123,7 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
   const issue = await connection.get<RemoteItem>(issuePath)
   const isPull = Boolean(issue.pull_request)
   const pullPath = `/repos/${repo}/pulls/${number}`
-  const [pull, comments, reviews, inline, resolution, commits, stats, timeline] = await Promise.all([
+  const [pull, comments, reviews, inline, resolution, commits, stats, timeline, status] = await Promise.all([
     isPull ? connection.get<RemoteItem>(pullPath) : undefined,
     recent<RemoteComment>(connection, `${issuePath}/comments`),
     isPull ? recent<RemoteComment>(connection, `${pullPath}/reviews`) : [],
@@ -126,12 +133,17 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
     isPull ? recent<RemoteCommit>(connection, `${pullPath}/commits`).catch(() => []) : [],
     isPull ? commitStats(connection, repo, number).catch(() => undefined) : undefined,
     recent<RemoteEvent>(connection, `${issuePath}/timeline`).catch(() => []),
+    // Merge controls are left out when this read fails, as reactions are.
+    isPull && issue.state === "open" ? pullStatus(connection, repo, number).catch(() => undefined) : undefined,
   ])
   const source = pull ?? issue
   const visibleReviews = reviews.filter(row => row.state !== "PENDING" && (row.body || row.state !== "COMMENTED"))
   const ids = [source, ...comments, ...visibleReviews, ...inline].flatMap(row => row.node_id ? [row.node_id] : [])
-  const groups = await reactions(connection, ids).catch(() => undefined)
-  const withReactions = (activity: GitHubActivity) => ({ ...activity, reactions: activity.nodeId && groups ? groups.get(activity.nodeId) ?? [] : undefined })
+  const details = await reactions(connection, ids).catch(() => undefined)
+  const groups = details?.groups
+  const canEdit = (id?: string) => Boolean(id && details?.editable.has(id))
+  const withReactions = (activity: GitHubActivity) => ({ ...activity, reactions: activity.nodeId && groups ? groups.get(activity.nodeId) ?? [] : undefined, canEdit: canEdit(activity.nodeId),
+    canDelete: Boolean(activity.nodeId && details?.deletable.has(activity.nodeId)) })
   // Replies to a review comment share one thread beneath the comment that opened it.
   const threads = new Map<number, GitHubActivity>()
   const replies: RemoteComment[] = []
@@ -155,9 +167,9 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
     state: source.merged_at || issue.pull_request?.merged_at ? "merged" : source.state, body: source.body ?? "",
     createdAt: source.created_at ?? "", labels: (issue.labels ?? []).map(label), activity,
     url: issue.html_url ?? `https://github.com/${repo}/${isPull ? "pull" : "issues"}/${number}`,
-    nodeId: source.node_id, reactions: source.node_id && groups ? groups.get(source.node_id) ?? [] : undefined,
+    nodeId: source.node_id, reactions: source.node_id && groups ? groups.get(source.node_id) ?? [] : undefined, canEdit: canEdit(source.node_id),
     ...(pull?.head && pull.base && { pull: { headRef: pull.head.ref, baseRef: pull.base.ref, draft: Boolean(pull.draft),
-      changes: pull.changed_files ?? 0, additions: pull.additions ?? 0, deletions: pull.deletions ?? 0, commits: pull.commits ?? 0 } }),
+      changes: pull.changed_files ?? 0, additions: pull.additions ?? 0, deletions: pull.deletions ?? 0, commits: pull.commits ?? 0, status } }),
   }
 }
 
@@ -194,10 +206,67 @@ const validBody = (body: unknown): body is string => typeof body === "string" &&
 const validNode = (id: unknown): id is string => typeof id === "string" && /^[\w=+/-]{1,120}$/.test(id)
 const validNumber = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 
-/** Posts a comment or review reply, toggles a reaction, or resolves a review thread with the checkout computer's GitHub login. */
+const mergeMethods = new Set(["merge", "squash", "rebase"])
+
+/** Posts a comment or review reply, edits text, toggles a reaction, resolves a review thread, or merges with the checkout computer's GitHub login. */
 async function writeGitHub(write: GitHubWrite) {
   const connection = await githubConnection(true)
   switch (write?.kind) {
+    case "merge": {
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !mergeMethods.has(write.method) || !/^[a-f\d]{40}$/.test(write.sha)) break
+      await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
+      return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
+    }
+    case "title":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || typeof write.title !== "string" || !write.title.trim() || write.title.length > 1_024) break
+      await connection.send("PATCH", `/repos/${write.repo}/issues/${write.number}`, { title: write.title.trim() })
+      return {}
+    case "delete":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.commentId) || (write.target !== "comment" && write.target !== "inline")) break
+      await connection.send("DELETE", `/repos/${write.repo}/${write.target === "comment" ? "issues" : "pulls"}/comments/${write.commentId}`)
+      return {}
+    case "review":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(write.event) ||
+        typeof write.body !== "string" || write.body.length > 65_536 || (write.event !== "APPROVE" && !validBody(write.body))) break
+      await connection.send("POST", `/repos/${write.repo}/pulls/${write.number}/reviews`, { event: write.event, ...(write.body.trim() && { body: write.body }) })
+      return {}
+    case "draft": {
+      if (!validNode(write.pullId)) break
+      const mutation = write.draft === true ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
+      await connection.graph(`mutation Draft($id: ID!) { ${mutation}(input: { pullRequestId: $id }) { clientMutationId } }`, { id: write.pullId })
+      return {}
+    }
+    case "state":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number)) break
+      await connection.send("PATCH", `/repos/${write.repo}/issues/${write.number}`, { state: write.open === true ? "open" : "closed" })
+      return {}
+    case "updateBranch":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !/^[a-f\d]{40}$/.test(write.sha)) break
+      await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/update-branch`, { expected_head_sha: write.sha })
+      return {}
+    case "rerun":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.runId)) break
+      await connection.send("POST", `/repos/${write.repo}/actions/runs/${write.runId}/rerun-failed-jobs`)
+      return {}
+    case "autoMerge": {
+      if (!validNode(write.pullId) || (write.enabled && !mergeMethods.has(write.method!))) break
+      if (write.enabled) await connection.graph(`mutation AutoMerge($id: ID!, $method: PullRequestMergeMethod!) {
+        enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }`, { id: write.pullId, method: write.method!.toUpperCase() })
+      else await connection.graph(`mutation AutoMerge($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: write.pullId })
+      return {}
+    }
+    case "edit": {
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || typeof write.body !== "string" || write.body.length > 65_536) break
+      const item = `/repos/${write.repo}/issues/${write.number}`
+      // A description can be cleared; a comment or review keeps some text, as on GitHub.
+      if (write.target === "item") await connection.send("PATCH", item, { body: write.body })
+      else if (!validBody(write.body) || !validNumber(write.commentId)) break
+      else if (write.target === "comment") await connection.send("PATCH", `/repos/${write.repo}/issues/comments/${write.commentId}`, { body: write.body })
+      else if (write.target === "inline") await connection.send("PATCH", `/repos/${write.repo}/pulls/comments/${write.commentId}`, { body: write.body })
+      else if (write.target === "review") await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/reviews/${write.commentId}`, { body: write.body })
+      else break
+      return {}
+    }
     case "comment":
       if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !validBody(write.body)) break
       await connection.send("POST", `/repos/${write.repo}/issues/${write.number}/comments`, { body: write.body })
@@ -238,7 +307,12 @@ export async function requestGitHub(directory: string, { read, write, refresh }:
   return write ? writeGitHub(write) : readGitHub(directory, read!, refresh === true)
 }
 
-async function readGitHub(directory: string, read: GitHubRead, refresh = false): Promise<GitHubView | GitHubPage<GitHubFile> | GitHubPulse> {
+async function readGitHub(directory: string, read: GitHubRead, refresh = false): Promise<GitHubView | GitHubPage<GitHubFile> | GitHubPulse | GitHubImage> {
+  if (read?.kind === "image") {
+    const source = typeof read.url === "string" && read.url.length <= 2_048 ? gitHubImageSource(read.url) : undefined
+    if (!source) throw new GitHubError("Choose an image GitHub hosts.")
+    return (await githubConnection(refresh)).image(source)
+  }
   if (read?.kind === "files") {
     if (typeof read.repo !== "string" || !gitHubRepository.test(read.repo) || !Number.isSafeInteger(read.number) || read.number < 1 ||
       !Number.isSafeInteger(read.page) || read.page < 1 || read.page > 30) throw new GitHubError("Choose a valid pull request.")

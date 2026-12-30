@@ -1,3 +1,5 @@
+export { DeviceWarnings, DeviceWarningsProvider, type WarningChatTarget, type WarningTerminalTarget } from "./Devices/DeviceWarnings"
+export type { HubClient } from "./client"
 export { PendingApprovals } from "./Approvals/pendingApprovals"
 export type { ApprovalActivity } from "./Approvals/pendingApprovals"
 export { CreateProjectDialog, ProjectFoldersDialog } from "./Projects/ProjectFoldersDialog"

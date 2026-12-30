@@ -14,6 +14,11 @@ const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
 const BROWSER_ADDRESS: &str = "helios-browser-address";
+const ZOOM_IN: &str = "helios-zoom-in";
+const ZOOM_OUT: &str = "helios-zoom-out";
+const ZOOM_RESET: &str = "helios-zoom-reset";
+const HARD_RELOAD: &str = "helios-browser-hard-reload";
+const BROWSER_INSPECT: &str = "helios-browser-inspect";
 const BROWSER_REFRESH: &str = "helios-browser-refresh";
 const SHOW_CONVERSATION: &str = "helios-show-conversation";
 const HIDE_CONVERSATION: &str = "helios-hide-conversation";
@@ -89,6 +94,15 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         Some("Cmd+R"),
     )?)?;
+    for (id, label, key) in [
+        (HARD_RELOAD, "Hard Reload", "Cmd+Shift+R"),
+        (ZOOM_IN, "Zoom In on Page", "Cmd+Equal"),
+        (ZOOM_OUT, "Zoom Out on Page", "Cmd+Minus"),
+        (ZOOM_RESET, "Reset Page Zoom", "Cmd+0"),
+    ] {
+        shortcuts.append(&MenuItem::with_id(app, id, label, true, Some(key))?)?;
+    }
+    shortcuts.append(&MenuItem::with_id(app, BROWSER_INSPECT, "Open Developer Tools", true, Some("Cmd+Alt+I"))?)?;
     shortcuts.append(&MenuItem::with_id(app, SHOW_CONVERSATION, "Show Conversation", true, Some("Cmd+Shift+Up"))?)?;
     shortcuts.append(&MenuItem::with_id(app, HIDE_CONVERSATION, "Hide Conversation", true, Some("Cmd+Shift+Down"))?)?;
     shortcuts.append(&MenuItem::with_id(
@@ -253,6 +267,19 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             if let Some(main) = renderer(app) {
                 let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
                 let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
+            }
+        }
+        action @ (BROWSER_INSPECT | HARD_RELOAD | ZOOM_IN | ZOOM_OUT | ZOOM_RESET) => {
+            if let Some(main) = renderer(app).filter(|view| view.window().is_focused().unwrap_or(false)) {
+                let tool = match action {
+                    HARD_RELOAD => "hardReload",
+                    ZOOM_IN => "zoomIn",
+                    ZOOM_OUT => "zoomOut",
+                    ZOOM_RESET => "zoomReset",
+                    _ => "inspect",
+                };
+                let focused = preview_focused(&main);
+                let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-browser-tool', {{ detail: {{ tool: '{tool}', focused: {focused} }} }}))"));
             }
         }
         BROWSER_ADDRESS | BROWSER_REFRESH => {

@@ -13,6 +13,7 @@ import { SshPasswords } from "./sshPasswords.ts"
 import { acpAuthMethods, acpWebUrl, terminalLaunch } from "./acpAuth.ts"
 import type { AgentTerminalInput, HostTerminals } from "./hostTerminals.ts"
 import { storedAcpConfig } from "./acpAccount.ts"
+import { newerClaudeCli } from "./detection.ts"
 import type { Store } from "./store.ts"
 
 const methods = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"]
@@ -51,11 +52,26 @@ export class AgentSetup {
 
   add(id: string, kind: AcpAccount["providerKind"], key: unknown) {
     if (kind === "cursor" && !key && this.store.db.prepare("SELECT 1 FROM agent_accounts WHERE kind='cursor' AND key_saved=0").get()) {
-      throw new Error("This computer already has a Cursor CLI login. Restore it or add an account with an API key.")
+      throw new Error("This computer already has a Cursor CLI login. Remove it first or add an account with an API key.")
     }
-    if (key !== undefined && (kind !== "cursor" || !validKey(key))) throw new Error("Enter a valid Cursor API key")
+    if (key !== undefined && ((kind !== "cursor" && kind !== "claude") || !validKey(key))) {
+      throw new Error(kind === "claude" ? "Enter a valid Anthropic API key" : "Enter a valid Cursor API key")
+    }
     if (typeof key === "string" && key) this.vault.save(id, key)
     this.store.db.prepare("INSERT INTO agent_accounts(account_id,kind,key_saved) VALUES (?,?,?)").run(id, kind, key ? 1 : 0)
+  }
+
+  deleteRows(id: string) {
+    const agent = this.store.db.prepare("SELECT key_saved FROM agent_accounts WHERE account_id=?").get(id)
+    const generic = this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)
+    const config = generic ? storedAcpConfig(generic.config) : undefined
+    this.store.db.prepare("DELETE FROM generic_acp_accounts WHERE account_id=?").run(id)
+    this.store.db.prepare("DELETE FROM agent_accounts WHERE account_id=?").run(id)
+    return Boolean(agent?.key_saved || config?.keyNames?.length)
+  }
+
+  removeSecret(id: string) {
+    try { this.vault.remove(id) } catch { /* Keep DB removal unblocked if the OS vault is locked. */ }
   }
 
   private settings(account: AcpAccount) {
@@ -85,12 +101,17 @@ export class AgentSetup {
     }
     const settings = this.settings(account)
     const authMethod = String(settings.method)
-    const usesKey = account.providerKind === "cursor" || authMethod === "gemini-api-key" || authMethod === "agent-platform"
+    const claudeKey = account.providerKind === "claude" && account.source !== "detected"
+    const usesKey = account.providerKind === "cursor" || claudeKey || authMethod === "gemini-api-key" || authMethod === "agent-platform"
     const key = usesKey && settings.key_saved ? this.vault.read(account.id) : undefined
     if (usesKey && settings.key_saved && !key) throw new Error("The saved agent key is unavailable")
     const credentials: NodeJS.ProcessEnv = {}
     let binary = account.binary
     if (account.providerKind === "cursor" && key) credentials.CURSOR_API_KEY = key
+    if (claudeKey) {
+      if (!key) throw new Error("The saved agent key is unavailable")
+      credentials.ANTHROPIC_API_KEY = key
+    }
     if (account.providerKind === "antigravity" && account.source !== "detected") {
       if (!binary && !process.env.HELIOS_ANTIGRAVITY_BIN) {
         const active = await this.activeRelease()
@@ -115,6 +136,13 @@ export class AgentSetup {
     if (account.providerKind === "claude") binary = await this.claudeBinary(account)
     const executable = acpBinary({ ...account, binary })
     const env = acpEnvironment(account, credentials)
+    // Cloud toggles, base URL overrides, and inherited OAuth tokens must not divert or outrank the saved key.
+    if (claudeKey) for (const name of ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete env[name]
+    // claudeEnvironment strips CLAUDE_CODE_EXECUTABLE inherited from a hosting Claude Code session, so the override has its own name.
+    if (account.providerKind === "claude") {
+      const cli = process.env.HELIOS_CLAUDE_CLI || await newerClaudeCli(executable)
+      if (cli) env.CLAUDE_CODE_EXECUTABLE = cli
+    }
     const cwd = account.providerKind !== "cursor" && account.source === "detected" ? this.directory : join(account.home, "catalog")
     await mkdir(cwd, { recursive: true, mode: 0o700 })
     const version = await verifyAcp(executable, env)
@@ -252,6 +280,11 @@ export class AgentSetup {
     if (this.logins.has(account.id) || this.enterprise.has(account.id)) throw new Error("Finish the current agent sign-in before changing setup")
     const binary = string(settings.binary)?.trim()
     if (settings.binary !== undefined && (binary === undefined || (binary && (!isAbsolute(binary) || binary.length > 4096)))) throw new Error("Enter an absolute executable path")
+    if (account.providerKind === "claude" && (settings.apiKey !== undefined || settings.method !== undefined || settings.project !== undefined || settings.location !== undefined)) {
+      throw new Error(account.source === "detected"
+        ? "Add a separate Claude Code (API key) account to use an API key"
+        : "Remove and re-add this Claude account to change its API key")
+    }
     const previous = this.settings(account)
     const method = string(settings.method) ?? String(previous.method)
     if (!methods.includes(method)) throw new Error("Unsupported Antigravity sign-in method")
@@ -261,7 +294,7 @@ export class AgentSetup {
     const key = settings.apiKey
     if (key !== undefined && !validKey(key)) throw new Error("Enter a valid API key")
     if (typeof key === "string") this.vault.save(account.id, key)
-    const keySaved = key ? 1 : method === previous.method ? previous.key_saved : 0
+    const keySaved = account.providerKind === "claude" ? previous.key_saved : key ? 1 : method === previous.method ? previous.key_saved : 0
     this.store.db.prepare("UPDATE agent_accounts SET binary=?,method=?,project=?,location=?,key_saved=? WHERE account_id=?")
       .run(binary === undefined ? account.binary ?? null : binary || null, method, project, location, keySaved, account.id)
     return {}
@@ -292,7 +325,7 @@ export class AgentSetup {
       if (await pending.done !== 0) throw new Error("Antigravity could not complete sign-in")
       return { connected: true }
     }
-    if (account.providerKind === "claude") throw new Error("Sign in with Claude Code on this computer, then choose Detect again")
+    if (account.providerKind === "claude") throw new Error(account.source === "detected" ? "Sign in with Claude Code on this computer, then choose Detect again" : "Remove and re-add this Claude account to change its API key")
     const existing = this.logins.get(account.id)
     if (existing) return { verificationUrl: existing.url.href, needsCode: existing.needsCode }
     if (this.logins.has(account.id)) throw new Error("Sign-in is starting")

@@ -1,12 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { DeviceGithubAuth, Host } from '../src/shared/hosts.ts'
+import { githubSshError, type DeviceGithubAuth, type Host } from '../src/shared/hosts.ts'
 import type { Hosts } from './hosts.ts'
 import { remoteRuntime } from './remoteRuntime.ts'
 
 const script = readFileSync(new URL('./remoteGithub.mjs', import.meta.url), 'utf8')
-const disconnected: DeviceGithubAuth = { state: 'error', message: 'Could not check GitHub over SSH. Check the device connection and try again.' }
+const disconnected: DeviceGithubAuth = { state: 'error', message: githubSshError }
 
 export class DeviceGithub {
   private logins = new Map<string, { state: DeviceGithubAuth; process?: ChildProcessWithoutNullStreams }>()

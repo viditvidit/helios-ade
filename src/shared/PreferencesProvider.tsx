@@ -4,7 +4,9 @@ import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
+import type { GitHubMergeMethod } from "./github"
 import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
+import { defaultSidebarLayout, normalizeSidebarLayout, type SidebarRowLayout, type SidebarView } from "./sidebarLayout"
 import { saveShared, watchShared } from "./sharedStorage"
 import { useMacPreference } from "./useMacPreference"
 
@@ -35,7 +37,10 @@ export type Preferences = {
   chatWidth: "normal" | "wide"
   /** How much of a running turn shows while its work details are collapsed. */
   liveWork: "verbose" | "summary" | "status"
-  sidebarView: "project" | "activity"
+  /** Where selecting an image or video in chat opens it. */
+  replyMediaOpenIn: "dialog" | "sidebar"
+  sidebarView: SidebarView
+  sidebarLayout: SidebarRowLayout
   deviceIcons: Record<string, DeviceKind>
   reviewStartedAt: number
   readReplies: Record<string, number>
@@ -53,6 +58,8 @@ export type Preferences = {
   contextVisible: boolean
   sendOn: "ctrlEnter" | "enter"
   runningMessageAction: "queue" | "steer"
+  /** Offer Compare in the model picker, which starts parallel attempt chats. Off by default. */
+  allowParallelThreads: boolean
   shortcuts: ShortcutOverrides
   notifyForInput: boolean
   notifyForReply: boolean
@@ -78,6 +85,7 @@ export type Preferences = {
   terminalBlink: boolean
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
+  browserDeviceToolbar: boolean
   browserRemember: boolean
   /** Where web links in chat open: the workbench browser, or the system's default browser. */
   browserLinks: "helios" | "external"
@@ -90,6 +98,10 @@ export type Preferences = {
   /** The profile new browser tabs use in each project; unset projects use the default profile. */
   browserProjectProfiles: Record<string, string>
   fileOpenMode: "edit" | "view"
+  /** The merge method a pull request's Merge button starts with, when the repository allows it. */
+  mergeMethod: GitHubMergeMethod
+  /** Delete a pull request's branch after Helios merges it, unless the repository already does. */
+  deleteMergedBranch: boolean
 }
 
 const defaults: Preferences = {
@@ -101,7 +113,9 @@ const defaults: Preferences = {
   density: "comfortable",
   chatWidth: "normal",
   liveWork: "summary",
+  replyMediaOpenIn: "dialog",
   sidebarView: "project",
+  sidebarLayout: defaultSidebarLayout,
   deviceIcons: {},
   reviewStartedAt: Date.now(),
   readReplies: {},
@@ -115,6 +129,7 @@ const defaults: Preferences = {
   contextVisible: true,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
+  allowParallelThreads: false,
   shortcuts: {},
   notifyForInput: false,
   notifyForReply: false,
@@ -134,8 +149,11 @@ const defaults: Preferences = {
   terminalBlink: false,
   browserHome: "",
   browserSearch: "google",
+  browserDeviceToolbar: false,
   browserRemember: true,
   browserLinks: "external",
+  mergeMethod: "merge",
+  deleteMergedBranch: false,
   browserSearchSuggestions: false,
   fullViewComposer: false,
   browserProfiles: [{ id: defaultBrowserProfile, name: "Default" }],
@@ -171,7 +189,7 @@ function readPreferences(): Preferences {
       if (Array.isArray(groups) && groups.includes("Needs Input")) {
         preferences.collapsedActivityGroups = groups.map(group => group === "Needs Input" ? "Needs Attention" : group)
       }
-      return { ...defaults, ...preferences }
+      return { ...defaults, ...preferences, sidebarLayout: normalizeSidebarLayout(preferences.sidebarLayout, preferences.sidebarView === "activity" ? "activity" : "project") }
     }
   } catch {
     // The workspace still opens if preference storage is unavailable.
@@ -190,11 +208,30 @@ type PreferencesValue = {
   reset: () => void
 }
 
+export type WorkspacePreferences = Omit<Preferences, "sidebarVisible" | "chatContextVisible" | "contextVisible">
+type WorkspacePreferencesValue = Omit<PreferencesValue, "preferences"> & { preferences: WorkspacePreferences }
+
 type PreferencesStore = {
   snapshot: PreferencesValue
+  workspaceSnapshot: WorkspacePreferencesValue
   listeners: Set<() => void>
   subscribe: (listener: () => void) => () => void
   getSnapshot: () => PreferencesValue
+  getWorkspaceSnapshot: () => WorkspacePreferencesValue
+}
+
+function sameWorkspacePreferences(a: PreferencesValue, b: PreferencesValue) {
+  if (a.dark !== b.dark || a.colorThemeId !== b.colorThemeId || a.storageError !== b.storageError ||
+    a.keepAwakeError !== b.keepAwakeError || a.highRefreshRateError !== b.highRefreshRateError ||
+    a.update !== b.update || a.reset !== b.reset) return false
+  const pa = a.preferences, pb = b.preferences
+  if (pa === pb) return true
+  const keys = new Set([...Object.keys(pa), ...Object.keys(pb)])
+  for (const key of keys) {
+    if (key === "sidebarVisible" || key === "chatContextVisible" || key === "contextVisible") continue
+    if (pa[key as keyof Preferences] !== pb[key as keyof Preferences]) return false
+  }
+  return true
 }
 
 const PreferencesContext = createContext<PreferencesStore | null>(null)
@@ -266,19 +303,23 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     const listeners = new Set<() => void>()
     const store: PreferencesStore = {
       snapshot: value,
+      workspaceSnapshot: value,
       listeners,
       subscribe(listener) {
         listeners.add(listener)
         return () => { listeners.delete(listener) }
       },
       getSnapshot() { return store.snapshot },
+      getWorkspaceSnapshot() { return store.workspaceSnapshot },
     }
     storeRef.current = store
   }
   const store = storeRef.current
   useLayoutEffect(() => {
     if (store.snapshot === value) return
+    const prev = store.snapshot
     store.snapshot = value
+    if (!sameWorkspacePreferences(prev, value)) store.workspaceSnapshot = value
     for (const listener of store.listeners) listener()
   }, [store, value])
 
@@ -291,6 +332,20 @@ export function usePreference<T>(select: (state: PreferencesValue) => T): T {
   const store = useContext(PreferencesContext)
   if (!store) throw new Error("PreferencesProvider is required.")
   return useSyncExternalStore(store.subscribe, () => select(store.getSnapshot()))
+}
+
+/** Preferences excluding sidebar and workbench visibility, so toggling either pane never re-renders unrelated subtrees. */
+export function useWorkspacePreferences(): WorkspacePreferencesValue {
+  const store = useContext(PreferencesContext)
+  if (!store) throw new Error("PreferencesProvider is required.")
+  return useSyncExternalStore(store.subscribe, store.getWorkspaceSnapshot)
+}
+
+/** Reads the latest preferences synchronously inside event handlers without subscribing to updates. */
+export function useReadPreferences() {
+  const store = useContext(PreferencesContext)
+  if (!store) throw new Error("PreferencesProvider is required.")
+  return useCallback(() => store.getSnapshot().preferences, [store])
 }
 
 export function usePreferences() {

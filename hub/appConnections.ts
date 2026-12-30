@@ -4,6 +4,7 @@ import type { Store } from "./store.ts"
 import { Composio, ComposioError, catalogEntry } from "./composio.ts"
 import type { ToolRecord } from "./composio.ts"
 import { AppLogos } from "./appLogos.ts"
+import { promptLiterals } from "../src/shared/promptLiterals.ts"
 import { join } from "node:path"
 import type { AppCatalog, AppCatalogEntry, AppConnectionStatus, AppConnectionView, AppKeyStatus } from "../src/shared/apps.ts"
 
@@ -38,7 +39,10 @@ function accountLabel(connection: Connection, connections: Connection[]) {
   return connection.label ?? connection.identity?.email ?? connection.identity?.name ?? `Account ${peers.findIndex(other => other.id === connection.id) + 1}`
 }
 const mentionPattern = /(?<!\S)@app:([a-z0-9_-]{1,80})(?=\s|$|[.,;:!?)])/gi
-export const mentionedApps = (prompt: string) => [...new Set([...prompt.matchAll(mentionPattern)].map(match => match[1].toLowerCase()))]
+export const mentionedApps = (prompt: string) => {
+  const literal = promptLiterals(prompt)
+  return [...new Set([...prompt.matchAll(mentionPattern)].filter(match => !literal(match.index)).map(match => match[1].toLowerCase()))]
+}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export class AppConnections {

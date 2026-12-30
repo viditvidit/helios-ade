@@ -1,11 +1,12 @@
 import { createPortal } from "react-dom"
-import { useCallback, useContext, useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
+import { useCallback, useContext, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { createLibrary, defineComponent, useStateField, type ComponentRenderProps } from "@openuidev/react-lang"
-import { GitPullRequestIcon, AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { scaleLinear, scalePoint } from "d3-scale"
 import { area, curveMonotoneX, line } from "d3-shape"
 import { cn } from "cn"
 import type { z } from "zod"
+import { SideScroll } from "@/components/SideScroll"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
@@ -13,20 +14,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
-import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
 import { ChatGitHubLinks } from "@/shared/githubLinks"
 import { PreviewLinkRun } from "@/shared/previewLinks"
-import { GitHubLink } from "../Transcript/GitHubLink"
+import { FileMention } from "../Transcript/MessageText"
+import { ActionsView } from "./ActionsView"
+import { readTicks, saveTick } from "./checklistTicks"
+import { GitHubItemView, gitHubRef } from "./GitHubItemView"
+import { accent, focusRing, Inline, number, surface, type Accent } from "./parts"
+import { ChecksView, CompareView, FindingsView } from "./ReviewViews"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
 import { GenerativeUiChoicesSlot, GenerativeUiSend } from "./send"
+import { numberColumns } from "./tableNumbers"
 
 type Props<S extends { props: z.ZodObject }> = ComponentRenderProps<z.infer<S["props"]>>
 type Tone = "neutral" | "success" | "warning" | "error" | undefined
 
-// Surfaces sit on the settings surface in the reply, and on the page background inside a card for a visible step.
-const surface = "rounded-lg border border-border/30 bg-(--settings-surface) in-data-gui-card:bg-background"
-// The shared Button has no focus style of its own, so controls here draw the ring token.
-const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const toneText: Record<NonNullable<Tone>, string> = {
   neutral: "text-muted-foreground", success: "text-(--success)", warning: "text-(--attention)", error: "text-destructive",
 }
@@ -36,12 +38,8 @@ const toneSurface: Record<NonNullable<Tone>, string> = {
   error: "border-transparent bg-(--destructive-background) in-data-gui-card:bg-(--destructive-background)",
 }
 const toneIcon = { neutral: InformationCircleIcon, success: CheckmarkCircle02Icon, warning: Alert02Icon, error: AlertCircleIcon }
-const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 })
 
-// Categorical colors come from --chart-* tokens. A component sets --gui-accent and its parts tint from it.
-type Accent = typeof accents[number]
-const accent = (color: Accent | undefined, index = 0) => ({ "--gui-accent": `var(--chart-${color ?? accents[index % accents.length]})` }) as CSSProperties
 const tint = "bg-[color-mix(in_oklab,var(--gui-accent)_14%,transparent)]"
 const withUnit = (unit?: string) => unit ? ` ${unit}`.replace(/^ (%)$/, "$1") : ""
 const finite = (values: unknown[] | undefined) => (values ?? []).filter((value): value is number => typeof value === "number" && Number.isFinite(value))
@@ -75,30 +73,23 @@ function StackView({ props, renderNode }: Props<typeof schemas.stack>) {
 
 function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
   const items = props.items ?? []
-  // A shorter panel would clamp the transcript's scroll position and shift the tab list, so keep the previous height.
-  const panels = useRef<HTMLDivElement>(null)
-  const [value, setValue] = useState("0")
-  const [held, setHeld] = useState<number>()
   if (!items.length) return null
-  return <Tabs value={value} onValueChange={next => {
-    setHeld((panels.current?.firstElementChild as HTMLElement | null)?.offsetHeight)
-    setValue(next)
-  }} className="min-w-0 gap-2">
-    <TabsList className="max-w-full overflow-x-auto">
-      {items.map((item, index) => <TabsTrigger key={index} value={String(index)}>{item.label}</TabsTrigger>)}
-    </TabsList>
-    <div ref={panels} style={{ minHeight: held }}>
-      {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
-        <Children items={item.children ?? []} render={renderNode} />
-      </TabsContent>)}
-    </div>
+  return <Tabs defaultValue="0" className="min-w-0 gap-2">
+    <SideScroll>
+      <TabsList className="w-max">
+        {items.map((item, index) => <TabsTrigger key={index} value={String(index)}>{item.label}</TabsTrigger>)}
+      </TabsList>
+    </SideScroll>
+    {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
+      <Children items={item.children ?? []} render={renderNode} />
+    </TabsContent>)}
   </Tabs>
 }
 
 function CardView({ props, renderNode }: Props<typeof schemas.card>) {
-  // 20px outer radius = 8px inner surface radius + 12px padding.
+  // The outer radius is the inner surface radius plus the 12px padding.
   // A colored card colors its title; the surface stays flat.
-  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className={cn("min-w-0 rounded-[20px] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground")}>
+  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className="min-w-0 rounded-[calc(var(--radius)+12px)] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground">
     <header className="mb-3 min-w-0 px-1">
       <h3 className={cn("text-sm font-semibold text-pretty", props.color && "text-[color-mix(in_oklab,var(--gui-accent)_75%,var(--foreground))]")}>{props.title}</h3>
       {props.description && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.description}</p>}
@@ -108,7 +99,7 @@ function CardView({ props, renderNode }: Props<typeof schemas.card>) {
 }
 
 function TextView({ props }: Props<typeof schemas.text>) {
-  return <p className={cn("whitespace-pre-wrap text-pretty in-data-gui-card:px-1", props.muted && "text-muted-foreground")}>{props.text}</p>
+  return <p className={cn("whitespace-pre-wrap text-pretty in-data-gui-card:px-1", props.muted && "text-muted-foreground")}><Inline text={props.text} /></p>
 }
 
 function CalloutView({ props }: Props<typeof schemas.callout>) {
@@ -117,7 +108,7 @@ function CalloutView({ props }: Props<typeof schemas.callout>) {
     <Icon icon={toneIcon[tone]} size={16} className={cn("mt-0.5 shrink-0", toneText[tone])} />
     <div className="min-w-0">
       <p className="font-medium text-pretty">{props.title}</p>
-      {props.text && <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground text-pretty">{props.text}</p>}
+      {props.text && <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground text-pretty"><Inline text={props.text} /></p>}
     </div>
   </div>
 }
@@ -152,25 +143,36 @@ function Sparkline({ values }: { values: number[] }) {
 
 function TableView({ props }: Props<typeof schemas.table>) {
   const columns = props.columns ?? []
-  return <div role="region" className={cn(surface, focusRing, "min-w-0 overflow-x-auto overscroll-x-contain")} tabIndex={0} aria-label={props.caption ?? "Table"}>
-    <table className="w-full border-collapse text-left text-[length:13px]">
-      {props.caption && <caption className="px-3 pt-2.5 text-left text-xs text-muted-foreground">{props.caption}</caption>}
-      <thead><tr>{columns.map((column, index) => <th key={index} scope="col" className="border-b border-border/30 px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground">{column}</th>)}</tr></thead>
-      <tbody>{(props.rows ?? []).map((row, rowIndex) => <tr key={rowIndex} className="border-b border-border/30 last:border-0">
-        {columns.map((_, index) => {
-          const cell = row?.[index]
-          // Words never break mid-word; short labels stay on one line and long prose wraps between words.
-          return <td key={index} className={cn("px-3 py-2 align-top wrap-normal", typeof cell === "number" && "text-right tabular-nums",
-            typeof cell === "string" && (cell.length <= 28 ? "whitespace-nowrap" : "min-w-56"))}>
-            {typeof cell === "number" ? number.format(cell) : typeof cell === "object" && cell ? cell.tag && <Tag label={cell.tag} color={cell.color} index={index} /> : cell}</td>
-        })}
-      </tr>)}</tbody>
-    </table>
+  const rows = props.rows ?? []
+  const numbers = numberColumns(columns, rows)
+  return <div style={accent("indigo")} className={cn(surface, "min-w-0 has-[>:focus-visible]:ring-2 has-[>:focus-visible]:ring-ring")}>
+    <SideScroll role="region" className="rounded-[inherit] outline-none" tabIndex={0} aria-label={props.caption ?? "Table"}>
+      <table className="w-full border-collapse text-left text-[length:13px]">
+        {props.caption && <caption className="px-3 pt-2.5 text-left text-xs text-muted-foreground">{props.caption}</caption>}
+        <thead><tr>{columns.map((column, index) => <th key={index} scope="col" className={cn("border-b border-border/30 px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground", numbers[index].numeric && "text-right")}>
+          {column}{numbers[index].shares && <span className="ms-2 inline-block w-12" />}</th>)}</tr></thead>
+        <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex} className="border-b border-border/30 last:border-0">
+          {columns.map((_, index) => {
+            const cell = row?.[index]
+            const { numeric, shares } = numbers[index]
+            const share = shares?.[rowIndex]
+            const text = typeof cell === "number" ? number.format(cell) : typeof cell === "object" && cell ? cell.tag && <Tag label={cell.tag} color={cell.color} index={index} /> : typeof cell === "string" ? <Inline text={cell} /> : cell
+            // Words never break mid-word; short labels stay on one line and long prose wraps between words.
+            return <td key={index} className={cn("px-3 py-2 align-top wrap-normal", numeric ? "text-right whitespace-nowrap tabular-nums"
+              : typeof cell === "string" && (cell.length <= 28 ? "whitespace-nowrap" : "min-w-56"))}>
+              {text}{shares && <span aria-hidden="true" className="ms-2 inline-block w-12 align-middle">
+                {!!share && <span className="block h-1 rounded-full bg-(--gui-accent)" style={{ width: `${share * 100}%` }} />}</span>}</td>
+          })}
+        </tr>)}</tbody>
+      </table>
+    </SideScroll>
   </div>
 }
 
 function BarChartView({ props }: Props<typeof schemas.barChart>) {
-  const data = (props.data ?? []).filter(item => Number.isFinite(item?.value)).slice(0, 12)
+  const [all, setAll] = useState(false)
+  const valid = (props.data ?? []).filter(item => Number.isFinite(item?.value))
+  const data = all ? valid : valid.slice(0, 12)
   const max = Math.max(0, ...data.map(item => item.value))
   const width = scaleLinear().domain([0, max || 1]).range([0, 100]).clamp(true)
   const unit = withUnit(props.unit)
@@ -183,12 +185,15 @@ function BarChartView({ props }: Props<typeof schemas.barChart>) {
       </svg>
       <span className="text-right font-medium tabular-nums">{number.format(item.value)}{unit}</span>
     </li>)}
+    {valid.length > 12 && <li className="col-span-full"><Button type="button" variant="ghost" size="xs" className={cn(focusRing, "-ms-2 text-muted-foreground")} aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? "Show fewer" : `Show ${valid.length - 12} more`}</Button></li>}
   </ul>
 }
 
 function LineChartView({ props }: Props<typeof schemas.lineChart>) {
   const labels = props.labels ?? []
-  const series = (props.series ?? []).filter(item => item?.name && finite(item.values).length).slice(0, accents.length)
+  const valid = (props.series ?? []).filter(item => item?.name && finite(item.values).length)
+  const series = valid.slice(0, accents.length)
   const [box, width] = useWidth()
   const [active, setActive] = useState<number>()
   const label = useId()
@@ -214,6 +219,7 @@ function LineChartView({ props }: Props<typeof schemas.lineChart>) {
     <figcaption id={label} className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {series.map((item, index) => <span key={index} style={accent(undefined, index)} className="inline-flex items-center gap-1.5">
         <span aria-hidden="true" className="h-0.5 w-3 rounded-full bg-(--gui-accent)" />{item.name}</span>)}
+      {valid.length > series.length && <span title={valid.slice(series.length).map(item => item.name).join(", ")}>+{valid.length - series.length} more not shown</span>}
       {props.unit && <span className="ms-auto">{props.unit}</span>}
     </figcaption>
     <div ref={box} tabIndex={0} role="group" aria-label="Chart values. Use the left and right arrow keys to read each point."
@@ -265,12 +271,13 @@ function BreakdownView({ props }: Props<typeof schemas.breakdown>) {
       {parts.map((item, index) => <span key={index} style={{ ...(item.color === undefined ? {} : accent(undefined, item.color)), flexGrow: item.value / total }}
         className={cn("min-w-1 basis-0 first:rounded-s-full last:rounded-e-full", item.color === undefined ? "bg-muted-foreground/40" : "bg-(--gui-accent)")} />)}
     </div>
-    <ul className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-1.5 text-[length:13px]">
+    <ul className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-x-4 gap-y-1.5 text-[length:13px]">
       {parts.map((item, index) => <li key={index} style={item.color === undefined ? undefined : accent(undefined, item.color)} className="flex min-w-0 items-center gap-2">
         <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", item.color === undefined ? "bg-muted-foreground/40" : "bg-(--gui-accent)")} />
         <span className="min-w-0 flex-1 wrap-anywhere text-muted-foreground">{item.label}</span>
-        <span className="font-medium tabular-nums">{percent.format(item.value / total)}</span>
-        {props.unit && <span className="sr-only">, {number.format(item.value)}{unit}</span>}
+        <span className="text-right tabular-nums"><span className="font-medium">{percent.format(item.value / total)}</span>
+          {/* Values that already add up to 100% would only repeat the percentage. */}
+          {!(unit === "%" && Math.round(total) === 100) && <span className="text-muted-foreground"> · {number.format(item.value)}{unit}</span>}</span>
       </li>)}
     </ul>
   </div>
@@ -289,8 +296,8 @@ function StepsView({ props }: Props<typeof schemas.steps>) {
       </span>
       <div className="min-w-0 pt-0.5">
         <p className={cn("font-medium text-pretty", item.status === "pending" && "text-muted-foreground")}>
-          {item.status && <span className="sr-only">{status[item.status]}</span>}{item.title}</p>
-        {item.detail && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{item.detail}</p>}
+          {item.status && <span className="sr-only">{status[item.status]}</span>}<Inline text={item.title} /></p>
+        {item.detail && <p className="mt-0.5 text-xs text-muted-foreground text-pretty"><Inline text={item.detail} /></p>}
       </div>
     </li>)}
   </ol>
@@ -302,22 +309,29 @@ function TagsView({ props }: Props<typeof schemas.tags>) {
   </ul>
 }
 
-// Items toggle locally so the user can tick them off; nothing is sent to the agent.
+// Items toggle locally so the user can tick them off; nothing is sent to the agent. A label's clicks skip links inside it.
 function ChecklistView({ props }: Props<typeof schemas.checklist>) {
-  const [toggled, setToggled] = useState<Record<number, boolean>>({})
-  return <ul className={cn(surface, "flex min-w-0 flex-col gap-2 px-3 py-2.5")}>
-    {(props.items ?? []).map((item, index) => {
-      const done = toggled[index] ?? !!item.done
-      return <li key={index} className="flex min-w-0 gap-2">
-      <button type="button" role="checkbox" aria-checked={done} aria-label={item.label} onClick={() => setToggled(current => ({ ...current, [index]: !done }))}
-        className={cn(focusRing, "mt-0.5 size-4 shrink-0 rounded-full transition-colors", done ? "text-(--success)" : "text-muted-foreground hover:text-foreground")}>
-        <Icon icon={done ? CheckmarkCircle02Icon : CircleIcon} size={16} />
-      </button>
-      <div className="min-w-0">
-        <p className={cn("text-pretty", done && "text-muted-foreground")}>{item.label}</p>
-        {item.detail && <p className="text-xs text-muted-foreground text-pretty">{item.detail}</p>}
-      </div>
-    </li>
+  const runId = useContext(PreviewLinkRun)
+  const [saved] = useState(readTicks)
+  const [toggled, setToggled] = useState<Record<string, boolean>>({})
+  return <ul className={cn(surface, "flex min-w-0 flex-col px-1 py-1")}>
+    {(props.items ?? []).filter(item => item?.label).map((item, index) => {
+      const id = `${runId}:${item.label}`
+      const done = toggled[id] ?? saved[id] ?? !!item.done
+      // Selecting text in a row must not tick it.
+      const keepSelection = (event: MouseEvent) => { if (!(event.target instanceof HTMLInputElement) && getSelection()?.toString()) event.preventDefault() }
+      return <li key={index}><label onClick={keepSelection} className="relative flex min-w-0 cursor-pointer gap-2 rounded-md px-2 py-1.5 hover:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring">
+        <input type="checkbox" checked={done} className="sr-only" onChange={() => {
+          setToggled(current => ({ ...current, [id]: !done }))
+          // Plans and imported replies have no run to tell their ticks apart, so theirs last only while the view is open.
+          if (runId) saveTick(id, !done)
+        }} />
+        <Icon icon={done ? CheckmarkCircle02Icon : CircleIcon} size={16} className={cn("mt-0.5 shrink-0", done ? "text-(--success)" : "text-muted-foreground")} />
+        <span className="min-w-0">
+          <span className={cn("block text-pretty", done && "text-muted-foreground")}><Inline text={item.label} /></span>
+          {item.detail && <span className="block text-xs text-muted-foreground text-pretty"><Inline text={item.detail} /></span>}
+        </span>
+      </label></li>
     })}
   </ul>
 }
@@ -395,34 +409,21 @@ function PickerView({ props }: Props<typeof schemas.picker>) {
   </div>
 }
 
-function gitHubRef(value: string): GitHubRef | undefined {
-  const short = /^([\w.-]+\/[\w.-]+)#([1-9]\d{0,9})$/.exec(value.trim())
-  return short ? { repo: short[1].toLowerCase(), number: Number(short[2]) } : gitHubRefFromUrl(value.trim())
-}
-
-function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
-  const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
-  const label = props.ref?.replace(/^https:\/\/github\.com\//, "").replace(/\/(?:pull|issues)\//, "#")
-  return <div className={cn(surface, "flex min-w-0 items-start gap-2.5 px-3 py-2.5")}>
-    <Icon icon={GitPullRequestIcon} size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
-    <div className="min-w-0">
-      <p className="min-w-0 text-pretty">{reference ? <GitHubLink reference={reference}>{label}</GitHubLink> : <span>{label}</span>}{props.title && <span className="font-medium"> · {props.title}</span>}</p>
-      {props.detail && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.detail}</p>}
-    </div>
-  </div>
-}
-
 function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
   const openGitHub = useContext(ChatGitHubLinks)
   const runId = useContext(PreviewLinkRun)
   const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
   const rows = (props.files ?? []).filter(file => typeof file?.path === "string" && file.path)
-  // The reply's files card already lists the turn's changes, so only a PR's or commit's files render here, opening that item.
-  if (!rows.length || !reference) return null
+  if (!rows.length) return null
   return <div className={cn(surface, "min-w-0 px-1 py-1")}>
     {props.title && <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{props.title}</p>}
     <ul className="flex min-w-0 flex-col">
       {rows.map((file, index) => {
+        // Without a PR or commit to open, each row links to the file itself.
+        if (!reference) return <li key={index} className="flex min-w-0 items-center gap-2 px-2 py-1.5">
+          <span className="min-w-0 flex-1 truncate" title={file.path}><FileMention path={file.path} />{file.note && <span className="ms-1.5 text-xs text-muted-foreground">{file.note}</span>}</span>
+          <DiffCounts additions={file.additions} deletions={file.deletions} compact />
+        </li>
         const content = <>
           <FileTypeIcon path={file.path} />
           <span className="min-w-0 flex-1 truncate text-left" title={file.path}>{fileName(file.path)}<span className="ms-1.5 text-xs text-muted-foreground">{file.note ?? file.path.slice(0, Math.max(0, file.path.length - fileName(file.path).length - 1))}</span></span>
@@ -446,8 +447,11 @@ export const generativeUiLibrary = createLibrary({
     defineComponent({ ...schemas.table, component: TableView }), defineComponent({ ...schemas.barChart, component: BarChartView }),
     defineComponent({ ...schemas.lineChart, component: LineChartView }), defineComponent({ ...schemas.breakdown, component: BreakdownView }),
     defineComponent({ ...schemas.steps, component: StepsView }), defineComponent({ ...schemas.tags, component: TagsView }),
+    defineComponent({ ...schemas.findings, component: FindingsView }), defineComponent({ ...schemas.checks, component: ChecksView }),
+    defineComponent({ ...schemas.compare, component: CompareView }),
     defineComponent({ ...schemas.checklist, component: ChecklistView }), defineComponent({ ...schemas.choices, component: ChoicesView }),
     defineComponent({ ...schemas.form, component: FormView }), defineComponent({ ...schemas.picker, component: PickerView }),
+    defineComponent({ ...schemas.actions, component: ActionsView }),
     defineComponent({ ...schemas.gitHubItem, component: GitHubItemView }), defineComponent({ ...schemas.diffSummary, component: DiffSummaryView }),
   ],
 })

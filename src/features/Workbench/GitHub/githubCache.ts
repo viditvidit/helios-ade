@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
+import { type GitHubImage, type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { summaryOf, type FileRoot, type Session } from "@/features/Sessions"
 
@@ -43,8 +43,9 @@ export function readGitHubCached<T>(read: ReadGitHub, request: GitHubRequest & {
  * Shows the last known value at once and revalidates it. `revision` forces a fresh read after Refresh or a write.
  * `pollMs` re-reads quietly while the window is visible: it never sets `loading`, ignores errors, and keeps the
  * same value object when GitHub returned the same data, so an unchanged poll renders nothing.
+ * A dynamic interval can stop polling on terminal states. These readers receive poll errors to show their fallback.
  */
-export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, revision = 0, pollMs?: number) {
+export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, revision = 0, poll?: number | ((value?: T) => number | undefined)) {
   const id = key(request)
   const [state, setState] = useState<{ id: string; value?: T; error?: string; loading: boolean }>(() =>
     ({ id, value: entries.get(id)?.value as T | undefined, loading: true }))
@@ -56,6 +57,8 @@ export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { re
       error => { if (live) setState(previous => ({ id, value: previous.id === id ? previous.value : undefined, loading: false, error: error instanceof Error ? error.message : String(error) })) })
     return () => { live = false }
   }, [id, revision]) // eslint-disable-line react-hooks/exhaustive-deps
+  const dynamic = typeof poll === "function"
+  const pollMs = dynamic ? poll(current.value) : poll
   useEffect(() => {
     if (!pollMs) return
     let live = true
@@ -63,11 +66,59 @@ export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { re
       if (document.hidden) return
       readGitHubCached<T>(read, request, true).then(value => {
         if (live) setState(previous => previous.id === id && previous.value === value && !previous.error ? previous : { id, value, loading: false })
-      }, () => {})
+      }, error => {
+        if (live && dynamic) setState(previous => previous.id === id ? { ...previous, error: String(error) } : previous)
+      })
     }, pollMs)
     return () => { live = false; window.clearInterval(timer) }
-  }, [id, pollMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, pollMs, dynamic]) // eslint-disable-line react-hooks/exhaustive-deps
   return current
+}
+
+// Images keep their own small cache with a byte budget, so large screenshots can't push items out above or bloat memory.
+const images = new Map<string, { promise: Promise<string>; chars: number }>()
+const maxGitHubImageChars = 32_000_000
+let gitHubImageChars = 0
+
+function evictGitHubImages(keep?: string) {
+  for (const [key, entry] of images) {
+    if (key === keep) continue
+    if (images.size <= 48 && gitHubImageChars <= maxGitHubImageChars) break
+    images.delete(key)
+    gitHubImageChars -= entry.chars
+  }
+}
+
+/** Reads an image GitHub hosts through the checkout's GitHub login and resolves to a data URL. A failed read is forgotten. */
+export function readGitHubImage(read: ReadGitHub, route: GitHubRoute, url: string) {
+  const id = JSON.stringify([route.hostId, route.directory, url])
+  const saved = images.get(id)
+  if (saved) {
+    images.delete(id)
+    images.set(id, saved)
+    return saved.promise
+  }
+  const entry = {
+    chars: 0,
+    promise: read({ ...route, read: { kind: "image", url } }).then(result => {
+      const data = (result as GitHubImage).data
+      if (images.get(id) === entry) {
+        entry.chars = data.length
+        gitHubImageChars += entry.chars
+        evictGitHubImages(id)
+      }
+      return data
+    }),
+  }
+  entry.promise.catch(() => {
+    if (images.get(id) === entry) {
+      images.delete(id)
+      gitHubImageChars -= entry.chars
+    }
+  })
+  images.set(id, entry)
+  evictGitHubImages(id)
+  return entry.promise
 }
 
 /** Prefetches items, and the first page of files for pull requests, a few at a time. */

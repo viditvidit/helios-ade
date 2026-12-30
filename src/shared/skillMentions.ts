@@ -1,9 +1,9 @@
-import { codeFences } from "./codeFences.ts"
+import { promptLiterals } from "./promptLiterals.ts"
 
 // A plain slash word is a skill only when the owning account recognizes its name.
 export function skillMentions(text: string) {
-  const fences = codeFences(text)
+  const literal = promptLiterals(text)
   return [...text.matchAll(/(?<!\S)(?:\/?\$([\w.:-]*[\w-])|\/([\w.:-]*[\w-])(?=[.,;:!?)]?(?:\s|$)))/g)]
-    .filter(match => !fences.some(fence => match.index >= fence.start && match.index < fence.end))
+    .filter(match => !literal(match.index))
     .map(match => ({ start: match.index, token: match[0], name: match[1] ?? match[2], kind: "skill" }))
 }

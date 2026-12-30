@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { participantDisplayLabel, type Approval, type ApprovalAnswer } from "@/shared/runtime"
+import { codexAsyncUserInputRequest, participantDisplayLabel, type Approval, type ApprovalAnswer } from "@/shared/runtime"
 import type { ApprovalDraft, QuestionDraft } from "./useApprovalDrafts"
 
 type Question = NonNullable<Approval["questions"]>[number]
@@ -26,6 +26,7 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
 }) {
   const focusQuestion = useRef(false)
   const acp = Boolean(approval.providerKind)
+  const dismissible = approval.method === codexAsyncUserInputRequest
   const index = draft?.questionIndex ?? 0
   const question = questions[index]
   const currentAnswer = draft?.questions?.[index] ?? emptyDraft
@@ -135,6 +136,7 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-2">
       {draft?.error && <p role="alert" className="w-full wrap-anywhere text-xs text-destructive">Couldn’t send the response. {draft.error}</p>}
       {acp && <Button type="button" size="sm" variant="ghost" onClick={() => answer({ id: approval.id, decision: "cancel" })}>Cancel request</Button>}
+      {dismissible && <Button type="button" size="sm" variant="ghost" onClick={() => answer({ id: approval.id, decision: "cancel" })}>Dismiss</Button>}
       <Button type="submit" size="sm" disabled={!canContinue}>{actionLabel}</Button>
     </footer>
   </form>

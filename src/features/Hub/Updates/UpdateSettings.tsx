@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Button } from "@/components/ui/button"
@@ -14,14 +14,19 @@ import { installRegistryAgent } from "../Agents/AcpSetup"
 import { AntigravityUpdate } from "./AntigravityUpdate"
 import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 
-export function UpdateSettings({ client, controls, terminals }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[] }) {
+export function UpdateSettings({ client, controls, terminals, focusHost }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[]; focusHost?: { id: string; nonce: number } }) {
   type Update = { id: string; name: string; kind: "runtime" | "codex"; version?: string }
   const [confirmation, setConfirmation] = useState<Update>()
-  const [busy, setBusy] = useState("")
+  const [busy, setBusy] = useState("open")
   const [error, setError] = useState<{ message: string; hostId?: string }>()
   const [revision, setRevision] = useState(0)
+  const sections = useRef(new Map<string, HTMLElement>())
   const { catalog, devices, refresh, setDevices, view } = controls
   const { preferences, update } = usePreferences()
+  useEffect(() => {
+    if (!focusHost?.id) return
+    sections.current.get(focusHost.id)?.scrollIntoView({ block: "nearest" })
+  }, [focusHost?.id, focusHost?.nonce])
 
   async function check() {
     await refresh()
@@ -33,7 +38,8 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
     try {
       if (action) await action()
       await check()
-      setRevision(value => value + 1)
+      // The agent rows already check on mount.
+      if (operation !== "open") setRevision(value => value + 1)
     } catch (cause) {
       setError({ hostId, message: cause instanceof Error ? cause.message : String(cause) })
       if (action) await check().catch(() => {})
@@ -48,7 +54,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
       { ...(codex ? { id: target.id, version: target.version } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)), target.id)
   }
 
-  const checkOnOpen = useEffectEvent(() => { void perform("check") })
+  const checkOnOpen = useEffectEvent(() => { void perform("open") })
   useEffect(() => { checkOnOpen() }, [client])
 
   const computers = [{ id: "local", name: "This computer" }, ...client.hosts.hosts]
@@ -58,7 +64,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
         <Switch id="auto-update" checked={preferences.autoUpdate} onCheckedChange={autoUpdate => update({ autoUpdate })} />
       </SettingRow>
     </div>
-    <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "check" ? "Checking…" : "Check for updates"}</Button>
+    <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "open" || busy === "check" ? "Checking…" : "Check for updates"}</Button>
     {!devices.expectedCatalogVersion && !busy && <p className="text-sm text-muted-foreground">Restart the hub from the current local build to enable device update checks.</p>}
     {error && !error.hostId && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
     {computers.map(({ id, name }) => {
@@ -87,7 +93,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
         : runtime === "available" ? catalogChange + "Update available from this hub."
         : runtime === "newer" ? "This device is newer. Rebuild the local desktop and hub."
         : runtime === "current" ? "Up to date" : "Runtime version has not been verified.")
-      return <section key={id} aria-label={name} className="space-y-2">
+      return <section key={id} ref={node => { if (node) sections.current.set(id, node); else sections.current.delete(id) }} aria-label={name} className="space-y-2">
         <h3 className="font-medium">{name}</h3>
         <div className="rounded-lg border bg-(--settings-surface) [&>*+*]:border-t">
           {local ? <SettingRow title="Helios desktop and hub" description="Updated together through your local build.">{null}</SettingRow> :

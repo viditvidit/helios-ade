@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url"
 import type { ProviderCapabilities } from "../src/shared/runtime.ts"
 import { attachmentBytes, attachmentLimit } from "../src/shared/chatAttachments.ts"
 import { qualifiedProjectMentions } from "../src/shared/projectReference.ts"
+import { promptLiterals } from "../src/shared/promptLiterals.ts"
 
 const media: Record<string, [type: "image" | "audio", mimeType: string]> = {
   ".png": ["image", "image/png"], ".jpg": ["image", "image/jpeg"], ".jpeg": ["image", "image/jpeg"],
@@ -20,7 +21,9 @@ export async function acpAttachments(prompt: string, cwd: string, capabilities: 
   let remaining = attachmentBytes
   const qualified = qualifiedProjectMentions(prompt).flatMap(({ kind, target }) =>
     kind === "file" && target.hostId === hostId && target.directory === cwd ? [target.path] : [])
-  const legacy = [...prompt.matchAll(/(?:^|\s)@file:("(?:[^"\\]|\\.)*"|[^\s]+)/g)].flatMap(match => {
+  const literal = promptLiterals(prompt)
+  const legacy = [...prompt.matchAll(/(?<!\S)@file:("(?:[^"\\]|\\.)*"|[^\s]+)/g)].flatMap(match => {
+    if (literal(match.index)) return []
     const reference = match[1]
     try { return [reference.startsWith('"') ? JSON.parse(reference) as string : reference] } catch { return [] }
   })

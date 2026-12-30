@@ -1,9 +1,10 @@
-import { File01Icon } from "@hugeicons/core-free-icons"
+import { File01Icon, FileSpreadsheetIcon, Pdf01Icon, Ppt01Icon, Xls01Icon } from "@hugeicons/core-free-icons"
 import {
   BashDark, BashLight, C, CPlusPlus, CSS, Docker, Dotenv, Git, GoDark, GoLight, HTML5, Java, JavaScript, JSON, Kotlin,
   MarkdownDark, MarkdownLight, Python, RDark, RLight, ReactDark, ReactLight, Ruby, RustDark, RustLight, Sass, Svelte, SVG, Swift, TypeScript, Vue,
 } from "@ridemountainpig/svgl-react"
 import type { ComponentType, SVGProps } from "react"
+import { cn } from "@/lib/utils"
 import { Icon } from "@/components/ui/icon"
 import { usePreference } from "@/shared/PreferencesProvider"
 
@@ -29,6 +30,11 @@ const byExtension: Record<string, FileType> = {
   json, jsonc: { ...json, name: "JSONC" },
   py: { name: "Python", grammar: "python", icon: Python },
   ipynb: { name: "Jupyter notebook", grammar: "json", icon: Python },
+  pdf: { name: "PDF" },
+  csv: { name: "CSV" },
+  tsv: { name: "TSV" },
+  xlsx: { name: "Excel workbook" },
+  pptx: { name: "PowerPoint presentation" },
   r,
   rs: { name: "Rust", grammar: "rust", icon: RustLight, darkIcon: RustDark },
   css: { name: "CSS", grammar: "css", icon: CSS },
@@ -75,7 +81,22 @@ export function FileTypeIcon({ path }: { path: string }) {
   const dark = usePreference(state => state.dark)
   const type = fileType(path)
   const Logo = (dark && type.darkIcon) || type.icon
+  const glyph = type.name === "PDF" ? Pdf01Icon : type.name === "Excel workbook" ? Xls01Icon : type.name === "PowerPoint presentation" ? Ppt01Icon
+    : type.name === "CSV" || type.name === "TSV" ? FileSpreadsheetIcon : File01Icon
   return Logo
     ? <Logo className="size-3.5 shrink-0 object-contain" width={14} height={14} aria-hidden="true" focusable="false" />
-    : <Icon icon={File01Icon} className="size-3.5 shrink-0 object-contain text-muted-foreground" size={14} />
+    : <Icon icon={glyph} className="size-3.5 shrink-0 object-contain text-muted-foreground" size={14} />
+}
+
+/** Keeps a path on one line, truncating middle directory segments so the start of the path and filename stay visible. */
+export function FilePath({ path, id, className, mutedDir = false }: {
+  path: string; id?: string; className?: string; mutedDir?: boolean
+}) {
+  const slash = path.lastIndexOf("/")
+  const dir = slash > 0 ? path.slice(0, slash) : ""
+  const name = slash > 0 ? path.slice(slash + 1) : path
+  return <bdi dir="ltr" id={id} title={path} className={cn("flex min-w-0 items-baseline whitespace-nowrap", className)}>
+    {dir && <span className={cn("min-w-0 truncate", mutedDir && "text-muted-foreground")}>{dir}</span>}
+    <span className="max-w-full min-w-0 shrink-0 truncate">{dir && <span className={mutedDir ? "text-muted-foreground" : undefined}>/</span>}{name}</span>
+  </bdi>
 }

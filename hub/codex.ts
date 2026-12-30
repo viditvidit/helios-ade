@@ -34,7 +34,7 @@ export class Codex {
   private ended = false
   private ready: Promise<unknown>
   private exited: Promise<void>
-  constructor(version: string, binary: string, home: string, receive: (frame: Frame) => void, failed: (error: Error) => void, launch?: { env: NodeJS.ProcessEnv; cwd: string }) {
+  constructor(version: string, binary: string, home: string, receive: (frame: Frame) => void | Promise<void>, failed: (error: Error) => void, launch?: { env: NodeJS.ProcessEnv; cwd: string }) {
     this.version = version
     // Account identity comes only from this home, never from inherited API credentials.
     const env = { ...codexEnvironment(binary, launch?.env), CODEX_HOME: home }
@@ -51,6 +51,7 @@ export class Codex {
     this.process.stdin.on("error", fail)
     // Drain stderr without exposing provider diagnostics or credentials in HTTP responses.
     this.process.stderr.resume()
+    const protocolError = () => { fail(new Error("Codex protocol stream failed")); void this.close() }
     createInterface({ input: this.process.stdout, crlfDelay: Infinity }).on("line", line => {
       try {
         const frame = JSON.parse(line) as Frame
@@ -60,8 +61,8 @@ export class Codex {
           if (!pending) return
           this.pending.delete(frame.id); clearTimeout(pending.timer)
           if (frame.error) pending.reject(new CodexRequestError(frame.error.message)); else pending.resolve(frame.result)
-        } else receive(frame)
-      } catch { fail(new Error("Codex protocol stream failed")); this.close() }
+        } else receive(frame)?.catch(protocolError)
+      } catch { protocolError() }
     })
     this.ready = this.call("initialize", { clientInfo: { name: "helios", version: "0.1.0" }, capabilities: { experimentalApi: true } }, 10_000).then(() => this.write({ method: "initialized" }))
     void this.ready.catch(() => {})

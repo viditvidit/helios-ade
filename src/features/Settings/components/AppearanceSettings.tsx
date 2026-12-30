@@ -9,6 +9,7 @@ import { isMacDesktop } from "@/shared/useMacPreference"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { colorThemes, type ColorTheme, type ColorThemeId } from "@/shared/colorThemes"
 import { selectedColorTheme, usePreferences, type Preferences } from "@/shared/PreferencesProvider"
+import { SidebarCustomizer, type SidebarSample } from "@/app/Sidebar/SidebarCustomizer"
 import { SettingRow } from "./SettingRow"
 
 const modes = [
@@ -34,7 +35,7 @@ function HourSelect({ id, label, value, onChange }: { id: string; label: string;
   )
 }
 
-function Choice<K extends "uiFont" | "density" | "chatWidth" | "liveWork">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
+function Choice<K extends "uiFont" | "density" | "chatWidth" | "liveWork" | "replyMediaOpenIn">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
   const { preferences, update } = usePreferences()
   return (
     <Select value={preferences[setting]} onValueChange={(value) => update({ [setting]: value } as Partial<Preferences>)}>
@@ -120,7 +121,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
   </section>
 }
 
-export function AppearanceSettings() {
+export function AppearanceSettings({ sidebarSample }: { sidebarSample: SidebarSample }) {
   const { preferences, update, highRefreshRateError } = usePreferences()
   return <>
     <ThemePicker />
@@ -159,7 +160,13 @@ export function AppearanceSettings() {
         <SettingRow id="appearance-live-work" title="Work while running" description="How much an agent shows while it works. Expand Working to see every step.">
           <Choice id="appearance-live-work" setting="liveWork" options={[["verbose", "Every step"], ["summary", "Latest step"], ["status", "Status only"]]} />
         </SettingRow>
+        <SettingRow id="appearance-reply-media" title="Open images and videos in" description="Where images and videos in chat open when you select them.">
+          <Choice id="appearance-reply-media" setting="replyMediaOpenIn" options={[["dialog", "Dialog"], ["sidebar", "Right sidebar"]]} />
+        </SettingRow>
       </FieldGroup>
+    </Section>
+    <Section id="settings-sidebar" title="Sidebar">
+      <SidebarCustomizer sample={sidebarSample} />
     </Section>
   </>
 }

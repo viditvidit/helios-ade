@@ -1,25 +1,22 @@
 import { useCallback, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { DiffCounts, TurnDiffTotals, FileTypeIcon, fileName } from "@/features/Workbench"
+import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
 import type { TurnReview } from "@/features/Sessions"
 import type { SavedTurn } from "@/shared/hub"
 import { turnFileChanges } from "@/shared/turnFileChanges"
 
-export function TurnChangeCounts({ turn, checkout }: { turn: SavedTurn; checkout?: string }) {
-  const files = useMemo(() => turnFileChanges(turn, checkout), [turn, checkout])
-  return <TurnDiffTotals files={files} />
+export function replyFileChanges(segments: SavedTurn[]) {
+  return segments.flatMap((turn, index) => {
+    if (turn.error || turn.stopped || (turn.runState && turn.runState !== "completed" && turn.runState !== "running")) return []
+    return turnFileChanges(turn).map(file => ({ ...file, turnId: turn.id, stage: index + 1 }))
+  })
 }
 
 export function TurnFiles({ segments, reviewChanges }: { segments: SavedTurn[]; reviewChanges?: (review: TurnReview) => void }) {
   const { files, pathCounts } = useMemo(() => {
     const pathCounts = new Map<string, number>()
-    const files = segments.flatMap((turn, index) => {
-      if (turn.error || turn.stopped || (turn.runState && turn.runState !== "completed")) return []
-      return turnFileChanges(turn).map(file => {
-        pathCounts.set(file.path, (pathCounts.get(file.path) ?? 0) + 1)
-        return { ...file, turnId: turn.id, stage: index + 1 }
-      })
-    })
+    const files = replyFileChanges(segments)
+    for (const file of files) pathCounts.set(file.path, (pathCounts.get(file.path) ?? 0) + 1)
     return { files, pathCounts }
   }, [segments])
   const [edges, setEdges] = useState({ top: false, bottom: false })

@@ -4,7 +4,7 @@
 #import <string.h>
 
 typedef struct { double left, top, width, height, radius; } HeliosCutout;
-typedef struct { double left, top, width, height; } HeliosBounds;
+typedef struct { double left, top, width, height, logicalWidth, logicalHeight; } HeliosBounds;
 
 // The child browser paints above the app renderer. Cut the same holes in its
 // compositing layer and hit testing so the renderer can draw and receive clicks.
@@ -21,6 +21,19 @@ typedef struct { double left, top, width, height; } HeliosBounds;
         CGContextAddPath(context, (__bridge CGPathRef)cutout);
         CGContextFillPath(context);
     }
+}
+@end
+
+// Keep the mask in window coordinates. AppKit maps events into the logical
+// viewport via the inner view's frame-to-bounds transform.
+@interface HeliosViewport : NSView
+@end
+@implementation HeliosViewport
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.subviews.count) [self removeFromSuperview];
+    });
 }
 @end
 
@@ -51,8 +64,10 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
     WKWebView *view = (__bridge WKWebView *)nativeView;
     HeliosPreviewClip *clip;
     NSView *parent = view.superview;
-    if ([parent isKindOfClass:HeliosPreviewClip.class]) {
-        clip = (HeliosPreviewClip *)parent;
+    HeliosViewport *viewport;
+    if ([parent isKindOfClass:HeliosViewport.class]) {
+        viewport = (HeliosViewport *)parent;
+        clip = (HeliosPreviewClip *)viewport.superview;
     } else if (!bounds) {
         view.hidden = YES;
         return;
@@ -65,8 +80,11 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
         clip.wantsLayer = YES;
         [parent addSubview:clip positioned:NSWindowAbove relativeTo:view];
         [view removeFromSuperview];
-        view.frame = [clip convertRect:frame fromView:nil];
-        [clip addSubview:view];
+        viewport = [[HeliosViewport alloc] initWithFrame:[clip convertRect:frame fromView:nil]];
+        viewport.autoresizesSubviews = NO;
+        [clip addSubview:viewport];
+        view.autoresizingMask = NSViewNotSizable;
+        [viewport addSubview:view];
         if (restoreFocus) [view.window makeFirstResponder:focused];
     } else {
         return;
@@ -79,7 +97,11 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
     if (bounds) {
         NSRect frame = NSMakeRect(bounds->left, NSHeight(clip.bounds) - bounds->top - bounds->height,
                                   bounds->width, bounds->height);
-        if (!NSEqualRects(view.frame, frame)) view.frame = frame;
+        NSRect logical = NSMakeRect(0, 0, bounds->logicalWidth ?: frame.size.width,
+                                    bounds->logicalHeight ?: frame.size.height);
+        if (!NSEqualRects(viewport.frame, frame)) viewport.frame = frame;
+        if (!NSEqualRects(viewport.bounds, logical)) viewport.bounds = logical;
+        if (!NSEqualRects(view.frame, logical)) view.frame = logical;
     }
     if (!bounds || !count) {
         clip.cutouts = nil;
@@ -174,10 +196,51 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
 }
 @end
 
+// Only preview children opt into WebKit's private in-process inspector.
+@protocol HeliosInspector <NSObject>
+- (void)show;
+@end
+
+@interface WKWebView (HeliosInspector)
+- (id<HeliosInspector>)_inspector;
+@end
+
+static bool enableInspector(WKWebView *view) {
+    @try {
+        [view.configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
+        return true;
+    } @catch (NSException *exception) {
+        return false;
+    }
+}
+
+bool helios_preview_inspect(void *nativeView) {
+    WKWebView *view = (__bridge WKWebView *)nativeView;
+    @try {
+        if (!view.window || view.hidden || ![view respondsToSelector:@selector(_inspector)] || !enableInspector(view)) return false;
+        id<HeliosInspector> inspector = [view _inspector];
+        if (![inspector respondsToSelector:@selector(show)]) return false;
+        [inspector show];
+        return true;
+    } @catch (NSException *exception) {
+        return false;
+    }
+}
+
+// WebKit supplies the opener's configuration. Keep its data store and opener
+// relationship but avoid sharing the preview's developer preferences.
+void helios_popup_preferences(void *configuration) {
+    WKWebViewConfiguration *config = (__bridge WKWebViewConfiguration *)configuration;
+    WKPreferences *preferences = [WKPreferences new];
+    preferences.javaScriptCanOpenWindowsAutomatically = config.preferences.javaScriptCanOpenWindowsAutomatically;
+    config.preferences = preferences;
+}
+
 static char navigationKey;
 
 void helios_preview_observe_navigation(void *nativeView) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
+    enableInspector(view);
     HeliosPreviewNavigation *delegate = [HeliosPreviewNavigation new];
     delegate.upstream = view.navigationDelegate;
     objc_setAssociatedObject(view, &navigationKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -194,11 +257,16 @@ char *helios_preview_copy_location(void *nativeView, uint8_t *state, char **fail
     return url ? strdup(url) : NULL;
 }
 
+API_AVAILABLE(macos(10.15))
+static void snapshotWithoutWaiting(WKSnapshotConfiguration *config) {
+    config.afterScreenUpdates = NO;
+}
+
 void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(void *, const char *)) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
     WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
     config.snapshotWidth = @(MIN(view.bounds.size.width, 1200));
-    config.afterScreenUpdates = NO;
+    if ([config respondsToSelector:@selector(setAfterScreenUpdates:)]) snapshotWithoutWaiting(config);
 
     // A stalled page must not keep the native view above an open menu.
     __block BOOL finished = NO;
@@ -283,8 +351,23 @@ char *helios_browser_safari_version(void) {
     return version.length ? strdup(version.UTF8String) : NULL;
 }
 
-// Pages read prefers-color-scheme from the web view's appearance, so follow the app's theme
-// rather than the system's.
+// Keep the override on the live page, including when it moves between windows.
+static char appearanceKey;
+
+API_AVAILABLE(macos(10.14))
+static NSAppearance *darkAppearance(void) {
+    return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+}
+
+void helios_preview_appearance(void *nativeView, bool follow, bool dark) {
+    NSView *view = (__bridge NSView *)nativeView;
+    objc_setAssociatedObject(view, &appearanceKey, follow ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    bool supportsDark = [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){10, 14, 0}];
+    view.appearance = dark && supportsDark ? darkAppearance() : [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+}
+
 void helios_preview_set_dark(void *view, bool dark) {
-    ((__bridge NSView *)view).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    if (!objc_getAssociatedObject((__bridge NSView *)view, &appearanceKey)) {
+        helios_preview_appearance(view, true, dark);
+    }
 }

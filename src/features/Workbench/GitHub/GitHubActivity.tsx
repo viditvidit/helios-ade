@@ -8,7 +8,7 @@ import type { GitHubActivity as Entry, GitHubRef } from "@/shared/github"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubMarkdown } from "./GitHubMarkdown"
-import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions, useGitHubDraft } from "./GitHubWrites"
+import { activityLabel, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubMessageActions, useGitHubDraft, useGitHubEdit } from "./GitHubWrites"
 import { ReviewDiff } from "../Git/ReviewFind"
 
 function CommentDiff({ entry }: { entry: Entry }) {
@@ -24,6 +24,9 @@ function isReviewEvent(entry: Entry) {
 
 function Message({ entry, label, active, open, reply }: { entry: Entry; label: string; active?: string; open: (ref: GitHubRef) => void; reply?: boolean }) {
   const ref = useRef<HTMLElement>(null)
+  const actions = useContext(GitHubActions)
+  const edit = useGitHubEdit(`${actions?.draftKey}:edit:${entry.id}`)
+  const editable = Boolean(actions && entry.canEdit && entry.commentId && (entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review"))
   const highlighted = Boolean(active && entry.url?.endsWith(active))
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView({ block: "nearest" }) }, [highlighted])
   const review = entry.kind === "review" ? entry.state : undefined
@@ -53,8 +56,8 @@ function Message({ entry, label, active, open, reply }: { entry: Entry; label: s
           {time}
         </div>
       </header>
-      {body}
-      <GitHubMessageActions entry={entry} />
+      {editable && edit.editing ? <div className="mt-2.5"><GitHubEditForm label="Edit comment" edit={edit} save={text => actions!.edit(entry, text)} /></div> : body}
+      <GitHubMessageActions entry={entry} edit={editable && !edit.editing ? () => edit.start(entry.body) : undefined} />
     </div>
   </article>
 }

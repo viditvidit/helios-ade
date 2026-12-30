@@ -27,8 +27,8 @@ export async function installRegistryAgent(client: HubClient, hostId: string, id
   if (result.error || !result.complete) throw new Error(result.error ?? "The ACP Registry installation did not complete")
 }
 
-export function AcpSetup({ client, hostId, busy, refresh }: {
-  client: HubClient; hostId: string; busy: boolean; refresh: () => Promise<unknown>
+export function AcpSetup({ client, hostId, busy, working, setWorking, onAdded }: {
+  client: HubClient; hostId: string; busy: boolean; working: string; setWorking: (action: string) => void; onAdded: () => void
 }) {
   const [entries, setEntries] = useState<RegistryAgent[]>()
   const [installed, setInstalled] = useState<InstalledAgent[]>()
@@ -37,7 +37,6 @@ export function AcpSetup({ client, hostId, busy, refresh }: {
   const [name, setName] = useState("")
   const [binary, setBinary] = useState("")
   const [args, setArgs] = useState("")
-  const [working, setWorking] = useState("")
   const [errors, setErrors] = useState<Partial<Record<SetupSection, string>>>({})
   const id = useId()
 
@@ -67,8 +66,7 @@ export function AcpSetup({ client, hostId, busy, refresh }: {
 
   async function connectInstalled(agent: InstalledAgent) {
     await client.api("/accounts/acp-registry", { hostId, action: "connect-installed", id: agent.id })
-    setInstalled(previous => previous?.map(entry => entry.id === agent.id ? { ...entry, connected: true } : entry))
-    await refresh()
+    onAdded()
   }
 
   return <section aria-label="Connect ACP agents" className="space-y-2">
@@ -123,7 +121,7 @@ export function AcpSetup({ client, hostId, busy, refresh }: {
               void perform("registry", "use-installed", () => connectInstalled(installedMatch))}>
               {working === "use-installed" ? "Connecting…" : "Use installed agent"}
             </Button> : <Button className="self-start" size="sm" disabled={disabled || !agent?.available} onClick={() => {
-              if (agent) void perform("registry", "install", async () => { await installRegistryAgent(client, hostId, agent.id, "install"); await refresh() })
+              if (agent) void perform("registry", "install", async () => { await installRegistryAgent(client, hostId, agent.id, "install"); onAdded() })
             }}>{working === "install" ? "Installing…" : "Install agent"}</Button>}
         </>}
         {inlineError("registry")}
@@ -139,10 +137,7 @@ export function AcpSetup({ client, hostId, busy, refresh }: {
           catch { throw new Error('Enter a JSON array with straight double quotes, such as ["acp"].') }
           if (!Array.isArray(argumentsList) || !argumentsList.every(arg => typeof arg === "string")) throw new Error("Enter the arguments as a JSON array of strings.")
           await client.api("/accounts", { hostId, kind: "acp", name, acp: { binary: binary.trim(), args: argumentsList } })
-          setName(""); setBinary(""); setArgs("")
-          await refresh()
-          try { setInstalled(await scanInstalled(client, hostId)) }
-          catch { setErrors(previous => ({ ...previous, installed: "Could not refresh installed agents." })) }
+          onAdded()
         })
       }}>
         <Label htmlFor={id + "-name"}>Account name</Label>

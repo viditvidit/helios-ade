@@ -1,8 +1,9 @@
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
-import { summarizeThread, type ChatSummary } from "@/shared/chatSummary"
-import { chatTitleText } from "@/shared/previewText"
+import { maxChangedPaths, summarizeThread, type ChatSummary } from "@/shared/chatSummary"
+import { isHeliosContextTitle, promptTitle } from "@/shared/previewText"
+export { promptTitle }
 
 export type Turn = {
   nativeTitle?: string
@@ -27,6 +28,8 @@ export type Turn = {
   parts: TranscriptPart[]
   images?: string[]
   attachments?: ChatAttachment[]
+  /** Images and videos the agent attached to this reply. */
+  media?: import("@/shared/replyMedia").ReplyMedia[]
   startedAt?: number
   finishedAt?: number
   error?: string
@@ -39,8 +42,21 @@ export type FileRoot = { computerId: string; directory: string }
 
 export type TurnReview = { turnId: string; path: string }
 
+export type SidebarImage = {
+  source: string
+  alt: string
+  directory?: string
+  clipboard?: boolean
+  computerId?: string
+  access?: import("@/shared/hosts").WorkspaceAccess
+  readSourceImage?: (path: string) => Promise<string>
+}
+export type SidebarMedia =
+  | { file: import("@/shared/replyMedia").ReplyMedia; image?: never }
+  | { image: SidebarImage; file?: never }
+
 export type WorkbenchTab =
-  | { id: "changes"; kind: "panel"; chatId?: string; review?: TurnReview }
+  | { id: "changes"; kind: "panel"; chatId?: string; review?: TurnReview; source?: "turn" | "uncommitted" }
   | { id: "files"; kind: "panel" }
   | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
   | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute
@@ -48,6 +64,9 @@ export type WorkbenchTab =
       profile?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
+  /** An image or video attached to a chat message. */
+  | { id: string; kind: "media"; file: import("@/shared/replyMedia").ReplyMedia; image?: never }
+  | { id: string; kind: "media"; image: SidebarImage; file?: never }
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
@@ -102,6 +121,7 @@ export function summaryOf(session: Session): ChatSummary {
       const loaded = new Set(session.turns.map(turn => turn.id))
       summary = { ...summary, hasHistory: summary.hasHistory || previous.hasHistory,
         hasFileChanges: summary.hasFileChanges || previous.hasFileChanges || (previous.lastTurn?.changedFiles ? true : undefined),
+        changedPaths: [...new Set([...summary.changedPaths ?? [], ...previous.changedPaths ?? []])].slice(0, maxChangedPaths),
         lastAcceptedPromptAt: Math.max(summary.lastAcceptedPromptAt ?? 0, previous.lastAcceptedPromptAt ?? 0) || undefined,
         ancestry: [...previous.ancestry.filter(turn => !loaded.has(turn.id)), ...summary.ancestry],
         githubRefs: [...summary.githubRefs, ...previous.githubRefs.filter(ref => !loaded.has(ref.runId))],
@@ -140,6 +160,11 @@ export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
     (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory &&
       entry.root?.computerId === tab.root?.computerId && entry.root?.directory === tab.root?.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown) ||
+    (entry.kind === "media" && tab.kind === "media" && (entry.file && tab.file
+      ? entry.file.hash === tab.file.hash && entry.file.name === tab.file.name
+      : Boolean(entry.image && tab.image && entry.image.source === tab.image.source &&
+        entry.image.directory === tab.image.directory && entry.image.clipboard === tab.image.clipboard &&
+        entry.image.computerId === tab.image.computerId))) ||
     (entry.kind === "scratchpad" && tab.kind === "scratchpad" &&
       ((tab.scratchpadId && entry.scratchpadId === tab.scratchpadId) ||
        (tab.draftId && entry.draftId === tab.draftId))) ||
@@ -249,14 +274,14 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
     [id, { ...draft, workbenchTabs: storedTabs(draft.workbenchTabs) }])) : state.newDrafts
   return { ...state, newDrafts, projects: state.projects.map(project => ({
     ...project, sessions: project.sessions.map(session => {
-      // Open plans can contain read-through transcript content, so keep their tabs in memory.
-      const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
-      const history = session.workbenchHistory?.filter(id => !plans.has(id))
+      // Open plans and non-artifact images can contain transcript content or data URLs, so keep their tabs in memory.
+      const ephemeral = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan" || (tab.kind === "media" && !tab.file)).map(tab => tab.id))
+      const history = session.workbenchHistory?.filter(id => !ephemeral.has(id))
       const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, historyError: _historyError, ...stored } = session
       return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
-        workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => tab.kind !== "plan")),
+        workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => !ephemeral.has(tab.id))),
         workbenchHistory: history,
-        activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] ?? "" : session.activeWorkbenchTab,
+        activeWorkbenchTab: ephemeral.has(session.activeWorkbenchTab ?? "") ? history?.[0] ?? "" : session.activeWorkbenchTab,
       }
     }),
   })) }
@@ -280,17 +305,21 @@ export function editProject(state: DesktopState, id: string, edit: (project: Pro
   return { ...state, projects: state.projects.map(project => projectKey(project) === id ? edit(project) : project) }
 }
 
-/** A readable title from the chat's first message until its agent names the chat. */
-export function promptTitle(prompt: string, attachmentName: string | undefined, fallback: string) {
-  return (prompt.trim() ? chatTitleText(prompt, attachmentName || fallback) : attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
+/** Moves a delegated chat's composer to the model and mode of its newest delegation. */
+export function withDelegatedSettings(session: Session, { modelId, mode, permission, reasoningEffort }: Pick<Session, "modelId" | "mode" | "permission" | "reasoningEffort">): Session {
+  return { ...session, modelId, mode, permission, reasoningEffort, agentMode: undefined, participantId: undefined, fast: undefined }
 }
 
 /** Adopts the latest agent-given title until the user renames the chat. */
 export function withNativeTitle(session: Session, previous: readonly Turn[]): Session {
-  const title = [...session.turns].reverse().find(turn => turn.nativeTitle)?.nativeTitle
-  const first = previous[0]
-  if (session.titleRenamed || !title || title === session.title || !first) return session
-  const unchanged = session.title === promptTitle(first.prompt, first.attachments?.[0]?.name, session.title) ||
+  const title = [...session.turns].reverse().find(turn => turn.nativeTitle && !isHeliosContextTitle(turn.nativeTitle))?.nativeTitle
+  const first = previous[0] ?? session.turns[0]
+  if (session.titleRenamed || !first) return session
+  const fallback = promptTitle(first.prompt, first.attachments?.[0]?.name, session.parentThreadId ? "Side chat" : "New session")
+  if (!title) return isHeliosContextTitle(session.title) && fallback !== session.title ? { ...session, title: fallback } : session
+  if (title === session.title) return session
+  const unchanged = isHeliosContextTitle(session.title) ||
+    session.title === promptTitle(first.prompt, first.attachments?.[0]?.name, session.title) ||
     session.title === (first.prompt || first.attachments?.[0]?.name || session.title).replace(/\s+/g, " ").slice(0, 80) ||
     previous.some(turn => turn.nativeTitle === session.title)
   return unchanged ? { ...session, title } : session

@@ -1,5 +1,5 @@
 import type { ProjectFolder } from "./hub.js"
-import { codeFences } from "./codeFences.ts"
+import { promptLiterals } from "./promptLiterals.ts"
 
 export type ProjectReference = ProjectFolder & { path: string }
 
@@ -29,9 +29,9 @@ export function projectRelativePath(value: unknown): value is string {
 
 export function qualifiedProjectMentions(prompt: string) {
   if (!prompt.includes("@project-")) return []
-  const fences = codeFences(prompt)
+  const literal = promptLiterals(prompt)
   return [...prompt.matchAll(/(?<!\S)@project-(file|folder):([\w%./~-]+)/g)].flatMap(match => {
-    if (fences.some(fence => match.index >= fence.start && match.index < fence.end)) return []
+    if (literal(match.index)) return []
     const target = parseProjectReference(match[2])
     return target ? [{ kind: match[1], token: match[0], offset: match.index, target }] : []
   })

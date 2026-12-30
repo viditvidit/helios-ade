@@ -20,6 +20,8 @@ import { ImportSettings } from "./Imports/ImportSettings"
 import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
+import { WorktreeSettings } from "./WorktreeSettings"
+import { SetupRequest, WorktreeActivity } from "./WorktreeSetup"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
@@ -94,10 +96,17 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
 
-  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
+  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} warningClient={client} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
+    worktreeActivity={client && (owns => <WorktreeActivity view={controls.view} client={client} owns={owns} />)}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
+      setups: controls.view.setups?.filter(job => job.threadId === thread.id || job.parent === thread.id),
+      setupRow: (id, compact) => {
+        const job = controls.view.setups?.find(row => row.threadId === id)
+        if (!job || job.state === "done" && (compact || job.duration === undefined)) return null
+        return <SetupRequest key={job.attempt} job={job} client={client} compact={compact} />
+      },
       requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,
       planActions: approval => <PlanApprovalActions key={approval.id} approval={approval}
@@ -107,7 +116,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         change: input => client.changeQueuedFollowUp(input),
       },
     }) : undefined}
-    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals) => ({
+    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals, focusHost) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
@@ -126,11 +135,12 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             if (changes.folders) await saveFolders(projectKey(project), changes.folders)
             else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
-      agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
-      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
+      agent: client ? <RuntimeSettings client={client} controls={controls} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
+      worktrees: client && <WorktreeSettings client={client} terminals={terminals} />,
+      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       devices: <>
         <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
-        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
+        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} focusHost={focusHost} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
       </>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />

@@ -37,6 +37,25 @@ export function chatTitleText(title: string, fallback = "New session") {
   return previewText(code.slice(1).join("\n")) || previewText(code[0]) || fallback
 }
 
+/** A readable title from the chat's first message until its agent names the chat. */
+export function promptTitle(prompt: string, attachmentName: string | undefined, fallback: string) {
+  return (prompt.trim() ? chatTitleText(prompt, attachmentName || fallback) : attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
+}
+
+const heliosParticipantPrefix = "a participant in this helios chat."
+const heliosContextHeader = /^(?:Answer the request in this side chat\b|Unseen shared messages follow as quoted history\b|Helios delegation continuation:|Current user message:|The user prefers visual replies without having to ask\b|Helios can render structured parts of a reply as native components\b|Historical content below is attributed, quoted evidence\b|Original user objective \(excerpt; full text via itemId\b|Workspace:\s*(?:\/|[A-Za-z]:\\))/i
+
+/** True when a native agent titled the chat from Helios's injected prompt preamble instead of the user's request. */
+export function isHeliosContextTitle(title: string) {
+  const text = title.replace(/\s+/g, " ").trim()
+  if (!text) return false
+  if (heliosContextHeader.test(text)) return true
+  const participant = /^You are [^,\r\n]+,\s*(.+)$/i.exec(text)
+  if (!participant) return false
+  const rest = participant[1].replace(/(?:\.{2,}|…)$/, "").trim().toLowerCase()
+  return rest.startsWith("a participant in this helios chat") || (rest.length >= 16 && heliosParticipantPrefix.startsWith(rest))
+}
+
 /**
  * One readable paragraph of a reply for a sidebar row. Code, diagrams, generated UI and tables are skipped; the last prose
  * paragraph wins, then any earlier text block, so a reply that is mostly a plan or a visual still shows a sentence.

@@ -1,11 +1,12 @@
 import { Markdown } from "@tanstack/markdown/react"
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ComponentPropsWithoutRef, RefObject } from "react"
 import { ArrowDown01Icon, SourceCodeIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { CopyButton } from "@/components/CopyButton"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { StaticHtmlFrame } from "@/components/StaticHtmlFrame"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import syntax from "@/shared/highlightCode.module.css"
 import { highlightCode } from "@/shared/highlightCode"
@@ -123,7 +124,7 @@ function CellMarkdown({ text, attachments = {}, path, navigate, scroller }: {
     img({ src, alt }: ComponentPropsWithoutRef<"img">) {
       const source = typeof src === "string" && src.startsWith("attachment:") ? attachments[src.slice(11)] : src
       return typeof source === "string" && source.startsWith("data:image/")
-        ? <img src={source} alt={alt ?? ""} className="h-auto max-w-full dark:bg-white" />
+        ? <img src={source} alt={alt ?? ""} loading="lazy" decoding="async" className="h-auto max-w-full dark:bg-white" />
         : alt ? <span className="text-muted-foreground">{alt}</span> : null
     },
   }), [attachments, navigate, path, scroller])
@@ -160,72 +161,22 @@ function Output({ output, label, path, navigate, scroller }: {
 function PlotImage({ src, label }: { src: string; label: string }) {
   const { dark } = usePreferences()
   const [original, setOriginal] = useState(false)
-  if (!dark) return <img src={src} alt={label} className="h-auto max-w-full self-start rounded-lg" />
+  if (!dark) return <img src={src} alt={label} loading="lazy" decoding="async" className="h-auto max-w-full self-start rounded-lg" />
   return <button type="button" className="self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     aria-label={`${label}, original colors`} aria-pressed={original} title={original ? "Match theme colors" : "Show original colors"} onClick={() => setOriginal(!original)}>
-    <img src={src} alt="" className={`block h-auto max-w-full rounded-lg ${original ? "bg-white" : "invert hue-rotate-180"}`} />
+    <img src={src} alt="" loading="lazy" decoding="async" className={`block h-auto max-w-full rounded-lg ${original ? "bg-white" : "invert hue-rotate-180"}`} />
   </button>
 }
 
-// A script-free document: no requests leave the frame, and only embedded images and inline styles load.
-const frameCsp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"
-const frameMaxHeight = 480
-
-function frameDocument(html: string, dark: boolean) {
-  const style = getComputedStyle(document.body)
-  const token = (name: string) => style.getPropertyValue(name).trim()
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${frameCsp}"><style>
-:root{color-scheme:${dark ? "dark" : "light"}}
-html,body{margin:0;background:transparent;color:${token("--foreground")};font:12px/1.5 ${style.fontFamily}}
-body{padding:2px 4px}
+const notebookHtmlCss = `
+body{padding:2px 4px;font-size:12px}
 table{border-collapse:collapse;border:0;font-variant-numeric:tabular-nums}
-th,td{padding:4px 8px;border:0;border-bottom:1px solid ${token("--border")};text-align:end;white-space:nowrap}
+th,td{padding:4px 8px;border:0;border-bottom:1px solid var(--border);text-align:end;white-space:nowrap}
 th{font-weight:600}
-thead th{border-bottom-color:${token("--muted-foreground")}}
-a{color:inherit}
-img{max-width:100%;height:auto}
-</style></head><body>${html}</body></html>`
-}
+thead th{border-bottom-color:var(--muted-foreground)}
+a{color:inherit}`
 
 /** Static HTML output, such as a pandas table, in a sandboxed frame that mounts only near the viewport. */
 function HtmlOutput({ html, label, scroller }: { html: string; label: string; scroller: RefObject<HTMLElement | null> }) {
-  const { dark, colorThemeId, preferences } = usePreferences()
-  const holder = useRef<HTMLDivElement>(null)
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [near, setNear] = useState(false)
-  const [height, setHeight] = useState<number>()
-
-  useEffect(() => {
-    const node = holder.current
-    if (!node) return
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { root: scroller.current, rootMargin: "160px 0px" })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [scroller])
-
-  useEffect(() => {
-    const node = frame.current
-    if (!node) return
-    // Same-origin without scripts lets the preview measure the static page; the page itself can't run anything.
-    const measure = () => {
-      const content = node.contentDocument?.documentElement
-      if (content) setHeight(Math.min(frameMaxHeight, content.scrollHeight))
-    }
-    const resize = new ResizeObserver(measure)
-    resize.observe(node)
-    node.addEventListener("load", measure)
-    return () => {
-      resize.disconnect()
-      node.removeEventListener("load", measure)
-    }
-  }, [near])
-
-  useEffect(() => {
-    // Read the tokens after the appearance provider applies them to the document.
-    if (frame.current) frame.current.srcdoc = frameDocument(html, dark)
-  }, [html, dark, near, colorThemeId, preferences.uiFont])
-
-  return <div ref={holder} style={{ minHeight: height ?? 64 }}>
-    {near && <iframe ref={frame} title={label} sandbox="allow-same-origin" className="block w-full border-0" style={{ height: height ?? 64 }} />}
-  </div>
+  return <StaticHtmlFrame html={html} title={label} maxHeight={480} extraCss={notebookHtmlCss} scroller={scroller} />
 }

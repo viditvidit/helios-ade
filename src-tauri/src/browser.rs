@@ -1,7 +1,12 @@
+#[cfg(target_os = "macos")]
+mod tools;
+mod downloads;
+use downloads::download_handler;
+
 use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{
-        DownloadEvent, NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse,
+        NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse,
         WebviewBuilder,
     },
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
@@ -17,6 +22,10 @@ pub struct Bounds {
     top: f64,
     width: f64,
     height: f64,
+    #[serde(default, rename = "logicalWidth")]
+    logical_width: f64,
+    #[serde(default, rename = "logicalHeight")]
+    logical_height: f64,
 }
 
 impl Bounds {
@@ -24,6 +33,8 @@ impl Bounds {
         if ![self.left, self.top, self.width, self.height]
             .iter()
             .all(|value| (0.0..=32768.0).contains(value))
+            || !((self.logical_width == 0.0 && self.logical_height == 0.0)
+                || [self.logical_width, self.logical_height].iter().all(|v| (1.0..=32768.0).contains(v)))
             || self.width < 1.0
             || self.height < 1.0
         {
@@ -106,6 +117,7 @@ fn hide_window_previews(app: &AppHandle, window_label: &str, except: Option<&str
 fn close_window_previews(app: &AppHandle, window_label: &str) {
     for (label, view) in app.webviews() {
         if label.starts_with("preview-") && view.window().label() == window_label {
+            downloads::forget(&label);
             let _ = layout_preview(&view, None, Vec::new());
             let _ = view.close();
         }
@@ -138,6 +150,21 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    Downloads,
+    #[cfg(target_os = "macos")]
+    Print,
+    #[cfg(target_os = "macos")]
+    HardReload,
+    #[cfg(target_os = "macos")]
+    Zoom { percent: u16 },
+    #[cfg(target_os = "macos")]
+    Appearance { dark: Option<bool> },
+    #[cfg(target_os = "macos")]
+    Inspect,
+    #[cfg(target_os = "macos")]
+    Screenshot { destination: tools::Destination },
+    #[cfg(target_os = "macos")]
+    Find { query: String, backwards: bool },
     Retry,
     OpenExternal,
     Location,
@@ -277,7 +304,7 @@ fn apply_theme(view: &Webview) {
     let _ = view;
 }
 
-/// Follows the app's theme instead of the system's in every browser tab and popup.
+/// Tabs without an explicit override and all popups follow Helios.
 #[tauri::command]
 pub fn browser_theme(app: AppHandle, dark: bool) {
     DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
@@ -347,6 +374,7 @@ fn track_profile(label: &str, profile: &str) {
 
 /// Closes every tab view and popup using `profile` and returns their labels.
 pub fn close_profile_views(app: &AppHandle, profile: &str) -> Vec<String> {
+    downloads::forget(profile);
     let labels: Vec<String> = profile_views()
         .lock()
         .map(|mut views| {
@@ -411,67 +439,6 @@ fn permission_handler(
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DownloadNotice {
-    name: String,
-    path: Option<String>,
-    state: &'static str,
-}
-
-/// Downloads save to the Downloads folder under WebKit's suggested, de-duplicated name.
-fn download_handler(
-    app: &AppHandle,
-    label: String,
-) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
-    let app = app.clone();
-    // WebKit reports completions by URL only; repeated downloads of one URL finish in order.
-    let started = std::sync::Mutex::new(std::collections::HashMap::<
-        String,
-        std::collections::VecDeque<std::path::PathBuf>,
-    >::new());
-    move |_view, event| {
-        let notice = match event {
-            DownloadEvent::Requested { url, destination } => {
-                if let Ok(mut started) = started.lock() {
-                    started.entry(url.to_string()).or_default().push_back(destination.clone());
-                }
-                DownloadNotice { name: file_name(destination), path: None, state: "started" }
-            }
-            DownloadEvent::Finished { url, path, success } => {
-                // macOS reports no path on completion, so use the one chosen when it started.
-                let path = path
-                    .filter(|path| !path.as_os_str().is_empty())
-                    .or_else(|| {
-                        let mut started = started.lock().ok()?;
-                        let queue = started.get_mut(url.as_str())?;
-                        let path = queue.pop_front();
-                        if queue.is_empty() {
-                            started.remove(url.as_str());
-                        }
-                        path
-                    });
-                DownloadNotice {
-                    name: path.as_deref().map(file_name).unwrap_or_else(|| "File".into()),
-                    path: path.filter(|_| success).map(|path| path.to_string_lossy().into_owned()),
-                    state: if success { "finished" } else { "failed" },
-                }
-            }
-            _ => return true,
-        };
-        if let Some(window) = notice_window(&app, &label) {
-            let _ = app.emit_to(window.as_str(), "browser-download", (&label, notice));
-        }
-        true
-    }
-}
-
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "File".into())
-}
-
 /// Sized `window.open` calls, such as sign-in popups, open in a small window that keeps
 /// `window.opener` and the tab's profile. Other new-window links open a new browser tab.
 fn popup_handler(
@@ -513,9 +480,18 @@ fn popup_window(
     track_profile(&popup, profile);
     let nested_app = app.clone();
     let nested_label = popup.clone();
+    #[cfg(target_os = "macos")]
+    unsafe {
+        extern "C" {
+            fn helios_popup_preferences(configuration: *mut std::ffi::c_void);
+        }
+        let configuration = &*features.opener().target_configuration;
+        helios_popup_preferences(std::ptr::from_ref(configuration).cast_mut().cast());
+    }
     let mut builder = WebviewWindowBuilder::new(app, &popup, WebviewUrl::External("about:blank".parse().unwrap()))
         .title(url.host_str().unwrap_or("Sign in"))
         .user_agent(user_agent())
+        .devtools(false)
         .window_features(features)
         .on_navigation(navigation_guard(app))
         .on_permission_request(permission_handler(app, opener.to_owned(), profile.to_owned()))
@@ -651,6 +627,7 @@ async fn current_location(view: &Webview) -> Result<Location, String> {
             loading: Some(state & 1 != 0),
             can_go_back: Some(state & 2 != 0),
             can_go_forward: Some(state & 4 != 0),
+            modern_page_tools: tools::supported(),
             load_failed: failed_url.is_some(),
             failed_url,
         });
@@ -669,6 +646,7 @@ async fn current_location(view: &Webview) -> Result<Location, String> {
         loading: None,
         can_go_back: None,
         can_go_forward: None,
+        modern_page_tools: false,
         load_failed: false,
         failed_url: None,
     })
@@ -681,6 +659,7 @@ pub struct Location {
     loading: Option<bool>,
     can_go_back: Option<bool>,
     can_go_forward: Option<bool>,
+    modern_page_tools: bool,
     #[serde(skip)]
     failed_url: Option<String>,
     load_failed: bool,
@@ -691,6 +670,9 @@ pub struct Location {
 pub enum Response {
     Location(Location),
     Snapshot(String),
+    Downloads(Vec<downloads::DownloadNotice>),
+    #[cfg(target_os = "macos")]
+    Found(bool),
 }
 
 #[cfg(target_os = "macos")]
@@ -797,6 +779,60 @@ pub async fn browser_control(
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        Action::Downloads => return Ok(Some(Response::Downloads(downloads::recent(&label)))),
+        #[cfg(target_os = "macos")]
+        Action::Print | Action::Zoom { .. } | Action::Find { .. } | Action::Screenshot { .. }
+            if !tools::supported() =>
+        {
+            return Err("This browser action requires macOS 11 or later.".into());
+        }
+        #[cfg(target_os = "macos")]
+        Action::Print => view.print(),
+        #[cfg(target_os = "macos")]
+        Action::HardReload => view.with_webview(|platform| unsafe {
+            extern "C" {
+                fn helios_preview_reload_origin(view: *mut std::ffi::c_void);
+            }
+            helios_preview_reload_origin(platform.inner());
+        }),
+        #[cfg(target_os = "macos")]
+        Action::Appearance { dark } => view.with_webview(move |platform| unsafe {
+            extern "C" {
+                fn helios_preview_appearance(view: *mut std::ffi::c_void, follow: bool, dark: bool);
+            }
+            let value = dark.unwrap_or_else(|| DARK.load(std::sync::atomic::Ordering::Relaxed));
+            helios_preview_appearance(platform.inner(), dark.is_none(), value);
+        }),
+        #[cfg(target_os = "macos")]
+        Action::Zoom { percent } => {
+            if !(25..=500).contains(&percent) {
+                return Err("Page zoom must be between 25% and 500%.".into());
+            }
+            view.set_zoom(f64::from(percent) / 100.0)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Screenshot { destination } => {
+            return tools::capture(&view, destination).await;
+        }
+        #[cfg(target_os = "macos")]
+        Action::Find { query, backwards } => {
+            let found = tools::find(&view, query, backwards).await?;
+            return Ok(Some(Response::Found(found)));
+        }
+        #[cfg(target_os = "macos")]
+        Action::Inspect => {
+            extern "C" {
+                fn helios_preview_inspect(view: *mut std::ffi::c_void) -> bool;
+            }
+            let (tx, mut rx) = tauri::async_runtime::channel(1);
+            view.with_webview(move |platform| {
+                let _ = tx.try_send(unsafe { helios_preview_inspect(platform.inner()) });
+            }).map_err(|error| error.to_string())?;
+            if rx.recv().await != Some(true) {
+                return Err("Web Inspector is unavailable for this preview.".into());
+            }
+            return Ok(None);
+        }
         Action::Retry => {
             let failed = current_location(&view)
                 .await?
@@ -806,6 +842,7 @@ pub async fn browser_control(
             view.navigate(destination(&app, &failed)?)
         }
         Action::Close => {
+            downloads::forget(&label);
             if let Ok(mut views) = profile_views().lock() {
                 views.remove(&label);
             }

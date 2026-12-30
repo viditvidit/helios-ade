@@ -1,5 +1,6 @@
 import type { Model, SendPrompt } from "@/shared/runner"
 import { summaryOf, type Session } from "@/features/Sessions"
+import { incompleteModelCommand, modelCommandCalls } from "@/shared/heliosCommands"
 
 const commands = [
   { name: "fast", description: "Toggle Fast mode" },
@@ -11,8 +12,9 @@ const commands = [
 
 type CommandName = typeof commands[number]["name"]
 
-export function useComposerCommands({ session, model, canRun, nativeCommands, running, edit, send, setNotice }: {
+export function useComposerCommands({ session, draft = session.draft, model, canRun, nativeCommands, running, edit, send, setNotice }: {
   session: Session
+  draft?: string
   model?: Model
   canRun: boolean
   nativeCommands: boolean
@@ -21,13 +23,14 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   send: SendPrompt
   setNotice: (notice?: { text: string; error?: boolean }) => void
 }) {
-  const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
+  const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(draft)
   const available = model ? commands.filter(({ name }) => {
     if (name === "fast") return model.supportsFast
     if (name === "plan") return model.capabilities?.readOnlyPlan
     return nativeCommands
   }) : []
-  const command = available.find(entry => entry.name === match?.[1].toLowerCase())
+  // `/review @model:…` is the Helios cross-model review, sent as a regular turn.
+  const command = modelCommandCalls(draft) ? undefined : available.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
     if (running && name !== "plan" && name !== "fast") return "Finish or stop the current turn first."
@@ -93,6 +96,8 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
       name, description: unavailable(name) ?? description, select: () => execute(name),
       selectInline: name === "fast" || name === "plan" ? (draft: string) => execute(name, "", draft) === true : undefined,
     })),
-    submit: command ? () => execute(command.name, match?.[2]?.trim()) : undefined,
+    submit: incompleteModelCommand(draft)
+      ? () => setNotice({ text: /^\s*\/review/i.test(draft) ? "Choose one model for /review." : "Add the task after the model. /consult takes up to four models; /delegate takes one.", error: true })
+      : command ? () => execute(command.name, match?.[2]?.trim()) : undefined,
   }
 }

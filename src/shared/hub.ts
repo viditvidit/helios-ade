@@ -1,7 +1,8 @@
 import { chatPermissions, toolActionKinds, type Change, type ChatPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
+import { validateReplyMedia, type ReplyMedia } from "./replyMedia.ts"
 
-export type SavedTurn = { nativeTitle?: string; skillNames?: string[]; replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
+export type SavedTurn = { nativeTitle?: string; skillNames?: string[]; replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; media?: ReplyMedia[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { summary?: import("./chatSummary.js").ChatSummary; titleRenamed?: true; agentMode?: string; permission?: ChatPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type CustomProjectScript = { id: string; name: string; command: string; folder: ProjectFolder }
@@ -149,6 +150,7 @@ export function validateProjects(value: unknown, options?: { allowMissingTurns?:
         }
         if (turn.skillNames !== undefined) array(turn.skillNames).forEach(string)
         if (turn.attachments !== undefined) validateChatAttachments(turn.attachments)
+        if (turn.media !== undefined) validateReplyMedia(turn.media)
         for (const key of ["participantId", "participantName", "handoffFrom", "modelId", "reasoningEffort", "continuationOf"]) if (turn[key] !== undefined) string(turn[key])
         if (turn.contextStatus !== undefined && !["preparing", "ready", "delivered"].includes(String(turn.contextStatus))) throw new Error("Invalid context status")
         if (turn.error !== undefined) string(turn.error)

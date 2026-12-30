@@ -7,7 +7,7 @@ import { openSearchPanel, search } from "@codemirror/search"
 import { Compartment, EditorState, Prec } from "@codemirror/state"
 import { EditorView, keymap } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
-import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react"
+import { memo, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react"
 
 const syntax = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: "var(--syntax-keyword)" },
@@ -254,7 +254,7 @@ export function findInCodeEditor(view: EditorView | null) {
   if (view) openSearchPanel(view)
 }
 
-export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRef, onChange, onSave }: {
+export const CodeEditor = memo(function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRef, onChange, onSave }: {
   path: string; text: string; wrap?: boolean; autoFocus?: boolean; viewRef: RefObject<EditorView | null>; onChange: (text: string) => void; onSave: () => void
 }) {
   const parent = useRef<HTMLDivElement>(null)
@@ -364,5 +364,5 @@ export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRe
     if (documentText.current !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
   }, [text, viewRef])
 
-  return <div ref={parent} className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-background" />
-}
+  return <div ref={parent} className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-background [contain:layout_style_paint]" />
+})

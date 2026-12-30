@@ -8,8 +8,7 @@ import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 import { ArrowRight01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
-import { FileTypeIcon } from "../Files/FileTypeIcon"
-import { reviewScroll } from "../Files/CodeLines"
+import { FilePath, FileTypeIcon } from "../Files/FileTypeIcon"
 import { DiffCounts } from "./DiffCounts"
 import { WorkspaceAccessContext } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -61,7 +60,7 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
         // Parsing and highlighting a patch should yield to input while scrolling.
         startTransition(() => setVisible(true))
       }
-    }, { root: placeholder.current.closest(reviewScroll), rootMargin: "1600px 0px" })
+    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "1600px 0px" })
     observer.observe(placeholder.current)
     return () => observer.disconnect()
   }, [visible, force])
@@ -101,7 +100,7 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
     }
   }, [review, available, finding])
 
-  return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+  return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]">
       <div>{files.map((file, index) => {
         const open = finding || expanded !== exceptions.has(file.path)
         return <section key={file.path} data-file-path={file.path} aria-label={file.path} className="border-b border-border/30">
@@ -115,11 +114,11 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
               })}><Icon icon={ArrowRight01Icon} size={12} className={open ? "rotate-90" : undefined} /></IconButton>
             <FileTypeIcon path={file.path} />
             {/* Agents can report absolute paths; inside the checkout, show the path relative to it. */}
-            <bdi dir="ltr" className="min-w-0 wrap-anywhere">{(checkout && checkoutPath(file.path, checkout.directory)) || file.path}</bdi>
+            <FilePath path={(checkout && checkoutPath(file.path, checkout.directory)) || file.path} />
             <DiffCounts additions={file.additions} deletions={file.deletions} compact />
-            <span className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
-            {checkout && openFile && checkoutPath(file.path, checkout.directory) !== undefined && <IconButton className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100" label={`Open ${file.path}`} title="Open file" size="icon-xs" onClick={() => openFile(checkoutPath(file.path, checkout.directory)!)}><Icon icon={ArrowUpRight01Icon} size={14} /></IconButton>}
-            {checkout && checkoutPath(file.path, checkout.directory) !== undefined && <span className="flex items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100 has-[[role=alert]]:opacity-100">
+            <span className="shrink-0 opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
+            {checkout && openFile && checkoutPath(file.path, checkout.directory) !== undefined && <IconButton className="shrink-0 opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100" label={`Open ${file.path}`} title="Open file" size="icon-xs" onClick={() => openFile(checkoutPath(file.path, checkout.directory)!)}><Icon icon={ArrowUpRight01Icon} size={14} /></IconButton>}
+            {checkout && checkoutPath(file.path, checkout.directory) !== undefined && <span className="flex shrink-0 items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100 has-[[role=alert]]:opacity-100">
               <WorkspaceAccessContext.Provider value={checkout.access}><OpenInEditor compact directory={checkout.directory} path={checkoutPath(file.path, checkout.directory)!} /></WorkspaceAccessContext.Provider>
             </span>}
           </header>

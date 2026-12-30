@@ -16,11 +16,12 @@ import { TurnDiffTotals } from "@/features/Workbench"
 
 const policyModes = { suggest: "Ask first", "read-only": "Reviews and investigation", auto: "Automatic" }
 
+/** Auto is the default for delegated builds, so the card names only the other modes. */
 function permissionLabel(task: DelegationView) {
   if (task.child.mode === "plan") return "Plan"
   switch (task.child.permission) {
     case "workspace-auto":
-    case "auto": return "Auto"
+    case "auto": return undefined
     case "auto-review": return "Auto-review"
     case "full": return "Full access"
     default: return "Ask"
@@ -56,6 +57,13 @@ export function DelegationCard({ access, task, open, models, computerName }: {
   const model = models?.find(entry => entry.id === modelId)
   const agent = run?.providerKind ?? model?.providerKind
   const effort = run?.reasoningEffort ?? task.child.reasoningEffort
+  const agentName = agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"
+  const modelName = model?.name ?? modelId?.split("/").at(-1) ?? agentName
+  const permission = permissionLabel(task)
+  const parentRun = access.childRuns?.(task.parentThreadId).find(entry => entry.id === task.parentRunId)
+  const elsewhere = !parentRun || (parentRun.hostId ?? parentRun.runtimeHostId ?? "local") !== task.computerId
+  // A finished run carries its files itself; a live one updates them on its turn.
+  const files = run?.fileChanges ?? run?.turn?.fileChanges ?? []
   const message = task.prompt ?? task.child.title
   const computer = computerName?.(task.computerId) ?? (task.computerId === "local" ? "This computer" : task.computerId)
   const canStop = ["queued", "starting", "running"].includes(task.state)
@@ -64,42 +72,46 @@ export function DelegationCard({ access, task, open, models, computerName }: {
   const requestTask = chatTasks?.find(item => item.id === request?.approval.runId) ?? chatTasks?.at(-1)
   const waiting = request && !request.sending && requestTask?.id === task.id
   const statusId = `${task.id}-status`
+  const detailsId = `${task.id}-details`
   const held = task.continuation === "held" && task.result !== undefined
-  return <section className="min-w-0 overflow-hidden rounded-lg border border-border/30 bg-card text-card-foreground hover:bg-muted/50" aria-label={`Delegated task: ${message}`}>
-    <div className="relative">
-      <button type="button" className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left focus-visible:outline-ring focus-visible:-outline-offset-2 data-[waiting]:grid-cols-[minmax(0,1fr)_fit-content(60%)]"
-        data-stoppable={canStop || undefined} data-waiting={waiting || undefined} onClick={() => open(task.child.id)} aria-label={`Open delegated chat in the side pane: ${task.child.title}`} aria-describedby={statusId}>
+  return <section className="min-w-0 overflow-hidden rounded-xl border border-border/30 bg-card text-card-foreground hover:bg-muted/50" aria-label={`Delegated task: ${message}`}>
+    <div className="flex items-center">
+      <button type="button" className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3.5 py-2.5 text-left focus-visible:outline-ring focus-visible:-outline-offset-2 data-[waiting]:grid-cols-[minmax(0,1fr)_fit-content(60%)]"
+        data-waiting={waiting || undefined} onClick={() => open(task.child.id)} aria-label={`Open delegated chat in the side pane: ${task.child.title}`} aria-describedby={`${statusId} ${detailsId}`}>
         <span className="flex min-w-0 flex-col gap-1">
           <FadingText className="text-sm font-medium">{message}</FadingText>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground group-data-[stoppable]:flex-nowrap group-data-[stoppable]:overflow-hidden group-data-[stoppable]:whitespace-nowrap">
-            <span className="inline-flex items-center gap-1">{agent && <AgentIcon agent={agent} identity={model?.agentId ?? model?.provider} size={13} />}{agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"}</span>
-            {modelId && <span>{[model?.name ?? modelId.split("/").at(-1), effort && effortLabel(effort)].filter(Boolean).join(" · ")}</span>}
-            <span>{permissionLabel(task)}</span>
-            <span className="inline-flex items-center gap-1"><DeviceIcon computerId={task.computerId} size={13} />{computer}</span>
-            {run?.branch && <span className="min-w-0 truncate" title={run.branch}><WorkspaceBranch branch={run.branch} /></span>}
+          <span id={detailsId} className="flex min-w-0 items-center gap-x-3 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+            <span className="inline-flex shrink-0 items-center gap-1.5" title={agentName}>
+              {agent && <AgentIcon agent={agent} identity={model?.agentId ?? model?.provider} size={13} />}
+              <span className="sr-only">{agentName}</span>
+              <span>{modelName}</span>
+              {effort && <span className="opacity-75">{effortLabel(effort)}</span>}
+            </span>
+            {permission && <span className="shrink-0">{permission}</span>}
+            {elsewhere && <span className="inline-flex shrink-0 items-center gap-1"><DeviceIcon computerId={task.computerId} size={13} />{computer}</span>}
+            {run?.branch && <span className="min-w-0" title={run.branch}><WorkspaceBranch branch={run.branch} variant="detail" /></span>}
           </span>
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground group-data-[stoppable]:self-start group-data-[stoppable]:leading-5">
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
           <span id={statusId} aria-live="polite" className="flex items-center gap-1.5 leading-tight">
             {waiting ? <><Icon icon={HelpCircleIcon} size={14} className="shrink-0" /><span>Agent is asking a question</span></>
-              : <span className={task.state === "failed" ? "capitalize text-destructive" : "capitalize"}>{task.state}</span>}
+              : <span className={task.state === "failed" ? "capitalize text-destructive" : task.state === "completed" ? "sr-only" : "capitalize"}>{task.state}</span>}
           </span>
           <Elapsed task={task} />
-          {run?.state === "completed" && <TurnDiffTotals files={run.fileChanges ?? []} />}
-          <Icon icon={ArrowUpRight01Icon} size={14} className="shrink-0" />
+          <TurnDiffTotals compact files={files} />
+          {!canStop && <Icon icon={ArrowUpRight01Icon} size={14} className="shrink-0" />}
         </span>
       </button>
-      {canStop && <span className="absolute end-2 bottom-1 inline-flex">
-        <Button size="xs" variant="ghost" className="focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void act("stop")}>Stop</Button>
-      </span>}
+      {canStop && <Button size="xs" variant="ghost" className="me-2 focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void act("stop")}>Stop</Button>}
     </div>
-    {task.policy && <p className="px-3 pb-2 text-xs text-muted-foreground">Project policy ({policyModes[task.policy.mode]}){task.policy.applied.length ? ` chose the ${task.policy.applied.join(", ")}` : ""}. Change it in project settings.</p>}
-    {task.state === "queued" && task.waitReason && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.waitReason}</p>}
-    {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
-    {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
-    {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}
-    {held && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
-    {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2 pb-1">
+    {task.policy && <p className="px-3.5 pb-2.5 text-xs text-muted-foreground">Project policy ({policyModes[task.policy.mode]}){task.policy.applied.length ? ` chose the ${task.policy.applied.join(", ")}` : ""}. Change it in project settings.</p>}
+    {task.state === "queued" && task.waitReason && <p className="px-3.5 pb-2.5 text-xs text-muted-foreground">{task.waitReason}</p>}
+    {task.error && <p className="px-3.5 pb-2.5 text-xs text-destructive">{task.error}</p>}
+    {actionError && <p role="alert" className="px-3.5 pb-2.5 text-xs text-destructive">{actionError}</p>}
+    {task.continuation === "stopped" && <p className="px-3.5 pb-2.5 text-xs text-muted-foreground">Parent response stopped</p>}
+    {task.continuation === "discarded" && !task.compare && <p className="px-3.5 pb-2.5 text-xs text-muted-foreground">Result discarded</p>}
+    {held && <p className="px-3.5 pb-2.5 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
+    {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2.5 pb-2.5">
       {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("reconcile")}>Reconcile</Button>}
       {held && <>
         <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("resume")}>Resume parent</Button>

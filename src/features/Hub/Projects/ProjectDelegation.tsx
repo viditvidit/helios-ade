@@ -15,8 +15,8 @@ import type { Model } from "@/shared/runner"
 const modes: Record<DelegationPolicy["mode"], { label: string; hint: string }> = {
   off: { label: "Off", hint: "Agents delegate only when you ask another agent." },
   suggest: { label: "Ask first", hint: "Agents propose a delegation and wait for your agreement." },
-  "read-only": { label: "Reviews and investigation", hint: "Agents may delegate read-only work on their own. Changes need your agreement." },
-  auto: { label: "Automatic", hint: "Agents may hand bounded, independent tasks to another agent or computer." },
+  "read-only": { label: "Reviews and investigation", hint: "Agents may delegate read-only work on their own, using the target account’s allowance or incurring API charges. Changes need your agreement." },
+  auto: { label: "Automatic", hint: "Agents may hand bounded, independent tasks to another agent or computer, using the target account’s allowance or incurring API charges." },
 }
 
 /** Project settings for when and where agents delegate. Unset fields follow the chat that delegates. */

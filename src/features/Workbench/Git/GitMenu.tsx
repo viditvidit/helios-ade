@@ -13,6 +13,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { projectName } from "@/features/Sessions"
 import { fileRootKey } from "../projectRoots"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
+import { isGitAuthError } from "@/shared/hosts"
 import type { ChatWorktreeView } from "@/shared/runtime"
 import type { GitBranches, WorkingTree } from "./projectGit"
 import { useProjectRead } from "../useProjectRead"
@@ -33,9 +34,9 @@ const remoteActions = [
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
 /** Local or a new worktree is chosen before a chat's first message, then shown as recorded. */
-export type CheckoutChoice = { editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
+export type CheckoutChoice = { runSetup?: (id: string) => Promise<void>; editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
 
-export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
+export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout, computerName, onOpenGitSignIn }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean; computerName?: (id: string) => string; onOpenGitSignIn?: (computerId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
@@ -50,10 +51,11 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
   const { data, revision, busy } = selected ?? {}
-  // Hovering or focusing the trigger starts the reads, so the list is usually ready by the time the menu opens.
+  // Branches are a quick local read, so they load with the checkout and the list is ready when the menu opens.
+  // Pull request states ask GitHub, so hovering or focusing the trigger starts that read instead.
   const [warm, setWarm] = useState(false)
-  const branches = useProjectRead<GitBranches>("project_branches", open || warm ? directory : undefined, "", undefined, revision, selected?.access)
-  const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision, selected?.access)
+  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision, selected?.access)
+  const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote && (open || warm) ? directory : undefined, "", undefined, revision, selected?.access)
   const states = useMemo(() => {
     const result = new Map<string, keyof typeof prIcons>()
     for (const line of prs.data?.trim().split("\n") ?? []) {
@@ -70,16 +72,25 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
   const branch = data?.branch
   const detached = data?.detached
   const label = detached ? `Detached HEAD${branch ? " · " + branch : ""}` : branch ?? trees[0]?.data?.branch ?? "Git"
-  const branchGroups = [
-    { title: "Local", names: branches.data?.local ?? [], remote: false },
-    { title: "Remote", names: branches.data?.remote ?? [], remote: true },
-  ]
+  // Default branches lead each group; the rest keep Git's order. Recent lists other local branches by their newest commit.
+  const branchGroups = useMemo(() => {
+    const defaults = new Set(branches.data?.protected_branches.map(name => name.toLowerCase()))
+    const defaultFirst = (names: string[], strip: (name: string) => string) =>
+      [...names].sort((a, b) => Number(defaults.has(strip(b).toLowerCase())) - Number(defaults.has(strip(a).toLowerCase())))
+    const recent = (branches.data?.recent ?? []).filter(name => name !== branch && !defaults.has(name.toLowerCase()) && branches.data?.local.includes(name))
+    return [
+      ...recent.length > 1 ? [{ title: "Recent", names: recent, remote: false }] : [],
+      { title: "Local", names: defaultFirst(branches.data?.local ?? [], name => name), remote: false },
+      { title: "Remote", names: defaultFirst(branches.data?.remote ?? [], name => name.slice(name.indexOf("/") + 1)), remote: true },
+    ]
+  }, [branches.data, branch])
   const name = query.trim()
   const exactMatch = branchGroups.some((group) => group.names.includes(name)) || (!detached && name === branch)
   const offerCreate = !!branches.data && !!name && !exactMatch
   const matchingGroups = branchGroups.map((group) => ({
     ...group,
-    names: group.names.filter((branch) => !name || (exactMatch ? branch === name : defaultFilter(branch, name) > 0)),
+    // Search results come from Local and Remote, so Recent steps aside instead of repeating them.
+    names: group.title === "Recent" && name ? [] : group.names.filter((branch) => !name || (exactMatch ? branch === name : defaultFilter(branch, name) > 0)),
   }))
   const commitOpen = form?.kind === "commit"
   const value = input.trim()
@@ -129,6 +140,20 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
     if (await selected?.act({ kind: "switchBranch", name, remote })) setQuery("")
   }
 
+  // Progress and errors sit at the edge away from the trigger. The menu grows from the trigger's far side, so rows stay under the pointer.
+  const remoteAuthError = Boolean(selected?.actionError && selected.root.computerId !== "local" && isGitAuthError(selected.actionError))
+  const affectedDevice = selected ? computerName?.(selected.root.computerId) ?? selected.root.computerId : undefined
+  const status = selected && <>
+    {selected.actionError && <div className="space-y-1">
+      <p className={`${noteClass} whitespace-pre-line`} role="alert">{selected.actionError}</p>
+      {remoteAuthError && onOpenGitSignIn && <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1 text-[length:12px] text-muted-foreground">
+        <span className="min-w-0 wrap-anywhere">Git credentials failed on {affectedDevice}.</span>
+        <Button type="button" size="xs" variant="outline" onClick={() => { setOpen(false); onOpenGitSignIn(selected.root.computerId) }}>Git sign-in</Button>
+      </div>}
+    </div>}
+    {(busy || notice) && <p className={noteClass} role="status">{busy ? "Running Git…" : notice}</p>}
+  </>
+
   return <Popover.Root open={open} onOpenChange={(next) => {
     setOpen(next)
     if (next) {
@@ -157,7 +182,8 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
             <Button key={text} type="button" size="xs" variant={checkout.chosen === worktree ? "secondary" : "ghost"} aria-pressed={checkout.chosen === worktree} title={hint}
               className="flex-1" onClick={() => checkout.onChange(worktree)}>{text}</Button>)}
         </div> : (checkout.worktree || checkout.chosen) && <p className={noteClass} title={checkout.worktree?.directory}>
-          {checkout.worktree?.state === "ready" ? `Worktree · ${checkout.worktree.branch}` : checkout.worktree?.error ?? "This chat’s worktree is being created"}</p>)}
+          {checkout.worktree?.state === "ready" ? `Worktree · ${checkout.worktree.branch}` : checkout.worktree?.error ?? "This chat’s worktree is being created"}
+          {checkout.worktree?.state === "ready" && checkout.runSetup && <Button size="xs" variant="ghost" onClick={() => void checkout.runSetup!(checkout.worktree!.threadId).catch(error => setNotice(String(error)))}>Run setup</Button>}</p>)}
         {!selected ? <div role="group" aria-label="Choose Git repository">
           <p className="px-2 py-1 text-xs text-muted-foreground">Repository</p>
           {repositories.map(tree => <Button key={fileRootKey(tree.root)} variant="ghost" size="sm"
@@ -167,6 +193,7 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
             <span className="ms-auto truncate text-xs text-muted-foreground">{tree.data?.branch}</span>
           </Button>)}
         </div> : <>
+          {side === "top" && status}
           {repositories.length > 1 && <Button size="xs" variant="ghost" onClick={() => setTarget(undefined)}>{projectName(selected.root.directory)} · Change repository</Button>}
         <Command shouldFilter={false} label="Find or create a branch" className="h-auto bg-transparent p-0">
           <div className="[--radius:14px]">
@@ -248,8 +275,7 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
             <Button size="xs" type="submit" disabled={formDisabled}>{commitOpen ? "Commit staged" : "Rename branch"}</Button>
           </>}
         </form>}
-        {selected.actionError && <p className={`${noteClass} whitespace-pre-line`} role="alert">{selected.actionError}</p>}
-        {(busy || notice) && <p className={noteClass} role="status">{busy ? "Running Git…" : notice}</p>}
+        {side !== "top" && status}
         </>}
       </Popover.Content>
     </Popover.Portal>

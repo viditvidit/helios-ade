@@ -4,6 +4,7 @@ import { promisify } from "node:util"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, codexAtLeast } from "./codex.ts"
+import { loginShellPath } from "./loginPath.ts"
 
 export async function codexBinary() {
   // An explicit override must never silently fall back to another installation.
@@ -44,22 +45,13 @@ export async function codexBinary() {
   throw new Error(failure)
 }
 
-let loginPath: Promise<string[]> | undefined
 /** Directories that may hold user-installed CLIs, including the login shell's PATH. */
 async function executableDirectories() {
   const home = homedir()
-  // Desktop launches may not inherit paths installed by shell startup files. Read them once per hub.
-  loginPath ??= (async () => {
-    try {
-      const shell = process.env.SHELL || "/bin/sh"
-      const { stdout } = await promisify(execFile)(shell, ["-lc", 'printf "\\nHELIOS_PATH=%s\\n" "$PATH"'], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 65536 })
-      return stdout.split("\n").find(line => line.startsWith("HELIOS_PATH="))?.slice(12).split(delimiter) ?? []
-    } catch { return [] /* Known install locations still work when shell startup fails. */ }
-  })()
   return [
     ...(process.env.PATH ?? "").split(delimiter),
     join(home, ".local/bin"), join(home, ".bun/bin"), join(home, ".volta/bin"),
-    "/opt/homebrew/bin", "/usr/local/bin", ...await loginPath,
+    "/opt/homebrew/bin", "/usr/local/bin", ...await loginShellPath(),
   ].filter(isAbsolute)
 }
 
@@ -82,7 +74,7 @@ export async function findCommand(name: string) {
 }
 
 /** The version of a Claude Code install, read from its package or its versioned file name; undefined when neither shows it. */
-function claudeVersion(path: string) {
+export function claudeVersion(path: string) {
   try {
     const real = realpathSync(path)
     for (let directory = dirname(real), depth = 0; depth < 4; directory = dirname(directory), depth++) {
@@ -106,9 +98,29 @@ export async function claudeCli() {
   const installed = [...new Set(candidates)].filter(candidate => {
     try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
   }).map(path => ({ path, version: claudeVersion(path) })).filter(({ version }) => !version || Number.parseInt(version, 10) >= 2)
-  const rank = (version?: string) => version ? version.split(".").reduce((total, part) => total * 1000 + (Number.parseInt(part, 10) || 0), 0) : Infinity
   // An install whose version isn't visible, such as the self-updating native one, keeps its place ahead of known versions.
-  return installed.sort((a, b) => rank(b.version) - rank(a.version))[0]?.path
+  return installed.sort((a, b) => claudeRank(b.version) - claudeRank(a.version))[0]?.path
+}
+
+const claudeRank = (version?: string) => version ? version.split(".").reduce((total, part) => total * 1000 + (Number.parseInt(part, 10) || 0), 0) : Infinity
+const bundledClaude = new Map<string, Promise<string | undefined>>()
+
+/**
+ * The user's Claude Code CLI when it is newer than the one bundled beside the adapter. Claude Code lists the models it
+ * knows, so a newer CLI shows models released after the pinned adapter. Only a known, newer version wins, since the
+ * adapter refuses a CLI older than it supports.
+ */
+export async function newerClaudeCli(adapter: string) {
+  const cli = await claudeCli()
+  const installed = cli && claudeVersion(cli)
+  if (!installed) return undefined
+  let bundledPath: string
+  try { bundledPath = join(dirname(realpathSync(adapter)), "claude") } catch { return undefined }
+  if (!bundledClaude.has(bundledPath)) bundledClaude.set(bundledPath, promisify(execFile)(bundledPath, ["--version"], { timeout: 10_000 })
+    .then(({ stdout }) => /\d+\.\d+\.\d+/.exec(stdout)?.[0], () => undefined))
+  const bundled = await bundledClaude.get(bundledPath)
+  if (!bundled) bundledClaude.delete(bundledPath)
+  return bundled && claudeRank(installed) > claudeRank(bundled) ? cli : undefined
 }
 
 export function codexHome() {

@@ -3,6 +3,10 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
+import { ModelMentionCatalog } from "./modelMentionCatalog"
+import { AgentIcon } from "@/components/AgentIcon"
+import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
+import { modelMentions, parseModelMention } from "@/shared/heliosCommands"
 import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon, QuoteDownIcon, Cursor01Icon, GithubIcon, GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -42,13 +46,36 @@ function QuoteLabel({ text, kind }: { text: string; kind: "quote" | "element" | 
   </span>
 }
 
+/** A model chosen for a Helios command: its agent icon, name, and optional reasoning effort. */
+function ModelLabel({ raw }: { raw: string }) {
+  const { id, effort } = parseModelMention(raw)
+  const model = useContext(ModelMentionCatalog).find(entry => entry.id === id)
+  const effortText = effort ? effortLabel(effort, model?.reasoningEffortLabels) : undefined
+  return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="model" title={model ? [model.name, effortText, model.provider ?? model.providerKind].filter(Boolean).join(" · ") : raw}>
+    {model && <span className="me-1 inline-block align-[-0.15em]"><AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={14} /></span>}
+    {model?.name ?? id.split("/").at(-1)}
+    {effortText && <>{" "}<span className="font-normal text-muted-foreground">{effortText}</span></>}
+  </span>
+}
+
+/** A `/delegate`, `/consult` or `/review` command and its models as one badge. */
+function CommandLabel({ name, token }: { name: string; token: string }) {
+  return <span className="mx-0.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-xl bg-foreground/10 px-2 py-px align-baseline text-[0.92em] leading-snug" data-mention-kind="command">
+    <span className="text-muted-foreground capitalize">{name}</span>
+    {modelMentions(token).map(model => <ModelLabel key={model.start} raw={model.name} />)}
+  </span>
+}
+
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
+  if (kind === "command") return <CommandLabel name={name} token={mention.token} />
+  if (kind === "model") return <ModelLabel raw={name} />
   if (kind === "quote" || kind === "element" || kind === "github") return <QuoteLabel text={name} kind={kind} />
-  const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
+  const label = kind === "skill" ? (mention.token.startsWith("/$") ? name : name.split(":").at(-1))
+    : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)
   return <span className="text-(--file-mention) data-[mention-kind=folder]:text-(--folder-mention) data-[mention-kind=device]:text-(--device-mention) data-[mention-kind=skill]:text-(--skill-mention) [&>svg]:me-1 [&>svg]:inline-block [&>svg]:align-[-0.125em] [&>img]:me-1 [&>img]:inline-block [&>img]:align-[-0.125em]" data-mention-kind={kind} title={mention.root && `${location} · ${mention.root.directory}${mention.root.path ? "/" + mention.root.path : ""}`}>

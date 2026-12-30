@@ -1,13 +1,14 @@
 import { constants } from "node:fs"
 import { open, realpath } from "node:fs/promises"
-import { resolve, sep } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { createTextPatch } from "../src/shared/turnFileChanges.ts"
 import type { TurnFileChange } from "../src/shared/runner.ts"
 import { git } from "./gitWorktree.ts"
 
 const MAX_FILE_BYTES = 512 * 1024
 const MAX_CHANGED_FILES = 64
-type Snapshot = { head: string; files: Map<string, string | undefined> }
+type Snapshot = { directory: string; head: string; files: Map<string, string | undefined> }
+export type TurnSnapshot = Snapshot[]
 
 async function paths(directory: string, head: string) {
   const [tracked, untracked] = await Promise.all([
@@ -43,32 +44,57 @@ async function workingFile(directory: string, path: string) {
   }
 }
 
-export async function captureAcpTurnStart(directory: string): Promise<Snapshot | undefined> {
+async function captureRoot(directory: string): Promise<Snapshot | undefined> {
   try {
     const head = (await git(directory, ["rev-parse", "HEAD"])).trim()
     const changed = await paths(directory, head)
     if (changed.size > MAX_CHANGED_FILES) return
     const files = new Map<string, string | undefined>()
     for (const path of changed.keys()) files.set(path, await workingFile(directory, path))
-    return { head, files }
+    return { directory, head, files }
   } catch { /* Provider edit receipts still cover reported changes. */ }
 }
 
-export async function captureAcpTurnFiles(directory: string, before: Snapshot, savePatch: (patch: Buffer) => NonNullable<TurnFileChange["patch"]>) {
+export async function captureTurnStart(roots: string[]) {
+  const snapshots = await Promise.all(roots.map(captureRoot))
+  if (snapshots.every(snapshot => snapshot !== undefined)) return snapshots
+}
+
+async function changesSince(before: Snapshot, savePatch?: (patch: Buffer) => NonNullable<TurnFileChange["patch"]>) {
+  const { directory } = before
   try {
     const current = await paths(directory, before.head)
     const candidates = new Set([...current.keys(), ...before.files.keys()])
     if (candidates.size > MAX_CHANGED_FILES) return
-    const files: TurnFileChange[] = []
+    const files = new Map<string, TurnFileChange | undefined>()
     for (const path of candidates) {
       const oldText = before.files.has(path) ? before.files.get(path) : current.get(path) === "A" ? "" :
         await git(directory, ["show", `${before.head}:./${path}`]).then(value => text(Buffer.from(value))).catch(() => undefined)
+      // Cache the original HEAD text when a clean file first changes during the run.
+      before.files.set(path, oldText)
       const newText = await workingFile(directory, path)
-      if (oldText === undefined || newText === undefined || oldText === newText) continue
+      if (oldText === undefined || newText === undefined) continue
+      if (oldText === newText) { files.set(path, undefined); continue }
       const diff = createTextPatch(path, oldText, newText)
       if (!diff) continue
-      files.push({ path, additions: diff.additions, deletions: diff.deletions, patch: savePatch(Buffer.from(diff.patch)) })
+      files.set(path, { path, additions: diff.additions, deletions: diff.deletions, patch: savePatch?.(Buffer.from(diff.patch)) })
     }
     return files
   } catch { /* Provider edit receipts still cover reported changes. */ }
+}
+
+// The execution checkout comes first. Other roots use absolute paths, including in a multi-folder project.
+export async function captureTurnFiles(before: TurnSnapshot, reported: TurnFileChange[] | undefined,
+  savePatch?: (patch: Buffer) => NonNullable<TurnFileChange["patch"]>) {
+  const changes = await Promise.all(before.map(snapshot => changesSince(snapshot, savePatch)))
+  if (!changes.every(files => files !== undefined)) return
+  const files = new Map(reported?.map(file => [resolve(before[0].directory, file.path), file]))
+  for (let index = changes.length - 1; index >= 0; index--) {
+    for (const [path, file] of changes[index]) {
+      const absolute = join(before[index].directory, path)
+      if (!file) files.delete(absolute)
+      else files.set(absolute, index === 0 ? file : { ...file, path: absolute })
+    }
+  }
+  return [...files.values()]
 }

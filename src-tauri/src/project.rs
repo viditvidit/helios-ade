@@ -48,6 +48,72 @@ fn within_project(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+// Reads a regular, non-linked project file with one of the given extensions, up to `limit` bytes.
+fn project_bytes(directory: &str, path: &str, extensions: &[&str], limit: u64, kind: &str) -> Result<Vec<u8>, String> {
+    let path = within_project(&project_root(directory)?, path)?;
+    let regular = format!("Choose a regular {kind} file.");
+    if !path.extension().and_then(OsStr::to_str).is_some_and(|ext| extensions.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)))
+        || !path.is_file()
+    {
+        return Err(regular);
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err(regular);
+    }
+    let too_large = || format!("The {kind} exceeds the {} MB preview limit.", limit / 1024 / 1024);
+    if metadata.len() > limit {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn project_pdf(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = project_bytes(&directory, &path, &["pdf"], 16 * 1024 * 1024, "PDF")?;
+        if !bytes[..bytes.len().min(1024)].windows(5).any(|header| header == b"%PDF-") {
+            return Err("This file does not contain a PDF document.".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_office(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project_bytes(&directory, &path, &["xlsx", "pptx"], 16 * 1024 * 1024, "Office document")
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_model(directory: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project_bytes(&directory, &path, &["stl", "3mf", "obj", "glb"], 64 * 1024 * 1024, "model")
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn chat_image(
     directory: String,
@@ -630,6 +696,12 @@ pub struct GitChanges {
     repository: bool,
     branch: Option<String>,
     detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upstream: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ahead: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    behind: Option<u64>,
     has_staged: bool,
     entries: Vec<GitChange>,
     total_files: usize,
@@ -711,21 +783,84 @@ fn untracked_line_counts(root: &Path, path: &str) -> Option<LineTotals> {
     })
 }
 
+fn parse_status_branch(header: &str) -> (Option<String>, bool, bool) {
+    if header == "HEAD (no branch)" {
+        return (None, true, false);
+    }
+    if let Some(rest) = header
+        .strip_prefix("No commits yet on ")
+        .or_else(|| header.strip_prefix("Initial commit on "))
+    {
+        let name = rest.split("...").next().unwrap_or(rest);
+        return (Some(name.to_owned()), false, true);
+    }
+    let name = header.split("...").next().unwrap_or(header);
+    (Some(name.to_owned()), false, false)
+}
+
+fn parse_upstream_status(spec: &str, unborn: bool) -> (Option<String>, Option<u64>, Option<u64>) {
+    let Some((_, rest)) = spec.split_once("...") else {
+        return (None, None, None);
+    };
+    let (upstream, counts) = match rest.split_once(" [") {
+        Some((upstream, bracket)) => (upstream, bracket.strip_suffix(']')),
+        None => (rest, None),
+    };
+    if upstream.is_empty() {
+        return (None, None, None);
+    }
+    let upstream = Some(upstream.to_owned());
+    if unborn {
+        return (upstream, None, None);
+    }
+    let Some(counts) = counts else {
+        return (upstream, Some(0), Some(0));
+    };
+    if counts.split(", ").any(|part| part == "gone") {
+        return (upstream, None, None);
+    }
+    let mut ahead = 0;
+    let mut behind = 0;
+    for part in counts.split(", ") {
+        if let Some(value) = part.strip_prefix("ahead ") {
+            ahead = value.parse().unwrap_or(0);
+        } else if let Some(value) = part.strip_prefix("behind ") {
+            behind = value.parse().unwrap_or(0);
+        }
+    }
+    (upstream, Some(ahead), Some(behind))
+}
+
 #[tauri::command]
-pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> Result<GitChanges, String> {
+pub async fn project_changes(
+    directory: String,
+    include_stamp: Option<bool>,
+    include_upstream: Option<bool>,
+) -> Result<GitChanges, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
-        let location = git(&root)
-            .args(["rev-parse", "--show-prefix"])
+        let with_upstream = include_upstream == Some(true);
+        let mut command = git(&root);
+        command
+            .arg("--literal-pathspecs")
+            .args(["status", "--porcelain=v1", "--branch"]);
+        if !with_upstream {
+            command.arg("--no-ahead-behind");
+        }
+        let status = command
+            .args(["-z", "--renames", "--untracked-files=all", "--", "."])
             .output()
             .map_err(|error| format!("Couldn’t run Git: {error}"))?;
-        if !location.status.success() {
-            let error = String::from_utf8_lossy(&location.stderr);
+        if !status.status.success() {
+            let error = String::from_utf8_lossy(&status.stderr);
             if error.contains("not a git repository") {
                 return Ok(GitChanges {
                     repository: false,
                     branch: None,
                     detached: false,
+                    upstream: None,
+                    ahead: None,
+                    behind: None,
                     has_staged: false,
                     entries: Vec::new(),
                     total_files: 0,
@@ -733,23 +868,48 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
                     totals: None,
                 });
             }
-            return Err(git_error(&location.stderr));
+            return Err(git_error(&status.stderr));
         }
-        let prefix = location
-            .stdout
-            .strip_suffix(b"\n")
-            .unwrap_or(&location.stdout);
-        let args = [
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--renames",
-            "--untracked-files=all",
-            "--",
-            ".",
-        ]
-        .map(OsStr::new);
-        let changes = git_output(&root, &args)?;
+        let mut rows = status.stdout.split(|byte| *byte == 0).peekable();
+        let header = rows
+            .next()
+            .and_then(|row| row.strip_prefix(b"## "))
+            .and_then(|row| std::str::from_utf8(row).ok());
+        let (status_branch, detached, unborn) = header
+            .map(parse_status_branch)
+            .unwrap_or((None, true, false));
+        let (upstream, ahead, behind) = if with_upstream && !detached {
+            header
+                .map(|header| parse_upstream_status(header, unborn))
+                .unwrap_or((None, None, None))
+        } else {
+            (None, None, None)
+        };
+        let branch = if detached {
+            git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
+                .ok()
+                .and_then(|output| String::from_utf8(output).ok())
+                .map(|branch| branch.trim_end().to_owned())
+        } else {
+            status_branch
+        };
+        if !rows.peek().is_some_and(|row| !row.is_empty()) {
+            return Ok(GitChanges {
+                repository: true,
+                branch,
+                detached,
+                upstream,
+                ahead,
+                behind,
+                has_staged: false,
+                entries: Vec::new(),
+                total_files: 0,
+                truncated: false,
+                totals: (!unborn).then(LineTotals::default),
+            });
+        }
+        let location = git_output(&root, &["rev-parse", "--show-prefix"].map(OsStr::new))?;
+        let prefix = location.strip_suffix(b"\n").unwrap_or(&location);
         let counts = change_counts(&root, Some("HEAD")).ok();
         let totals = counts.as_ref().map(|counts| {
             counts
@@ -765,7 +925,6 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
         let mut entries = Vec::new();
         let mut total_files = 0;
         let mut has_staged = false;
-        let mut rows = changes.split(|byte| *byte == 0);
         while let Some(row) = rows.next() {
             let Some(path) = row.get(3..) else { continue };
             let previous_path = if row[..2].iter().any(|code| matches!(code, b'R' | b'C')) {
@@ -816,26 +975,13 @@ pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> 
             });
         }
         let truncated = total_files > LIST_LIMIT;
-        let current_branch = git_output(
-            &root,
-            &["symbolic-ref", "--quiet", "HEAD"].map(OsStr::new),
-        )
-        .ok()
-        .and_then(|output| {
-            let name = std::str::from_utf8(&output).ok()?.trim_end();
-            name.strip_prefix("refs/heads/").map(str::to_owned)
-        });
-        let detached = current_branch.is_none();
-        let branch = current_branch.or_else(|| {
-            git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
-                .ok()
-                .and_then(|output| String::from_utf8(output).ok())
-                .map(|branch| branch.trim_end().to_owned())
-        });
         Ok(GitChanges {
             repository: true,
             branch,
             detached,
+            upstream,
+            ahead,
+            behind,
             has_staged,
             entries,
             total_files,

@@ -5,6 +5,7 @@ import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { constants } from 'node:fs'
+import { homedir } from 'node:os'
 const execute = promisify(execFile)
 class UnconfirmedPush extends Error {}
 const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
@@ -47,6 +48,34 @@ async function editableFile(root, path) {
     }
     return { file, text: normalized, hash: fileHash(content), info, bom, newline }
   } finally { await handle.close() }
+}
+
+// Returns a regular, non-linked project file as base64; the 32 MiB SSH reply buffer bounds `limit`.
+async function projectBytes(root, path, extension, limit, kind) {
+  if (typeof path !== 'string' || !extension.test(path) ||
+      path.split('/').some(part => !part || part === '.' || part === '..' || part === '.git')) {
+    throw Error(`Choose a ${kind} inside the selected folder.`)
+  }
+  const file = join(root, path)
+  if (await realpath(file) !== file) throw Error(`The ${kind} path cannot be a symbolic link.`)
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    const tooLarge = `The ${kind} exceeds the ${limit / 1024 / 1024} MB preview limit.`
+    if (!info.isFile()) throw Error(`Choose a regular ${kind} file.`)
+    if (info.size > limit) throw Error(tooLarge)
+    const chunks = []
+    for await (const chunk of handle.createReadStream({ start: 0, end: limit, autoClose: false })) chunks.push(chunk)
+    const bytes = Buffer.concat(chunks)
+    if (bytes.length > limit) throw Error(tooLarge)
+    return bytes
+  } finally { await handle.close() }
+}
+
+async function projectPdf(root, path) {
+  const bytes = await projectBytes(root, path, /\.pdf$/i, 16 * 1024 * 1024, 'PDF')
+  if (!bytes.subarray(0, 1024).includes('%PDF-')) throw Error('This file does not contain a PDF document.')
+  return bytes.toString('base64')
 }
 
 function fileHash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
@@ -212,9 +241,20 @@ async function main() {
     await run('git', ['--version'])
     return {}
   }
+  if (input.command === 'deviceIdentity') {
+    const file = join(homedir(), '.helios', 'devices', input.coordinatorId, 'connection.json')
+    const config = await readFile(file, 'utf8').then(JSON.parse, () => null)
+    if (!config?.port) return null
+    const health = await fetch(`http://127.0.0.1:${config.port}/device/health`, { headers: { Authorization: `Bearer ${config.token}` }, signal: AbortSignal.timeout(5000) })
+      .then(response => response.ok ? response.json() : null, () => null)
+    return health?.deviceId ?? null
+  }
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   if (input.command === 'project_edit_file' || input.command === 'project_save_file') return editFile(root)
+  if (input.command === 'project_pdf') return projectPdf(root, input.path)
+  if (input.command === 'project_model') return (await projectBytes(root, input.path, /\.(?:stl|3mf|obj|glb)$/i, 20 * 1024 * 1024, 'model')).toString('base64')
+  if (input.command === 'project_office') return (await projectBytes(root, input.path, /\.(?:xlsx|pptx)$/i, 16 * 1024 * 1024, 'Office document')).toString('base64')
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
@@ -290,8 +330,31 @@ async function main() {
   }
   if(input.command==='project_changes') {
     const prefix = (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '')
-    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all','--','.'])
-    const records=status.split('\0').filter(Boolean),entries=[]
+    const withUpstream = input.includeUpstream === true
+    const status = await git(['status', '--porcelain=v1', ...(withUpstream ? ['--branch'] : []), '-z', '--untracked-files=all', '--', '.'])
+    const records = status.split('\0').filter(Boolean), entries = []
+    let tracking = {}
+    if (withUpstream && records[0]?.startsWith('## ')) {
+      const header = records.shift().slice(3)
+      const unborn = header.startsWith('No commits yet on ') || header.startsWith('Initial commit on ')
+      const split = header === 'HEAD (no branch)' ? -1 : header.indexOf('...')
+      if (split >= 0) {
+        const rest = header.slice(split + 3)
+        const bracket = rest.indexOf(' [')
+        const upstream = bracket >= 0 ? rest.slice(0, bracket) : rest
+        const counts = bracket >= 0 && rest.endsWith(']') ? rest.slice(bracket + 2, -1) : null
+        if (upstream) {
+          const parts = counts ? counts.split(', ') : []
+          if (unborn || parts.includes('gone')) {
+            tracking = { upstream }
+          } else {
+            const ahead = Number(parts.find(part => part.startsWith('ahead '))?.slice(6) ?? 0)
+            const behind = Number(parts.find(part => part.startsWith('behind '))?.slice(7) ?? 0)
+            tracking = { upstream, ahead, behind }
+          }
+        }
+      }
+    }
     for(let i=0;i<records.length;i++){
       const r=records[i],index=r[0],worktree=r[1],file=r.slice(3)
       const previous=index==='R'||index==='C'||worktree==='R'||worktree==='C'?records[++i]:null
@@ -332,7 +395,7 @@ async function main() {
     const summary = await git(['diff', '--shortstat', '--no-ext-diff', '--no-textconv', head.trim(), '--', '.'])
     const totals = { additions: Number(/(\d+) insertions?/.exec(summary)?.[1] ?? 0), deletions: Number(/(\d+) deletions?/.exec(summary)?.[1] ?? 0) }
     const branch = await git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null)
-    return {repository:true, branch:branch?.trim() ?? (await git(['rev-parse','--short','HEAD'])).trim(), detached:!branch,
+    return {repository:true, branch:branch?.trim() ?? (await git(['rev-parse','--short','HEAD'])).trim(), detached:!branch, ...tracking,
       has_staged:entries.some(e => ![' ','?'].includes(e.index)), entries:visibleEntries, total_files:entries.length, truncated:entries.length>2000, totals}
   }
   if (input.command === 'project_branch_prs') {
@@ -349,7 +412,7 @@ async function main() {
       .catch(error => { if (status) return ''; throw error })
     return status + prs
   }
-  if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim()}}
+  if(input.command==='project_branches'){const [refs,remotes,newest]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote']),git(['for-each-ref','--sort=-committerdate','--count=5','--format=%(refname)','refs/heads'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}const recent=newest.split('\n').filter(ref=>ref.startsWith('refs/heads/')).map(ref=>ref.slice(11));return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim(),recent}}
   if(input.command==='project_search') {
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
     const limit = input.contents ? 2000 : 16000

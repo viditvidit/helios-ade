@@ -4,12 +4,14 @@ import { OrchestrationStore } from "./orchestrationStore.ts"
 import { restoreSteerPositions } from "./steerHistory.ts"
 import type { SavedThread } from "../src/shared/hub.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
+import { open, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { HubRunView } from "../src/shared/runtime.ts"
 import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
 import { summarizeThread, type ChatSummary } from "../src/shared/chatSummary.ts"
+import { isHeliosContextTitle, promptTitle } from "../src/shared/previewText.ts"
 import type { DelegationPolicy, HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
@@ -53,6 +55,7 @@ export class Store {
       PRAGMA user_version=1;`)
     OrchestrationStore.threadColumns(db)
     restoreSteerPositions(db, hash => this.artifact(hash))
+    this.repairContextTitles()
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "shown")) this.db.exec("ALTER TABLE imports ADD COLUMN shown INTEGER")
@@ -91,6 +94,30 @@ export class Store {
   }
   close() { try { this.db.close() } finally { this.owner.close() } }
 
+  /** Clears native titles captured from Helios's injected prompt preamble and restores each affected chat's prompt title. */
+  private repairContextTitles() {
+    for (const row of this.db.prepare("SELECT turn_id,data FROM orchestration_turns WHERE json_extract(data,'$.nativeTitle') IS NOT NULL").all()) {
+      const data = JSON.parse(String(row.data)) as { nativeTitle?: string }
+      if (!data.nativeTitle || !isHeliosContextTitle(data.nativeTitle)) continue
+      delete data.nativeTitle
+      this.db.prepare("UPDATE orchestration_turns SET data=? WHERE turn_id=?").run(JSON.stringify(data), row.turn_id)
+    }
+    for (const row of this.db.prepare("SELECT id,data FROM threads WHERE json_extract(data,'$.titleRenamed') IS NULL").all()) {
+      const thread = JSON.parse(String(row.data)) as SavedThread
+      if (!isHeliosContextTitle(thread.title)) continue
+      const turns = this.db.prepare(`SELECT t.turn_id AS id, t.data, m.body AS prompt FROM orchestration_turns t
+        LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1
+        WHERE t.thread_id=? ORDER BY COALESCE(json_extract(t.data,'$.startedAt'),0), t.ordinal, t.turn_id`).all(row.id)
+        .map(item => ({ id: String(item.id), ...JSON.parse(String(item.data)) as { nativeTitle?: string; replacesTurnId?: string; attachments?: { name: string }[] }, prompt: String(item.prompt ?? "") }))
+      const validNative = [...turns].reverse().find(turn => turn.nativeTitle && !isHeliosContextTitle(turn.nativeTitle))?.nativeTitle
+      const first = turns.find(turn => !turns.some(later => later.replacesTurnId === turn.id)) ?? turns[0]
+      const fallback = thread.parentThreadId ? "Side chat" : "New session"
+      const title = validNative ?? (first ? promptTitle(first.prompt, first.attachments?.[0]?.name, fallback) : fallback)
+      if (!title || title === thread.title) continue
+      this.db.prepare("UPDATE threads SET data=?,title=? WHERE id=?").run(JSON.stringify({ ...thread, title }), title, row.id)
+    }
+  }
+
   transaction<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE")
     try {
@@ -101,6 +128,7 @@ export class Store {
       try {
         if (this.db.isTransaction !== false) this.db.exec("ROLLBACK")
       } catch { /* SQLite already rolled back or closed the transaction. */ }
+      this.orchestration.invalidateProjections()
       throw error
     }
   }
@@ -136,12 +164,13 @@ export class Store {
 
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
   snapshot(history = true, summaries = true): HubSnapshot {
+    if (history || summaries) this.orchestration.flushStreams()
     this.classifyProjects()
     const revision = this.revision()
     const imports = new Map(this.db.prepare(`SELECT thread_id,native_id,parent_native_id,host,home,archive,provider,source_directory,shown
       FROM imports WHERE thread_id IN (SELECT id FROM threads)`).all().map(row => [row.thread_id, row]))
     // Only reuse summaries from the same transcript projection and summary format.
-    const summaryVersion = 1
+    const summaryVersion = 3
     const cached = new Map(history || summaries ? this.db.prepare(`
       SELECT t.id, s.data, s.event_id, COALESCE((SELECT event_id FROM orchestration_events
         WHERE thread_id=t.id ORDER BY sequence DESC LIMIT 1),'') AS latest,
@@ -368,8 +397,34 @@ export class Store {
     }
     return hash
   }
-  artifact(hash: string) {
+  /** Saves a stream of up to `limit` bytes without holding it in memory. */
+  async putArtifactStream(source: AsyncIterable<Uint8Array>, limit: number) {
+    const temporary = join(this.artifacts, `stream.${randomUUID()}`)
+    const digest = createHash("sha256")
+    let size = 0
+    try {
+      const file = await open(temporary, "wx", 0o600)
+      try {
+        for await (const chunk of source) {
+          size += chunk.length
+          if (size > limit) throw new Error("The file is larger than expected.")
+          digest.update(chunk)
+          await file.writeFile(chunk)
+        }
+      } finally { await file.close() }
+      const hash = digest.digest("hex")
+      await rename(temporary, join(this.artifacts, hash))
+      return { hash, size }
+    } catch (error) {
+      await rm(temporary, { force: true })
+      throw error
+    }
+  }
+  artifactPath(hash: string) {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid artifact identity")
-    return readFileSync(join(this.artifacts, hash))
+    return join(this.artifacts, hash)
+  }
+  artifact(hash: string) {
+    return readFileSync(this.artifactPath(hash))
   }
 }
