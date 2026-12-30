@@ -20,8 +20,12 @@ function apply(chat: InboxChat, command: OutboxCommand): InboxChat {
 }
 
 function newChat(command: Extract<OutboxCommand, { kind: "start" }>): InboxChat {
-  const { chatId, projectId, computerId, prompt, createdAt } = command
-  return { id: chatId, title: prompt.trim().split("\n")[0].slice(0, 120), projectId, computerId, folder: "", status: "idle", pinned: false, updatedAt: createdAt }
+  const { chatId, projectId, computerId, prompt, createdAt, modelId, mode, permission, agentMode, reasoningEffort } = command
+  return {
+    id: chatId, title: prompt.trim().split("\n")[0].slice(0, 120), projectId, computerId, folder: "", status: "idle", pinned: false, updatedAt: createdAt,
+    ...(modelId ? { modelId } : {}), ...(mode ? { mode } : {}), ...(permission ? { permission } : {}),
+    ...(agentMode ? { agentMode } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
+  }
 }
 
 /** The hub's chat list with this phone's unconfirmed changes on top. Rows keep their identity until they change. */
@@ -30,7 +34,7 @@ export class InboxStore {
   private chats = new Map(this.server?.chats.map(chat => [chat.id, chat]))
   private shown = new Map<string, InboxChat>()
   private saving?: ReturnType<typeof setTimeout>
-  view: Inbox = { loaded: false, computers: [], projects: [], chats: [] }
+  view: Inbox = { loaded: false, computers: [], projects: [], chats: [], models: [] }
 
   get cursor() { return this.server?.cursor }
   get(chatId: string) { return this.shown.get(chatId) }
@@ -46,9 +50,16 @@ export class InboxStore {
     this.save()
   }
 
-  change({ cursor, chats, removed, computers, projects }: Extract<PhoneServerMessage, { type: "changes" }>) {
+  change({ cursor, chats, removed, computers, projects, models, defaultModel, sidebarLayout }: Extract<PhoneServerMessage, { type: "changes" }>) {
     if (!this.server) return
-    this.server = { ...this.server, cursor, computers: computers ?? this.server.computers, projects: projects ?? this.server.projects }
+    this.server = {
+      ...this.server, cursor,
+      computers: computers ?? this.server.computers,
+      projects: projects ?? this.server.projects,
+      models: models ?? this.server.models,
+      defaultModel: models !== undefined ? defaultModel : this.server.defaultModel,
+      sidebarLayout: sidebarLayout !== undefined ? sidebarLayout : this.server.sidebarLayout,
+    }
     for (const chat of chats) this.chats.set(chat.id, this.keep(chat))
     for (const id of removed) this.chats.delete(id)
     this.save()
@@ -88,9 +99,9 @@ export class InboxStore {
     }
     for (const id of this.shown.keys()) if (!next.has(id)) changed.add(id)
     this.shown = next
-    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], loaded = this.server !== undefined
-    if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects) {
-      this.view = { loaded, computers, projects, chats: [...next.values()] }
+    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, loaded = this.server !== undefined
+    if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects || models !== this.view.models || defaultModel !== this.view.defaultModel || sidebarLayout !== this.view.sidebarLayout) {
+      this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, chats: [...next.values()] }
     }
     return changed
   }

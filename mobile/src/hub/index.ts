@@ -1,4 +1,4 @@
-import { PHONE_PROTOCOL, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
+import { PHONE_PATH, PHONE_PROTOCOL, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
 import { randomUUID } from "expo-crypto"
 import { useSyncExternalStore } from "react"
 import { AppState, Platform } from "react-native"
@@ -7,7 +7,7 @@ import { HubConnection } from "./connection"
 import { InboxStore } from "./inbox"
 import { isMessage, Outbox, type Message } from "./outbox"
 import { clearSavedData } from "./storage"
-import { pageSize, Transcript } from "./transcripts"
+import { pageSize, Transcript, viewTurn } from "./transcripts"
 import type { ChatDetail, Connection, HubActions, Inbox, OutboxMessage } from "./types"
 
 export type * from "./types"
@@ -133,6 +133,7 @@ function describe(chatId: string, { transcript, accepted }: OpenChat): ChatDetai
   return {
     chat: row, turns: transcript.views, hasEarlier: transcript.before !== null, loadingEarlier: transcript.loadingEarlier,
     approval: transcript.approvals[0],
+    delegations: transcript.delegations,
     queued: transcript.queued.map(({ id, prompt, state, reason }) => ({ id, prompt, held: state === "held", reason })),
     outbox: messages.map(({ command, failed }): OutboxMessage => ({
       id: command.id, prompt: command.prompt, createdAt: command.createdAt, state: failed ? "failed" : live ? "sending" : "waiting", reason: failed,
@@ -284,13 +285,45 @@ export const hub: HubActions = {
     const finished = chats.get(chatId)?.detail?.turns?.at(-1)?.finishedAt ?? 0
     outbox.add({ id: randomUUID(), kind: "read", chatId, at: Math.max(row.updatedAt, finished) })
   },
-  send(chatId, prompt) {
-    if (prompt.trim()) outbox.add({ id: randomUUID(), kind: "send", chatId, prompt, createdAt: Date.now() })
+  send(chatId, prompt, settings) {
+    if (prompt.trim()) outbox.add({ id: randomUUID(), kind: "send", chatId, prompt, createdAt: Date.now(), ...settings })
   },
-  startChat({ projectId, computerId, prompt }) {
+  startChat({ projectId, computerId, prompt, ...settings }) {
     const chatId = randomUUID()
-    outbox.add({ id: randomUUID(), kind: "start", chatId, projectId, computerId, prompt, createdAt: Date.now() })
+    outbox.add({ id: randomUUID(), kind: "start", chatId, projectId, computerId, prompt, createdAt: Date.now(), ...settings })
     return chatId
+  },
+  searchMentions({ projectId, chatId, query, kind, folder }) {
+    const params = new URLSearchParams({ projectId, q: query })
+    if (chatId) params.set("chatId", chatId)
+    if (kind) params.set("kind", kind)
+    if (folder) {
+      params.set("hostId", folder.hostId)
+      params.set("directory", folder.directory)
+      params.set("folder", folder.path)
+    }
+    return call<PhoneMentionResult>(`/mentions?${params.toString()}`)
+  },
+  chatChanges(chatId) {
+    return call<PhoneChatChanges>(`/chats/${chatId}/changes`)
+  },
+  async delegationTurns(childChatId) {
+    const page = await call<PhoneTurnPage>(`/chats/${childChatId}/turns?limit=50`)
+    return page.turns.map(turn => viewTurn(turn))
+  },
+  artifactSource(hash) {
+    const saved = connection.hub
+    if (!saved || !/^[a-f0-9]{64}$/.test(hash)) return undefined
+    return { uri: `${saved.url}${PHONE_PATH}/artifacts/${hash}`, headers: { Authorization: `Bearer ${saved.token}` } }
+  },
+  chatImageSource(chatId, path) {
+    const saved = connection.hub
+    const trimmed = path.trim()
+    if (!saved || !chatId || !trimmed) return undefined
+    return {
+      uri: `${saved.url}${PHONE_PATH}/chats/${encodeURIComponent(chatId)}/image?path=${encodeURIComponent(trimmed)}`,
+      headers: { Authorization: `Bearer ${saved.token}` },
+    }
   },
   retryMessage: (_chatId, messageId) => outbox.retry(messageId),
   withdrawMessage: (_chatId, messageId) => outbox.withdraw(messageId),

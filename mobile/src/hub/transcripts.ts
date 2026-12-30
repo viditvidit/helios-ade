@@ -1,6 +1,6 @@
 import { visibleConversationTurns } from "@helios/shared/conversationHistory"
 import type { SavedTurn } from "@helios/shared/hub"
-import type { PhoneServerMessage, PhoneTurnPage } from "@helios/shared/phone"
+import type { PhoneDelegation, PhoneServerMessage, PhoneTurnPage } from "@helios/shared/phone"
 import { recordedModelName } from "@helios/shared/recordedModel"
 import { RunStream } from "@helios/shared/runDelta"
 import { activeRun, type Approval, type QueuedRun, type RunState } from "@helios/shared/runtime"
@@ -17,11 +17,13 @@ function settledState(turn: SavedTurn): RunState {
   return turn.runState ?? (turn.stopped ? "interrupted" : turn.error ? "failed" : "completed")
 }
 
-function viewTurn(turn: SavedTurn, state: RunState): ChatTurn {
+export function viewTurn(turn: SavedTurn, state: RunState = settledState(turn)): ChatTurn {
   const known = views.get(turn)
   if (known?.state === state) return known.view
   const view: ChatTurn = {
-    id: turn.id, prompt: turn.prompt, providerKind: turn.providerKind, agent: turn.participantName, model: recordedModelName(turn.modelId),
+    id: turn.id, prompt: turn.prompt, providerKind: turn.providerKind, agent: turn.participantName,
+    modelId: turn.modelId, model: recordedModelName(turn.modelId), reasoningEffort: turn.reasoningEffort,
+    handoffFrom: turn.handoffFrom, skillNames: turn.skillNames, images: turn.images, attachments: turn.attachments, media: turn.media,
     state, startedAt: turn.startedAt ?? 0, finishedAt: turn.finishedAt, error: turn.error, parts: turn.parts, files: turn.fileChanges ?? [],
   }
   views.set(turn, { state, view })
@@ -33,6 +35,7 @@ type Saved = Pick<PhoneTurnPage, "before"> & { turns: SavedTurn[] }
 /** One chat's transcript: saved turns, loaded pages and the live run, merged by turn ID. */
 export class Transcript {
   approvals: Approval[] = []
+  delegations: PhoneDelegation[] = []
   queued: QueuedRun[] = []
   loadingEarlier = false
   before: string | null = null
@@ -96,7 +99,7 @@ export class Transcript {
   }
 
   /** Applies a live frame. False means a frame is missing and the chat must be followed again. */
-  read({ frame, runs, approvals, queued }: Extract<PhoneServerMessage, { type: "chat" }>): boolean {
+  read({ frame, runs, approvals, queued, delegations }: Extract<PhoneServerMessage, { type: "chat" }>): boolean {
     if (frame === 1) {
       this.stream = new RunStream()
       this.live.clear()
@@ -110,6 +113,7 @@ export class Transcript {
     }
     this.approvals = approvals
     this.queued = queued
+    if (delegations !== undefined) this.delegations = delegations
     if (updates.length) {
       const turns = [...this.turns]
       for (const { turn, state } of updates) {

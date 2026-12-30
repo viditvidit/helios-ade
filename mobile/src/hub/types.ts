@@ -1,22 +1,40 @@
+import type { ChatAttachment } from "@helios/shared/chatAttachments"
+import type { PhoneChangeFile, PhoneChat, PhoneChatChanges, PhoneChatStatus, PhoneComputer, PhoneDelegation, PhoneMentionItem, PhoneMentionResult, PhoneModel, PhoneProject, PhoneProjectFolder, PhoneTurnSettings } from "@helios/shared/phone"
+import type { ReplyMedia } from "@helios/shared/replyMedia"
 import type { TranscriptPart, TurnFileChange } from "@helios/shared/runner"
-import type { PhoneChat, PhoneChatStatus, PhoneComputer, PhoneProject } from "@helios/shared/phone"
 import type { Approval, ApprovalAnswer, ProviderKind, RunState } from "@helios/shared/runtime"
+import type { SidebarRowLayout } from "@helios/shared/sidebarLayout"
 
 export type Computer = PhoneComputer
+export type Model = PhoneModel
 export type Project = PhoneProject
+export type ProjectFolder = PhoneProjectFolder
 export type InboxChat = PhoneChat
 export type InboxStatus = PhoneChatStatus
+export type MentionItem = PhoneMentionItem
+export type MentionResult = PhoneMentionResult
+export type TurnSettings = PhoneTurnSettings
+export type ChangeFile = PhoneChangeFile
+export type ChatChanges = PhoneChatChanges
+export type Delegation = PhoneDelegation
 /** Idle chats have no tile. */
 export type TileStatus = Exclude<InboxStatus, "idle">
 /** `loaded` is false until a saved or live inbox is available. */
-export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[] }
+export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[]; models: Model[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
 
 export type ChatTurn = {
   id: string
   prompt: string
   providerKind?: ProviderKind
   agent?: string
+  modelId?: string
   model?: string
+  reasoningEffort?: string
+  handoffFrom?: string
+  skillNames?: string[]
+  images?: string[]
+  attachments?: ChatAttachment[]
+  media?: ReplyMedia[]
   state: RunState
   startedAt: number
   finishedAt?: number
@@ -46,6 +64,7 @@ export type ChatDetail = {
   hasEarlier: boolean
   loadingEarlier: boolean
   approval?: Approval
+  delegations: Delegation[]
   queued: QueuedMessage[]
   outbox: OutboxMessage[]
 }
@@ -81,9 +100,25 @@ export type HubActions = {
   setCompleted(chatId: string, completed: boolean): void
   /** Marks a finished reply as read, which moves the chat out of Review. */
   markRead(chatId: string): void
-  send(chatId: string, prompt: string): void
+  send(chatId: string, prompt: string, settings?: TurnSettings): void
   /** Returns the new chat's ID, which opens at once. */
-  startChat(input: { projectId: string; computerId: string; prompt: string }): string
+  startChat(input: { projectId: string; computerId: string; prompt: string } & Omit<TurnSettings, "computerId">): string
+  /** Searches files, folders, apps, scratchpads, commands, and skills for mentions on the hub. */
+  searchMentions(input: {
+    projectId: string
+    chatId?: string
+    query: string
+    kind?: string
+    folder?: { hostId: string; directory: string; path: string }
+  }): Promise<MentionResult>
+  /** Fetches changed files and unified diffs for a chat's active checkout. */
+  chatChanges(chatId: string): Promise<ChatChanges>
+  /** Fetches settled turns for a delegated child chat. */
+  delegationTurns(childChatId: string): Promise<ChatTurn[]>
+  /** Authenticated image/artifact URL for React Native `<Image source={...} />`, or undefined when unpaired. */
+  artifactSource(hash: string): { uri: string; headers: { Authorization: string } } | undefined
+  /** Authenticated workspace/attachment image URL for a chat, or undefined when unpaired. */
+  chatImageSource(chatId: string, path: string): { uri: string; headers: { Authorization: string } } | undefined
   retryMessage(chatId: string, messageId: string): void
   /**
    * Removes an unsent message and returns its text for the draft. Undefined once it may have been sent.
