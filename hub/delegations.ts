@@ -260,7 +260,7 @@ export class Delegations {
     if (task.result !== undefined) return this.viewForCaller(task, callerId)
     const child = this.runtime.recordedRun(task.target.id)
     const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" &&
-      !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, task.parentRunId)
+      !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, "delegation")
     return { ...this.view(task), waitForResult: canWait && task.continuation !== "discarded" }
   }
 
@@ -437,7 +437,7 @@ export class Delegations {
         const lock = host ? undefined : this.runtime.workspaceLockState(task.checkout)
         if (lock === "uncertain") throw new UncertainWorkError("This workspace has uncertain work; reconcile it first")
         if (lock === "busy") throw new AdmissionBusyError("A workspace operation is running; wait for it to finish")
-        if (this.runtime.workspaceActive(task.checkout, false, host, undefined, task.parentRunId)) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
+        if (this.runtime.workspaceActive(task.checkout, false, host, undefined, "delegation")) throw new AdmissionBusyError("Waiting for another workspace operation or uncertain work to clear")
         task.waitReason = undefined
         task.state = "preparing"
         this.save(task)
