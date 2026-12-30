@@ -134,11 +134,11 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
     if ((attachment || poster) && readAttachment && cacheKey) {
-      const handle = imageUrlCache.acquire(cacheKey, async () => {
-        if (poster) return videoPoster(() => readAttachment(source), poster)
+      const handle = imageUrlCache.acquire(cacheKey, async signal => {
+        if (poster) return videoPoster(() => readAttachment(source, signal), poster, signal)
         const raw = new Blob([await readAttachment(source)], { type: attachment })
         return maxSide ? downsampleImage(raw, maxSide) : raw
-      }, { ephemeral: !maxSide })
+      }, { ephemeral: !maxSide, cancelWhenUnused: Boolean(poster) })
       void handle.promise.then(async resolved => {
         // Decode the original first, so replacing its thumbnail never shows an empty frame.
         if (!maxSide && resolved && !disposed) {

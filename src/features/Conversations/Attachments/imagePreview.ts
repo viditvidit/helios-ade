@@ -8,9 +8,16 @@ const maxConcurrentDecodes = 2
 let activeDecodes = 0
 const decodeQueue: (() => void)[] = []
 
-function runDecodeSlot<T>(work: () => Promise<T>): Promise<T> {
+function runDecodeSlot<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    signal?.throwIfAborted()
+    const cancel = () => {
+      const index = decodeQueue.indexOf(start)
+      if (index >= 0) decodeQueue.splice(index, 1)
+      reject(signal?.reason)
+    }
     const start = () => {
+      signal?.removeEventListener("abort", cancel)
       activeDecodes++
       work().then(resolve, reject).finally(() => {
         activeDecodes--
@@ -18,25 +25,33 @@ function runDecodeSlot<T>(work: () => Promise<T>): Promise<T> {
       })
     }
     if (activeDecodes < maxConcurrentDecodes) start()
-    else decodeQueue.push(start)
+    else {
+      decodeQueue.push(start)
+      signal?.addEventListener("abort", cancel, { once: true })
+    }
   })
 }
 
 /** Acquire the recording inside the decode limit. Only its first frame goes in the thumbnail cache. */
-export function videoPoster(read: () => Promise<Blob>, mimeType: string) {
+export function videoPoster(read: () => Promise<Blob>, mimeType: string, signal?: AbortSignal) {
   return runDecodeSlot(async () => {
+    const recording = await read()
+    signal?.throwIfAborted()
     const video = document.createElement("video")
     video.muted = true
     video.playsInline = true
     video.preload = "auto"
-    const url = URL.createObjectURL(new Blob([await read()], { type: mimeType }))
+    const url = URL.createObjectURL(new Blob([recording], { type: mimeType }))
+    let timeout: number | undefined
     try {
       await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error("Video preview timed out")), 10_000)
-        video.onloadeddata = () => { clearTimeout(timeout); resolve() }
-        video.onerror = () => { clearTimeout(timeout); reject(video.error) }
+        timeout = window.setTimeout(() => reject(new Error("Video preview timed out")), 10_000)
+        if (signal) signal.onabort = () => reject(signal.reason)
+        video.onloadeddata = () => resolve()
+        video.onerror = () => reject(video.error)
         video.src = url
       })
+      signal?.throwIfAborted()
       const { videoWidth: width, videoHeight: height } = video
       const size = fitDimensions(width, height, thumbnailMaxSide) ?? { width, height }
       const canvas = document.createElement("canvas")
@@ -45,14 +60,19 @@ export function videoPoster(read: () => Promise<Blob>, mimeType: string) {
       const context = canvas.getContext("2d")
       if (!context || !width || !height) throw new Error("No video frame")
       context.drawImage(video, 0, 0, size.width, size.height)
-      return await new Promise<Blob>((resolve, reject) => canvas.toBlob(
-        blob => blob ? resolve(blob) : reject(new Error("No video preview")), "image/jpeg", 0.86))
+      return await new Promise<Blob>((resolve, reject) => {
+        // The canvas can finish encoding in the background without holding a decode slot.
+        if (signal) signal.onabort = () => reject(signal.reason)
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("No video preview")), "image/jpeg", 0.86)
+      })
     } finally {
+      clearTimeout(timeout)
+      if (signal) signal.onabort = null
       video.removeAttribute("src")
       video.load()
       URL.revokeObjectURL(url)
     }
-  })
+  }, signal)
 }
 
 /** Returns aspect-preserving dimensions bounded by `maxSide`, or `undefined` if already small enough. */
@@ -151,6 +171,7 @@ export async function downsampleImage(blob: Blob, maxSide: number): Promise<Blob
 
 type CacheEntry = {
   promise: Promise<string>
+  controller?: AbortController
   url?: string
   bytes: number
   refs: number
@@ -193,16 +214,20 @@ export function createImageUrlCache({
     return entry.url
   }
 
-  function acquire(key: string, load: () => Promise<Blob>, { ephemeral = false } = {}) {
+  function acquire(key: string, load: (signal?: AbortSignal) => Promise<Blob>, { ephemeral = false, cancelWhenUnused = false } = {}) {
     let entry = entries.get(key)
     if (entry) {
       entry.refs++
       if (!ephemeral) entry.ephemeral = false
       touch(key, entry)
     } else {
-      const created: CacheEntry = { promise: undefined!, bytes: 0, refs: 1, ephemeral }
-      created.promise = load().then(blob => {
-        if (entries.get(key) === created && created.refs === 0 && created.ephemeral) {
+      const controller = cancelWhenUnused ? new AbortController() : undefined
+      const created: CacheEntry = { promise: undefined!, bytes: 0, refs: 1, ephemeral, controller }
+      created.promise = load(controller?.signal).then(blob => {
+        // A replacement load may already own this key after cancellation.
+        if (entries.get(key) !== created) return ""
+        created.controller = undefined
+        if (created.refs === 0 && created.ephemeral) {
           entries.delete(key)
           return ""
         }
@@ -226,6 +251,10 @@ export function createImageUrlCache({
         if (released) return
         released = true
         entry.refs = Math.max(0, entry.refs - 1)
+        if (!entry.refs && entry.controller && entries.get(key) === entry) {
+          entries.delete(key)
+          entry.controller.abort()
+        }
         evict()
       },
     }
