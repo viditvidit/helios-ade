@@ -22,6 +22,39 @@ function runDecodeSlot<T>(work: () => Promise<T>): Promise<T> {
   })
 }
 
+/** Acquire the recording inside the decode limit. Only its first frame goes in the thumbnail cache. */
+export function videoPoster(read: () => Promise<Blob>, mimeType: string) {
+  return runDecodeSlot(async () => {
+    const video = document.createElement("video")
+    video.muted = true
+    video.playsInline = true
+    video.preload = "auto"
+    const url = URL.createObjectURL(new Blob([await read()], { type: mimeType }))
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error("Video preview timed out")), 10_000)
+        video.onloadeddata = () => { clearTimeout(timeout); resolve() }
+        video.onerror = () => { clearTimeout(timeout); reject(video.error) }
+        video.src = url
+      })
+      const { videoWidth: width, videoHeight: height } = video
+      const size = fitDimensions(width, height, thumbnailMaxSide) ?? { width, height }
+      const canvas = document.createElement("canvas")
+      canvas.width = size.width
+      canvas.height = size.height
+      const context = canvas.getContext("2d")
+      if (!context || !width || !height) throw new Error("No video frame")
+      context.drawImage(video, 0, 0, size.width, size.height)
+      return await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+        blob => blob ? resolve(blob) : reject(new Error("No video preview")), "image/jpeg", 0.86))
+    } finally {
+      video.removeAttribute("src")
+      video.load()
+      URL.revokeObjectURL(url)
+    }
+  })
+}
+
 /** Returns aspect-preserving dimensions bounded by `maxSide`, or `undefined` if already small enough. */
 export function fitDimensions(width: number, height: number, maxSide: number) {
   if (!width || !height || maxSide <= 0) return undefined

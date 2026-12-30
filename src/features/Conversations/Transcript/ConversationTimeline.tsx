@@ -1,4 +1,5 @@
-import type { TurnReview } from "@/features/Sessions"
+import type { ReplyImage } from "@/shared/replyMedia"
+import type { SidebarMedia, TurnReview } from "@/features/Sessions"
 import { useLiveTurns } from "./liveTurns"
 import { pendingTool, ToolActivity } from "./ToolActivity"
 import { ReplyReview } from "../GenerativeUi/replyTargets"
@@ -156,11 +157,16 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [selectedImage, setSelectedImage] = useState<number>()
-  const attachedImages = (turn.attachments ?? []).filter(file => file.mimeType !== "text/plain")
-  const gallery = [
-    ...attachedImages.map(file => ({ source: file.hash, alt: file.name, attachment: file.mimeType, readAttachment })),
-    ...images.map(image => ({ ...image, directory: files?.directory, clipboard: sourceChat })),
+  const attachedImages = (turn.attachments ?? []).filter((file): file is ReplyImage => file.mimeType !== "text/plain")
+  const gallery: SidebarMedia[] = [
+    ...attachedImages.map(file => ({ file })),
+    ...images.map(image => ({ image: { ...image, directory: files?.directory, clipboard: sourceChat,
+      computerId: files?.rootForRun()?.computerId ?? access.id, access, readSourceImage: sourceImage } })),
   ]
+  function openImage(index: number) {
+    if (sidebar && openInSidebar) return openInSidebar(gallery, index)
+    setSelectedImage(index)
+  }
 
   async function submit(prompt: string) {
     if (!resend || saving) return
@@ -182,20 +188,14 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
         const file = turn.attachments?.[index]
         if (!file || file.mimeType === "text/plain") return
-        if (sidebar && openInSidebar) return openInSidebar({ file: { ...file, mimeType: file.mimeType } })
-        setSelectedImage(attachedImages.indexOf(file))
+        openImage(attachedImages.findIndex(image => image === file))
       }} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border border-border/30 bg-card">
-          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => {
-            if (sidebar && openInSidebar) return openInSidebar({
-              image: { source, alt, directory: files?.directory, clipboard: sourceChat, computerId: files?.rootForRun()?.computerId ?? access.id, access, readSourceImage: sourceImage },
-            })
-            setSelectedImage(attachedImages.length + index)
-          }} />
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => openImage(attachedImages.length + index)} />
         </li>)}
       </ul>}
-      <ImageGallery images={gallery} selected={selectedImage} select={setSelectedImage} />
+      <ImageGallery items={gallery} read={readAttachment} selected={selectedImage} select={setSelectedImage} />
       {!editing && body.trim() && <Bubble align="end" variant="secondary" className={promptBubbleWidth}><BubbleContent className="select-text">
         {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} skillNames={skillNames} /> : <MessageText text={body} inBubble skillNames={skillNames} />}
       </BubbleContent></Bubble>}

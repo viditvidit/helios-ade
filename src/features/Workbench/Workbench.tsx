@@ -516,7 +516,10 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {/* Hiding the sidebar stops a playing video. */}
-        {visible && tab.kind === "media" && <ReplyMediaPane file={tab.file} image={tab.image} read={runner?.readAttachment} />}
+        {visible && tab.kind === "media" && <ReplyMediaPane items={tab.gallery ?? [tab]} selected={tab.selected ?? 0} read={runner?.readAttachment}
+          select={selected => edit(current => ({ workbenchTabs: workbenchTabs(current).map(entry =>
+            entry.id === tab.id && entry.kind === "media" && entry.gallery
+              ? { id: tab.id, kind: "media", gallery: entry.gallery, selected, ...entry.gallery[selected] } : entry) }))} />}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
           const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
