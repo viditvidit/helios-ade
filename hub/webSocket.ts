@@ -35,12 +35,13 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex): WebSo
     `Sec-WebSocket-Accept: ${createHash("sha1").update(key + GUID).digest("base64")}`, "", ""].join("\r\n"))
   let buffered = Buffer.alloc(0)
   let fragments: Buffer[] = []
+  let fragmentBytes = 0
   let closed = false
   const peer: WebSocketPeer = {
     send: text => {
       if (closed) return
       // A client that stops reading is dropped instead of growing the hub's memory.
-      if (socket.writableLength > MAX_BACKLOG) { peer.close(); return }
+      if (socket.writableLength > MAX_BACKLOG) return fail()
       socket.write(frame(0x1, Buffer.from(text)))
     },
     close: () => {
@@ -55,7 +56,7 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex): WebSo
   const fail = () => { if (!closed) { closed = true; socket.destroy(); peer.onClose() } }
   socket.on("data", chunk => {
     buffered = Buffer.concat([buffered, chunk])
-    while (buffered.length >= 2) {
+    while (!closed && buffered.length >= 2) {
       const fin = (buffered[0] & 0x80) !== 0
       const opcode = buffered[0] & 0x0f
       const masked = (buffered[1] & 0x80) !== 0
@@ -63,7 +64,7 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex): WebSo
       let offset = 2
       if (size === 126) { if (buffered.length < 4) return; size = buffered.readUInt16BE(2); offset = 4 }
       else if (size === 127) { if (buffered.length < 10) return; size = Number(buffered.readBigUInt64BE(2)); offset = 10 }
-      if (!masked || size > MAX_MESSAGE) return fail()
+      if (!masked || size > MAX_MESSAGE || (opcode >= 8 && (!fin || size > 125)) || socket.writableLength > MAX_BACKLOG) return fail()
       if (buffered.length < offset + 4 + size) return
       const mask = buffered.subarray(offset, offset + 4)
       const payload = Buffer.from(buffered.subarray(offset + 4, offset + 4 + size))
@@ -73,11 +74,13 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex): WebSo
       if (opcode === 0x9) { socket.write(frame(0xA, payload)); continue }
       if (opcode === 0xA) continue
       if (opcode !== 0x0 && opcode !== 0x1) return fail()
+      fragmentBytes += size
+      if (fragmentBytes > MAX_MESSAGE || fragments.length >= 1024) return fail()
       fragments.push(payload)
-      if (fragments.reduce((total, part) => total + part.length, 0) > MAX_MESSAGE) return fail()
       if (!fin) continue
       const text = Buffer.concat(fragments).toString("utf8")
       fragments = []
+      fragmentBytes = 0
       try { peer.onMessage(text) } catch { return fail() }
     }
   })
