@@ -99,6 +99,7 @@ function receive(message: PhoneServerMessage) {
     case "chat": {
       const chat = chats.get(message.chatId)
       if (!chat || message.chatId !== followed) return
+      // A missing frame leaves nothing to build on, so follow again from a whole run.
       if (!chat.transcript.read(message)) connection.send({ type: "chat", chatId: message.chatId })
       return publishChat(message.chatId, chat)
     }
@@ -158,8 +159,9 @@ function open(chatId: string): OpenChat {
 function follow(chatId: string) {
   followed = chatId
   if (!connection.isLive || !inbox.has(chatId)) return
-  connection.send({ type: "chat", chatId })
   const { transcript } = open(chatId)
+  transcript.restart()
+  connection.send({ type: "chat", chatId })
   call<PhoneTurnPage>(`/chats/${chatId}/turns?limit=${pageSize}`).then(page => {
     transcript.mergeLatest(page)
     publish(chatId)

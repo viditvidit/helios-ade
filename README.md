@@ -25,7 +25,7 @@ The download is for Apple Silicon Macs. On an Intel Mac, build Helios from sourc
 | [`src`](src/README.md) | React renderer, workspace shell, and user-facing features. |
 | [`src-tauri`](src-tauri/README.md) | Native desktop window, local files and Git, terminals, and preview webviews. |
 | [`hub`](hub/README.md) | Loopback service for persistent chat state, agent accounts and runs, and connected devices. |
-| [`mobile`](mobile/README.md) | Expo phone app, currently on sample data. |
+| [`mobile`](mobile/README.md) | Expo phone app that pairs with the hub on your computer. |
 
 The renderer uses Tauri commands for local workbench operations. For managed chats, it sends turns to the hub, which runs the selected agent and returns messages, activity, and approval requests. Drafts and layout preferences stay in the renderer’s storage.
 

@@ -170,7 +170,7 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 | [`src/features`](src/README.md#renderer) | Conversations, sessions, hub connection, settings, terminal, and workbench. |
 | [`src-tauri`](src-tauri/README.md) | Native window, local project and Git commands, terminal processes, and preview webviews. |
 | [`hub`](hub/README.md) | Persistence, Codex accounts and runs, imports, team coordination, and connected computers. |
-| [`mobile`](mobile/README.md) | Expo phone app on sample data. A standalone npm package that reuses portable `src/shared` modules. |
+| [`mobile`](mobile/README.md) | Expo phone app that pairs with the hub. A standalone npm package that reuses portable `src/shared` modules. |
 | [`docs/device-workspaces.md`](docs/device-workspaces.md) | Setup and routing for a project with checkouts on several computers. |
 
 Expose cross-feature renderer imports through the owning feature’s `index.ts`. Keep lazy entrypoints separate when importing them would load a heavy dependency. Style components with Tailwind classes in their implementation. Use named variants for reusable appearances and local class constants for repeated groups. Reserve CSS modules for generated Markdown, syntax highlighting, and xterm internals. Parents own layout through their own markup. Global CSS holds framework setup, fonts, base rules, and theme tokens. Keep generic UI in shared components and keep product behavior with the feature that owns it. Preserve wire contracts when moving code, including paths used by compiled device packages and subprocesses.

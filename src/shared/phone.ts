@@ -65,6 +65,7 @@ export type PhoneServerMessage =
 /**
  * Every command carries an ID the phone creates once and keeps across retries. The hub records the outcome under that ID
  * before replying, so a repeat returns the first receipt and never acts twice. Reusing an ID for other content is an error.
+ * The run or queued message a `send` or `start` creates has the command's ID, so the phone can match it to its own message.
  */
 export type PhoneCommand = { id: string } & (
   /** Runs on the chat's saved route, or queues behind its current work. */

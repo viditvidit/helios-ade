@@ -11,7 +11,7 @@ import { ChatDeletionBusy, Conflict } from "./store.ts"
 import type { PhoneContext, PhoneProjection } from "./phoneInbox.ts"
 
 const key = z.string().regex(/^[\w-]{1,120}$/).refine(id => !Object.hasOwn(Object.prototype, id))
-const chat = { id: z.string().min(1).max(256), chatId: key }
+const chat = { id: key, chatId: key }
 const time = z.number().int().nonnegative()
 const message = { prompt: z.string().max(100_000).refine(value => !!value.trim()), createdAt: time }
 const schema = z.discriminatedUnion("kind", [
@@ -54,28 +54,28 @@ export class PhoneCommands {
     const { id } = command
     const { store } = this.context
     const hash = digest(command)
-    const runId = "phone-" + digest([phone, id])
+    const pendingKey = JSON.stringify([phone, id])
     const prior = store.db.prepare("SELECT digest,receipt FROM phone_commands WHERE phone=? AND id=?").get(phone, id)
     if (prior) {
       if (prior.digest !== hash) throw new Conflict("Command ID reused with different content")
       if (prior.receipt) return JSON.parse(String(prior.receipt))
-      return this.pending.get(runId) ?? { id, state: "uncertain", reason: "The hub stopped before confirming this command." }
+      return this.pending.get(pendingKey) ?? { id, state: "uncertain", reason: "The hub stopped before confirming this command." }
     }
     store.db.prepare("INSERT INTO phone_commands VALUES (?,?,?,NULL)").run(phone, id, hash)
-    const result = this.settle(phone, command, runId)
-    this.pending.set(runId, result)
-    try { return await result } finally { this.pending.delete(runId) }
+    const result = this.settle(phone, command)
+    this.pending.set(pendingKey, result)
+    try { return await result } finally { this.pending.delete(pendingKey) }
   }
 
-  private async settle(phone: string, command: PhoneCommand, runId: string): Promise<PhoneReceipt> {
+  private async settle(phone: string, command: PhoneCommand): Promise<PhoneReceipt> {
     const { store, runtime } = this.context
     const { id } = command
     let receipt: PhoneReceipt
     try {
-      await this.dispatch(command, runId)
+      await this.dispatch(command, id)
       receipt = { id, state: "accepted" }
     } catch (error) {
-      const dispatched = runtime.recordedRun(runId) || store.db.prepare("SELECT 1 FROM orchestration_queue WHERE id=?").get(runId)
+      const dispatched = runtime.recordedRun(id) || store.db.prepare("SELECT 1 FROM orchestration_queue WHERE id=?").get(id)
       if (!dispatched && error instanceof AdmissionBusyError) {
         store.db.prepare("DELETE FROM phone_commands WHERE phone=? AND id=?").run(phone, id)
         throw error

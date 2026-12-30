@@ -3,7 +3,7 @@ import type { SavedTurn } from "@helios/shared/hub"
 import type { PhoneServerMessage, PhoneTurnPage } from "@helios/shared/phone"
 import { recordedModelName } from "@helios/shared/recordedModel"
 import { RunStream } from "@helios/shared/runDelta"
-import type { Approval, QueuedRun, RunState } from "@helios/shared/runtime"
+import { activeRun, type Approval, type QueuedRun, type RunState } from "@helios/shared/runtime"
 import { cache } from "./storage"
 import type { ChatTurn } from "./types"
 
@@ -66,6 +66,12 @@ export class Transcript {
   /** Nothing is saved on the hub yet for a chat this phone is still creating. */
   startEmpty() { this.loaded = true }
 
+  /** Called before following again. What arrived on the last connection may be out of date. */
+  restart() {
+    this.stream = undefined
+    this.live.clear()
+  }
+
   mergeLatest({ turns, before }: PhoneTurnPage) {
     const current = this.turns
     const known = new Map(current.map(turn => [turn.id, turn]))
@@ -76,10 +82,11 @@ export class Transcript {
     })
     const ids = new Set(page.map(turn => turn.id))
     const overlap = page.length ? current.findIndex(turn => ids.has(turn.id)) : -1
+    // Pages hold settled turns only, so an active turn stays until its live frame arrives.
     // Without an overlap the phone missed more than a page. Those older turns load again on demand.
     if (overlap <= 0) this.before = before
     this.loaded = true
-    this.change([...current.slice(0, Math.max(overlap, 0)), ...page, ...current.filter(turn => this.live.has(turn.id) && !ids.has(turn.id))])
+    this.change([...current.slice(0, Math.max(overlap, 0)), ...page, ...current.filter(turn => !ids.has(turn.id) && (this.live.has(turn.id) || (turn.runState && activeRun(turn.runState))))])
   }
 
   mergeEarlier({ turns, before }: PhoneTurnPage) {
