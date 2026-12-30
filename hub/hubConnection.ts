@@ -1,5 +1,6 @@
 // Where a running hub can be found, and who owns its data directory.
 // The hub writes these files; the CLI and the desktop only read them.
+import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
@@ -36,10 +37,18 @@ export function hubToken(dataDir: string) {
   return token && token.length >= 32 ? token : randomBytes(32).toString("hex")
 }
 
+/** After a reboot, an unrelated process can have the pid saved in a lock. It started later than the lock was taken. */
+function reusedPid(lock: HubLock) {
+  try {
+    const started = Date.parse(execFileSync("ps", ["-o", "lstart=", "-p", String(lock.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim())
+    return started > lock.startedAt + 30_000
+  } catch { return false }
+}
+
 /** The live hub holding this data directory, if any. */
 export function lockOwner(dataDir: string) {
   const lock = readJson<HubLock>(lockPath(dataDir))
-  return lock && Number.isInteger(lock.pid) && alive(lock.pid) ? lock : undefined
+  return lock && Number.isInteger(lock.pid) && alive(lock.pid) && !reusedPid(lock) ? lock : undefined
 }
 
 /** Takes the data-directory lock for this process. A lock left by a dead process is taken over. */
