@@ -1,115 +1,121 @@
-import { Tick02Icon } from "@hugeicons/core-free-icons"
+import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { Stack, useLocalSearchParams, useRouter } from "expo-router"
 import { useEffect, useMemo, useState } from "react"
-import { Pressable, StyleSheet, Text, View } from "react-native"
-import { Composer, ComposerPills, ModelPickerSheet, useChatControls } from "@/chat"
-import { SheetModal } from "@/chat/composer-controls"
+import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native"
+import { KeyboardAvoidingView } from "react-native-keyboard-controller"
+import { Composer, useAttachments, useChatControls } from "@/chat"
 import { newChatDraft, useDraft } from "@/chat/drafts"
+import { formatPlainTitle } from "@/chat/prompt-text"
 import { hub, useInbox } from "@/hub"
+import { BottomSheet } from "@/ui/bottom-sheet"
 import { FloatingBar } from "@/ui/floating-bar"
 import { Icon } from "@/ui/icon"
+import { SheetRow } from "@/ui/sheet-row"
 import { useTheme } from "@/ui/theme"
 
+/** Starts a chat, or a side chat when opened with a `parent`. */
 export default function NewChat() {
   const router = useRouter()
   const theme = useTheme()
-  const { computer, project } = useLocalSearchParams<{ computer?: string; project?: string }>()
-  const [draft, setDraft] = useDraft(newChatDraft)
-  const { projects, computers, models, defaultModel } = useInbox()
+  const { computer, project, parent: parentId } = useLocalSearchParams<{ computer?: string; project?: string; parent?: string }>()
+  const draftKey = parentId ? `side:${parentId}` : newChatDraft
+  const [draft, setDraft] = useDraft(draftKey)
+  const attachments = useAttachments(draftKey)
+  const { projects, computers, chats, models, defaultModel } = useInbox()
+  const parent = useMemo(() => parentId ? chats.find(item => item.id === parentId) : undefined, [chats, parentId])
   const [projectId, setProjectId] = useState(project ?? projects[0]?.id)
   const [projectPickerOpen, setProjectPickerOpen] = useState(false)
-  const [modelPickerOpen, setModelPickerOpen] = useState(false)
 
-  const selectedProject = useMemo(() => projects.find(item => item.id === projectId) ?? projects[0], [projectId, projects])
+  const selectedProject = useMemo(
+    () => projects.find(item => item.id === (parent?.projectId ?? projectId)) ?? (parentId ? undefined : projects[0]),
+    [parent?.projectId, parentId, projectId, projects],
+  )
   useEffect(() => {
-    if (selectedProject && selectedProject.id !== projectId) setProjectId(selectedProject.id)
-  }, [projectId, selectedProject])
+    if (!parentId && selectedProject && selectedProject.id !== projectId) setProjectId(selectedProject.id)
+  }, [parentId, projectId, selectedProject])
 
   const controls = useChatControls({
     project: selectedProject,
+    chat: parent,
+    newChat: true,
     computers,
     models,
     defaultModel,
     initialComputerId: computer,
   })
 
-  const canSend = Boolean(selectedProject?.id && controls.computer?.id && controls.computer.available)
+  const canSend = Boolean(selectedProject?.id && controls.computer?.available && (!parentId || parent))
 
   return (
-    <View style={{ flex: 1 }}>
-      <Stack.Screen.Title>New chat</Stack.Screen.Title>
+    <View style={styles.root}>
+      <Stack.Screen.Title>{parentId ? "New side chat" : "New chat"}</Stack.Screen.Title>
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
       </Stack.Toolbar>
-      <FloatingBar above={
-        <ComposerPills
-          controls={controls}
-          projectLabel={selectedProject?.name}
-          onPressProject={projects.length > 0 ? () => setProjectPickerOpen(true) : undefined}
-        />
-      }>
+
+      <KeyboardAvoidingView behavior="padding" style={styles.intro}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>
+          {parentId ? "Ask on the side" : "What should we build?"}
+        </Text>
+        {parentId ? (
+          <Text numberOfLines={2} style={[styles.project, styles.parent, { color: theme.muted }]}>
+            {parent ? formatPlainTitle(parent.title, computers, chats, models) : "The parent chat is no longer available."}
+          </Text>
+        ) : selectedProject && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Project: ${selectedProject.name}`}
+            onPress={() => { Keyboard.dismiss(); setProjectPickerOpen(true) }}
+            style={({ pressed }) => [styles.projectButton, pressed && styles.pressed]}
+          >
+            <Text numberOfLines={1} style={[styles.project, { color: theme.muted }]}>{selectedProject.name}</Text>
+            <Icon icon={ArrowDown01Icon} size={16} color="muted" />
+          </Pressable>
+        )}
+      </KeyboardAvoidingView>
+
+      <FloatingBar>
         <Composer
           autoFocus
-          placeholder="Plan, ask, build"
+          placeholder={parentId ? "Ask a side question" : "Plan, ask, build"}
           value={draft}
           onChangeText={setDraft}
           projectId={selectedProject?.id}
-          model={controls.model}
-          onPressModel={() => setModelPickerOpen(true)}
+          controls={controls}
+          attachments={attachments}
           disabled={!canSend}
-          onSend={prompt => {
+          onSend={(prompt, files) => {
             if (!selectedProject?.id || !controls.computer?.id) return
-            const { computerId: _ignored, ...rest } = controls.turnSettings
-            router.replace(`/chat/${hub.startChat({
-              projectId: selectedProject.id,
-              computerId: controls.computer.id,
-              prompt,
-              ...rest,
-            })}`)
+            const { computerId: _ignored, ...settings } = controls.turnSettings
+            const target = { computerId: controls.computer.id, prompt, attachments: files, ...settings }
+            router.replace(`/chat/${parentId
+              ? hub.startSideChat({ parentId, ...target })
+              : hub.startChat({ projectId: selectedProject.id, ...target })}`)
           }}
         />
       </FloatingBar>
 
-      <SheetModal visible={projectPickerOpen} title="Project" onClose={() => setProjectPickerOpen(false)}>
-        {projects.map(item => {
-          const selected = item.id === selectedProject?.id
-          return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              onPress={() => { setProjectId(item.id); setProjectPickerOpen(false) }}
-              style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.secondary }]}
-            >
-              <Text style={[styles.rowTitle, { color: theme.foreground }]}>{item.name}</Text>
-              {selected && <Icon icon={Tick02Icon} size={18} color="foreground" />}
-            </Pressable>
-          )
-        })}
-      </SheetModal>
-
-      <ModelPickerSheet
-        visible={modelPickerOpen}
-        onClose={() => setModelPickerOpen(false)}
-        models={controls.models}
-        selectedId={controls.model?.id}
-        effort={controls.reasoningEffort}
-        onSelectModel={controls.selectModel}
-        onSelectEffort={controls.selectEffort}
-      />
+      <BottomSheet visible={projectPickerOpen} title="Project" onClose={() => setProjectPickerOpen(false)}>
+        {projects.map(item => (
+          <SheetRow
+            key={item.id}
+            title={item.name}
+            selected={item.id === selectedProject?.id}
+            onPress={() => { setProjectId(item.id); setProjectPickerOpen(false) }}
+          />
+        ))}
+      </BottomSheet>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  rowTitle: { fontSize: 15, lineHeight: 20, fontWeight: "500" },
+  root: { flex: 1 },
+  // Centred in the space the composer and keyboard leave free.
+  intro: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 32, marginBottom: 100 },
+  heading: { fontSize: 25, lineHeight: 33, fontWeight: "600", textAlign: "center" },
+  projectButton: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 12 },
+  project: { fontSize: 16, lineHeight: 22, flexShrink: 1 },
+  parent: { textAlign: "center" },
+  pressed: { opacity: 0.6 },
 })

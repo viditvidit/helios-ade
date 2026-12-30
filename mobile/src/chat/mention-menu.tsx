@@ -7,8 +7,8 @@ import {
   Folder01Icon,
   Note01Icon,
 } from "@hugeicons/core-free-icons"
-import { modelCommandQuery } from "@helios/shared/heliosCommands"
-import { promptTokens } from "@helios/shared/promptTokens"
+import { modelCommandQuery, modelMentions } from "@helios/shared/heliosCommands"
+import { promptTokens, type PromptToken } from "@helios/shared/promptTokens"
 import { Fragment, useEffect, useMemo, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { hub, useConnection, useInbox, type Computer, type InboxChat, type MentionItem, type Model } from "@/hub"
@@ -19,7 +19,7 @@ import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
 import { formatEffort } from "./composer-controls"
-import { formatMentionLabel, rememberMentionLabels } from "./prompt-text"
+import { formatMentionLabel, rememberMentionLabels, slashNames } from "./prompt-text"
 
 export type MentionOption = {
   key: string
@@ -78,8 +78,10 @@ export function activeMentionAt(text: string, caret: number): ActiveTrigger | nu
 
 /** Builds a clean short display handle for the TextInput while keeping the exact canonical token in the map. */
 export function makeDisplayHandle(option: MentionOption, existing: ReadonlyMap<string, string>): string {
-  if (option.kind === "command" || option.kind === "skill" || option.token.startsWith("@app:") || option.token.endsWith(":")) {
-    return option.token
+  if (option.token.startsWith("@app:") || option.token.endsWith(":")) return option.token
+  if (option.kind === "command" || option.kind === "skill") {
+    // Two plugins can share a short skill name. The second keeps its full token.
+    return (existing.get(option.label) ?? option.token) === option.token ? option.label : option.token
   }
   const cleanLabel = option.label.replace(/\s+/g, " ").trim()
   const needsQuotes = /[\s"']/.test(cleanLabel)
@@ -98,19 +100,47 @@ export function makeDisplayHandle(option: MentionOption, existing: ReadonlyMap<s
   return option.token
 }
 
-/** Replaces clean `@display` handles back with their canonical tokens before sending to the hub. */
-export function serializeMentions(text: string, handles: ReadonlyMap<string, string>): string {
-  if (!handles.size) return text
-  const entries = [...handles.entries()].sort((a, b) => b[0].length - a[0].length)
-  let out = text
-  for (const [handle, token] of entries) {
-    if (!out.includes(handle)) continue
-    out = out.split(handle).join(token)
-  }
-  return out
+/** Where the text still holds a complete display handle. Longer handles win. */
+function handleRanges(text: string, handles: ReadonlyMap<string, string>) {
+  if (!handles.size) return []
+  const names = [...handles.keys()].sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  return [...text.matchAll(new RegExp(`(?<!\\S)(?:${names.join("|")})(?![\\w-])`, "g"))].map(match => ({ start: match.index, text: match[0], token: handles.get(match[0])! }))
 }
 
-/** Turns canonical tokens in a loaded draft/withdrawn message into clean `@display` handles. */
+/** Replaces clean display handles back with their canonical tokens before sending to the hub. */
+export function serializeMentions(text: string, handles: ReadonlyMap<string, string>): string {
+  let out = "", offset = 0
+  for (const range of handleRanges(text, handles)) {
+    out += text.slice(offset, range.start) + range.token
+    offset = range.start + range.text.length
+  }
+  return out + text.slice(offset)
+}
+
+/** The composer's text split into plain and coloured runs. `kind` is set on mentions, commands and skills. */
+export function composerSegments(text: string, handles: ReadonlyMap<string, string>): { text: string; kind?: string }[] {
+  const ranges = handleRanges(text, handles).map(({ start, text: handle, token }) => ({
+    start, end: start + handle.length, kind: token.startsWith("/") || token.startsWith("$") ? "skill" : promptTokens(token)[0]?.kind ?? "file",
+  }))
+  // Commands, skills and mentions can also be typed in full. A bare `$name` is often a variable.
+  const typed = promptTokens(text, slashNames).filter(({ kind, token }) => kind !== "command" && (kind !== "skill" || !token.startsWith("$") || token.includes(":")))
+    .map(({ start, token, kind }) => ({ start, end: start + token.length, kind }))
+  for (const range of typed) if (!ranges.some(other => range.start < other.end && other.start < range.end)) ranges.push(range)
+  const segments: { text: string; kind?: string }[] = []
+  let offset = 0
+  for (const { start, end, kind } of ranges.sort((a, b) => a.start - b.start)) {
+    if (start > offset) segments.push({ text: text.slice(offset, start) })
+    segments.push({ text: text.slice(start, end), kind })
+    offset = end
+  }
+  if (offset < text.length) segments.push({ text: text.slice(offset) })
+  return segments
+}
+
+/** Tokens the composer shows under a shorter handle. A bare `$name` stays as typed, because it is often a variable. */
+const hiddenToken = /@(?:project-(?:file|folder)|chat|scratchpad|device|model):|(?<!\S)(?:\/\$[\w-]|\$[\w.-]+:[\w-])/
+
+/** Turns canonical tokens in a loaded draft/withdrawn message into clean display handles. */
 export function hydrateMentions(
   raw: string,
   computers: readonly Computer[],
@@ -118,9 +148,14 @@ export function hydrateMentions(
   models: readonly Model[],
   handles: Map<string, string>,
 ): string {
-  const tokens = promptTokens(raw).filter(token =>
-    token.token.startsWith("@project-") || token.kind === "chat" || token.kind === "scratchpad" || token.kind === "device" || token.kind === "model",
-  )
+  if (!hiddenToken.test(raw)) return raw
+  // A command and its models are one token there, so the models are read on their own.
+  const found = promptTokens(raw)
+  const all: PromptToken[] = [...found, ...found.some(token => token.kind === "command") ? modelMentions(raw) : []]
+  const tokens = all.filter(token =>
+    token.token.startsWith("@project-") || token.kind === "chat" || token.kind === "scratchpad" || token.kind === "device" || token.kind === "model" ||
+    (token.kind === "skill" && hiddenToken.test(token.token)),
+  ).sort((a, b) => a.start - b.start)
   if (!tokens.length) return raw
   const computerMap = new Map(computers.map(item => [item.id, item]))
   const chatMap = new Map(chats.map(item => [item.id, item]))
@@ -129,10 +164,10 @@ export function hydrateMentions(
   let offset = 0
   for (const token of tokens) {
     out += raw.slice(offset, token.start)
-    const label = formatMentionLabel(token, computerMap, chatMap, modelMap)
+    const label = (token.kind === "skill" ? "/" : "") + formatMentionLabel(token, computerMap, chatMap, modelMap)
     const handle = makeDisplayHandle({
       key: token.token,
-      kind: token.kind === "folder" ? "folder" : token.kind === "device" ? "device" : token.kind === "chat" ? "chat" : token.kind === "scratchpad" ? "scratchpad" : token.kind === "model" ? "model" : "file",
+      kind: token.kind === "skill" ? "skill" : token.kind === "folder" ? "folder" : token.kind === "device" ? "device" : token.kind === "chat" ? "chat" : token.kind === "scratchpad" ? "scratchpad" : token.kind === "model" ? "model" : "file",
       label,
       detail: "",
       path: token.root?.path,
@@ -154,7 +189,8 @@ function renderOptionIcon(option: MentionOption) {
     case "chat": return <Icon icon={BubbleChatIcon} size={16} color="fileMention" />
     case "scratchpad": return <Icon icon={Note01Icon} size={16} color="scratchpadMention" />
     case "skill": return <Icon icon={CubeIcon} size={16} color="skillMention" />
-    case "command": return <Icon icon={CommandLineIcon} size={16} color="foreground" />
+    // The agent's own commands use the skill cube, as on the desktop.
+    case "command": return <Icon icon={option.group === "Agent" ? CubeIcon : CommandLineIcon} size={16} color="skillMention" />
     case "model": return option.model
       ? <AgentIcon agent={option.model.providerKind ?? "codex"} identity={option.model.agentId ?? option.model.provider} size={16} />
       : null
@@ -162,15 +198,24 @@ function renderOptionIcon(option: MentionOption) {
   }
 }
 
+/** Matches by name hide those found only through their description. */
+function named(items: MentionOption[], needle: string) {
+  const matches = items.filter(item => item.label.toLowerCase().includes(needle))
+  return needle && matches.length ? matches : items
+}
+
 export function MentionMenu({
   active,
   projectId,
   chatId,
+  sideChat,
   onSelect,
 }: {
   active: ActiveTrigger
   projectId?: string
   chatId?: string
+  /** Offers `/side`, where this chat can have side chats. */
+  sideChat?: boolean
   onSelect: (option: MentionOption) => void
 }) {
   const theme = useTheme()
@@ -270,22 +315,20 @@ export function MentionMenu({
       : []
 
     if (active.mode === "slash") {
-      if (remoteItems.length) return remoteItems
-      // Offline fallback for built-in Helios commands.
-      const builtins = [
-        { name: "delegate", detail: "Hand a task to another model", hint: "@model" },
-        { name: "consult", detail: "Ask up to 4 models for read-only advice", hint: "@model" },
-        { name: "review", detail: "Have another model review uncommitted changes", hint: "@model" },
-      ].filter(cmd => !needle || cmd.name.includes(needle))
-      return builtins.map(cmd => ({
-        key: `Helios:/${cmd.name}`,
-        kind: "command",
-        group: "Helios",
-        label: `/${cmd.name}`,
-        hint: cmd.hint,
-        detail: cmd.detail,
-        token: `/${cmd.name}`,
-      }))
+      const helios = (name: string, detail: string, hint?: string): MentionOption =>
+        ({ key: `Helios:/${name}`, kind: "command", group: "Helios", label: `/${name}`, hint, detail, token: `/${name}` })
+      // The built-in commands also work before the hub answers and offline.
+      const items = remoteItems.length ? remoteItems : [
+        helios("delegate", "Hand a task to another model", "@model"),
+        helios("consult", "Ask up to 4 models for read-only advice", "@model"),
+        helios("review", "Have another model review uncommitted changes", "@model"),
+      ].filter(item => item.label.includes(needle))
+      if (sideChat && "side".includes(needle)) {
+        const skills = items.findIndex(item => item.group === "Skills")
+        const side = helios("side", "Open a side chat")
+        return named(skills < 0 ? [...items, side] : [...items.slice(0, skills), side, ...items.slice(skills)], needle)
+      }
+      return named(items, needle)
     }
 
     if (within) return remoteItems
@@ -330,7 +373,7 @@ export function MentionMenu({
       : []
 
     return [...changedFiles, ...appsAndPads, ...matchingDevices, ...otherFiles, ...shortcuts, ...matchingChats]
-  }, [active.mode, chatId, chats, computerMap, computers, effortModel, filter, models, needle, project, projectId, projectMap, remote.items, remote.key, requestKey, within])
+  }, [active.mode, chatId, chats, computerMap, computers, effortModel, filter, models, needle, project, projectId, projectMap, remote.items, remote.key, requestKey, sideChat, within])
 
   const loading = Boolean(requestKey && remote.key !== requestKey)
 

@@ -25,6 +25,9 @@ import { formatModelName } from "./model-names"
 const appNameCache = new Map<string, string>()
 const scratchpadNameCache = new Map<string, string>()
 
+/** Commands and skills the hub has listed, so one typed by hand is recognized too. */
+export const slashNames = ["delegate", "consult", "review", "side"]
+
 export function rememberMentionLabels(items: readonly { kind: string; label: string; token: string }[]) {
   for (const item of items) {
     if (item.kind === "app" && item.token.startsWith("@app:")) {
@@ -32,6 +35,9 @@ export function rememberMentionLabels(items: readonly { kind: string; label: str
     } else if (item.kind === "scratchpad") {
       const id = /^@scratchpad:\{([\w-]+)\}$/.exec(item.token)?.[1]
       if (id) scratchpadNameCache.set(id, item.label)
+    } else if (item.kind === "command" || item.kind === "skill") {
+      const name = item.label.slice(1)
+      if (!slashNames.includes(name)) slashNames.push(name)
     }
   }
 }
@@ -72,11 +78,11 @@ export function formatMentionLabel(
   return name.split("/").at(-1) || name
 }
 
-function mentionColor(theme: Theme, kind: string): string {
+export function mentionColor(theme: Theme, kind: string): string {
   if (kind === "file" || kind === "chat") return theme.fileMention
   if (kind === "folder") return theme.folderMention
   if (kind === "device") return theme.deviceMention
-  if (kind === "skill") return theme.skillMention
+  if (kind === "skill" || kind === "command") return theme.skillMention
   if (kind === "scratchpad") return theme.scratchpadMention
   return theme.foreground
 }

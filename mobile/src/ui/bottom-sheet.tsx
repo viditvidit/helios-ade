@@ -1,189 +1,137 @@
-import { Cancel01Icon } from "@hugeicons/core-free-icons"
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react"
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler"
-import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated"
+import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { useReducedMotion } from "@/ui/use-reduced-motion"
 
-const closedOffset = 420
-
-/** Fast swipe-down bottom card sheet using Reanimated + Gesture Handler (no sluggish native Modal fade). */
-export function BottomSheet({
-  visible,
-  title,
-  onClose,
-  children,
-}: {
+type BottomSheetProps = {
   visible: boolean
   title: string
   onClose: () => void
+  /** Runs once the sheet has left the screen. iOS cannot present a system picker before that. */
+  onClosed?: () => void
+  /** Shows a back button before the title. */
+  onBack?: () => void
+  /** Uses a fixed tall height and leaves scrolling to the children, so controls can stay pinned around a list. */
+  fill?: boolean
   children: ReactNode
-}) {
-  const theme = useTheme()
-  const insets = useSafeAreaInsets()
-  const reducedMotion = useReducedMotion()
-  const [mounted, setMounted] = useState(visible)
-  const translateY = useSharedValue(closedOffset)
-  const backdrop = useSharedValue(0)
+}
 
-  const finishClose = useCallback(() => {
+/** The app's one dialog: a card that rises from the bottom, dismissed by swiping down or tapping outside. */
+export function BottomSheet(props: BottomSheetProps) {
+  const [mounted, setMounted] = useState(props.visible)
+  if (props.visible && !mounted) setMounted(true)
+
+  const handleExited = () => {
     setMounted(false)
-  }, [])
-
-  useEffect(() => {
-    if (visible) {
-      setMounted(true)
-      if (reducedMotion) {
-        translateY.value = 0
-        backdrop.value = 1
-      } else {
-        translateY.value = closedOffset
-        backdrop.value = 0
-        translateY.value = withTiming(0, { duration: 170, easing: Easing.out(Easing.cubic) })
-        backdrop.value = withTiming(1, { duration: 140, easing: Easing.out(Easing.quad) })
-      }
-      return
-    }
-    if (!mounted) return
-    if (reducedMotion) {
-      translateY.value = closedOffset
-      backdrop.value = 0
-      setMounted(false)
-    } else {
-      backdrop.value = withTiming(0, { duration: 120, easing: Easing.in(Easing.quad) })
-      translateY.value = withTiming(
-        closedOffset,
-        { duration: 130, easing: Easing.in(Easing.cubic) },
-        finished => { if (finished) runOnJS(finishClose)() },
-      )
-    }
-  }, [backdrop, finishClose, mounted, reducedMotion, translateY, visible])
-
-  const pan = useMemo(() => Gesture.Pan()
-    .activeOffsetY(6)
-    .onUpdate(event => {
-      if (event.translationY > 0) {
-        translateY.value = event.translationY
-        backdrop.value = Math.max(0, 1 - event.translationY / 320)
-      } else {
-        translateY.value = event.translationY * 0.12
-      }
-    })
-    .onEnd(event => {
-      if (event.translationY > 60 || event.velocityY > 500) {
-        runOnJS(onClose)()
-      } else {
-        translateY.value = withTiming(0, { duration: 140, easing: Easing.out(Easing.cubic) })
-        backdrop.value = withTiming(1, { duration: 120 })
-      }
-    }), [backdrop, onClose, translateY])
-
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: backdrop.value,
-  }))
-
-  const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
-  }))
-
-  if (!mounted) return null
+    if (process.env.EXPO_OS !== "ios") props.onClosed?.()
+  }
 
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
-      <GestureHandlerRootView style={styles.root}>
-        <Animated.View style={[styles.backdrop, backdropStyle]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={`Close ${title}`} />
-        </Animated.View>
-        <KeyboardAvoidingView
-          behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
-          pointerEvents="box-none"
-          style={styles.keyboardWrap}
-        >
-          <Animated.View
-            style={[
-              styles.sheet,
-              { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: Math.max(insets.bottom, 16) },
-              sheetStyle,
-            ]}
-          >
-            <GestureDetector gesture={pan}>
-              <View style={[styles.headerDrag, { borderBottomColor: theme.border }]}>
-                <View style={styles.grabberRow}>
-                  <View style={[styles.grabber, { backgroundColor: theme.border }]} />
-                </View>
-                <View style={styles.sheetHeader}>
-                  <Text style={[styles.sheetTitle, { color: theme.foreground }]}>{title}</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Close"
-                    hitSlop={10}
-                    onPress={onClose}
-                    style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
-                  >
-                    <Icon icon={Cancel01Icon} size={18} color="muted" />
-                  </Pressable>
-                </View>
-              </View>
-            </GestureDetector>
-            <ScrollView
-              style={styles.sheetScroll}
-              contentContainerStyle={styles.sheetBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              {children}
-            </ScrollView>
-          </Animated.View>
-        </KeyboardAvoidingView>
-      </GestureHandlerRootView>
+    <Modal visible={mounted} transparent animationType="none" statusBarTranslucent onRequestClose={props.onBack ?? props.onClose} onDismiss={props.onClosed}>
+      {mounted && <SheetPanel {...props} onExited={handleExited} />}
     </Modal>
   )
 }
 
+function SheetPanel({ visible, title, onClose, onBack, fill, children, onExited }: BottomSheetProps & { onExited: () => void }) {
+  const theme = useTheme()
+  const insets = useSafeAreaInsets()
+  const { height } = useWindowDimensions()
+  const reducedMotion = useReducedMotion()
+  const translateY = useSharedValue(height)
+
+  useEffect(() => {
+    const target = visible ? 0 : height
+    const finish = (finished?: boolean) => {
+      "worklet"
+      if (finished && target > 0) runOnJS(onExited)()
+    }
+    translateY.value = withTiming(target, {
+      duration: reducedMotion ? 0 : visible ? 260 : 180,
+      easing: visible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+    }, finish)
+    // Only opening and closing animate the sheet.
+  }, [visible])
+
+  const pan = useMemo(() => Gesture.Pan()
+    .activeOffsetY(6)
+    .onUpdate(event => { translateY.value = Math.max(0, event.translationY) })
+    .onEnd(event => {
+      if (event.translationY > 80 || event.velocityY > 600) runOnJS(onClose)()
+      else translateY.value = withTiming(0, { duration: 160, easing: Easing.out(Easing.cubic) })
+    }), [onClose, translateY])
+
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - translateY.value / (height * 0.6)) }))
+  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translateY.value }] }))
+
+  return (
+    <GestureHandlerRootView style={styles.root}>
+      <Animated.View style={[styles.backdrop, backdropStyle]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel={`Close ${title}`} />
+      </Animated.View>
+      <KeyboardAvoidingView
+        behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
+        pointerEvents="box-none"
+        style={[styles.keyboardWrap, { paddingTop: insets.top + 8 }]}
+      >
+        <Animated.View
+          accessibilityViewIsModal
+          style={[
+            styles.sheet,
+            { backgroundColor: theme.card, paddingBottom: Math.max(insets.bottom, 16) },
+            fill ? { height: height * 0.82 } : { maxHeight: height * 0.85 },
+            sheetStyle,
+          ]}
+        >
+          <GestureDetector gesture={pan}>
+            <View>
+              <View style={[styles.grabber, { backgroundColor: theme.muted }]} />
+              <View style={styles.header}>
+                {onBack && (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={12} onPress={onBack} style={({ pressed }) => [styles.back, pressed && styles.pressed]}>
+                    <Icon icon={ArrowLeft01Icon} size={22} />
+                  </Pressable>
+                )}
+                <Text numberOfLines={2} accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>{title}</Text>
+              </View>
+            </View>
+          </GestureDetector>
+          {fill ? <View style={styles.fill}>{children}</View> : (
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.body} alwaysBounceVertical={false} keyboardShouldPersistTaps="handled">
+              {children}
+            </ScrollView>
+          )}
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </GestureHandlerRootView>
+  )
+}
+
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: "flex-end" },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.42)",
-  },
-  keyboardWrap: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
+  root: { flex: 1 },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.55)" },
+  keyboardWrap: { flex: 1, justifyContent: "flex-end" },
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    flexShrink: 1,
+    // On a wide window the sheet stays phone-sized and centered.
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
     borderCurve: "continuous",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    maxHeight: "78%",
     overflow: "hidden",
   },
-  headerDrag: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  grabberRow: {
-    alignItems: "center",
-    paddingTop: 8,
-    paddingBottom: 2,
-  },
-  grabber: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingTop: 4,
-    paddingBottom: 12,
-  },
-  sheetTitle: { fontSize: 16, lineHeight: 21, fontWeight: "600" },
-  closeBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
-  sheetScroll: { flexGrow: 0 },
-  sheetBody: { padding: 8, gap: 2 },
-  pressed: { opacity: 0.65 },
+  grabber: { width: 41, height: 5, borderRadius: 2.5, marginTop: 10, alignSelf: "center", opacity: 0.45 },
+  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 22, paddingTop: 18, paddingBottom: 10 },
+  back: { marginLeft: -6 },
+  title: { flex: 1, fontSize: 21, lineHeight: 29, fontWeight: "600" },
+  scroll: { flexGrow: 0 },
+  body: { paddingBottom: 8 },
+  fill: { flex: 1 },
+  pressed: { opacity: 0.6 },
 })
