@@ -104,7 +104,9 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showFolder = true
           backgroundColor: pressed ? theme.card : theme.background,
           opacity: deleting ? 0.55 : 1,
         })}>
-        <View style={{ gap: 5, paddingVertical: 13, borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderColor: theme.border }}>
+        <View style={{ gap: 5, paddingVertical: 13 }}>
+          {/* One pixel inside the row. At its edge, the next row covers the line when heights round. */}
+          {!last && <View style={{ position: "absolute", left: 0, right: 0, bottom: StyleSheet.hairlineWidth, height: StyleSheet.hairlineWidth, backgroundColor: theme.border }} />}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, color: completed ? theme.muted : theme.foreground }}>{chat.title}</Text>
             {deleting ? <ActivityIndicator size="small" color={theme.muted} />
@@ -116,7 +118,7 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showFolder = true
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Icon icon={computerIcon(computer)} size={15} color="muted" />
             <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.muted }}>{computer?.name ?? "Unknown computer"}</Text>
-            {showFolder && <>
+            {showFolder && Boolean(chat.folder) && <>
               <View style={{ width: 4 }} />
               <Icon icon={Folder01Icon} size={15} color="muted" />
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.muted }}>{chat.folder}</Text>
