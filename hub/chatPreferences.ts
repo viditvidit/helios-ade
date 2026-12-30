@@ -13,7 +13,6 @@ export class ChatPreferenceStore {
   private store: Store
   private changed: () => void
   private cached?: ChatPreferences
-  version = 0
 
   constructor(store: Store, changed: () => void) {
     this.store = store
@@ -43,8 +42,10 @@ export class ChatPreferenceStore {
 
   mark(command: MarkCommand, family: Set<string>) {
     const id = command.chatId
-    if (command.kind === "read") this.write([...family].map(id => ({ id, readAt: command.at })))
-    else if (command.kind === "pin") this.write([{ id, pinned: command.pinned, ...(command.pinned && { lifecycle: null }) }])
+    if (command.kind === "read") {
+      const readAt = Math.max(this.read().reviewStartedAt, command.at)
+      this.write([...family].map(id => ({ id, readAt })))
+    } else if (command.kind === "pin") this.write([{ id, pinned: command.pinned, ...(command.pinned && { lifecycle: null }) }])
     else this.write([{ id, lifecycle: command.completed ? { state: "completed", manual: true, at: Date.now() } : null }])
   }
 
@@ -63,7 +64,6 @@ export class ChatPreferenceStore {
     })
     if (changed) {
       this.cached = undefined
-      this.version++
       this.changed()
     }
   }

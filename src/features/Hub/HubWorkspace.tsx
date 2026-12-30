@@ -27,6 +27,7 @@ import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 import { usePreference } from "@/shared/PreferencesProvider"
+import { useChatPreferences } from "./useChatPreferences"
 import { useStartupUpdates } from "./Updates/useStartupUpdates"
 
 const managedHubPort = 1422
@@ -50,6 +51,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  useChatPreferences(ownChatWindow ? undefined : client)
   useStartupUpdates(ownChatWindow ? undefined : client, controls)
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
   const visualReplies = usePreference(state => state.preferences.visualReplies)
