@@ -325,8 +325,24 @@ export function withNativeTitle(session: Session, previous: readonly Turn[]): Se
   return unchanged ? { ...session, title } : session
 }
 
-export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
+export type NewSessionDraftDefaults = Pick<Session, "mode" | "modelId"> &
+  Partial<Pick<Session, "agentMode" | "permission" | "reasoningEffort" | "fast" | "worktree">>
+
+export function newSessionDraft(id: string, defaults: NewSessionDraftDefaults): Session {
   return { id, title: "New session", draft: "", ...defaults, history: "complete", turns: [], files: [] }
+}
+
+/** Keeps the current route/model/mode/worktree settings for the next prompt while clearing text, attachments, and temporary mode. */
+export function nextDraftFrom(session: Session, id: string): Session {
+  return newSessionDraft(id, {
+    mode: session.mode,
+    modelId: session.modelId,
+    agentMode: session.agentMode,
+    permission: session.permission,
+    reasoningEffort: session.reasoningEffort,
+    fast: session.fast,
+    worktree: session.worktree,
+  })
 }
 
 export function openSession(project: Project, id: string): Project {

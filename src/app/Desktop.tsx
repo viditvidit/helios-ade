@@ -75,7 +75,7 @@ import { projectName, type FileRoot, type Project, type Session, type ThreadActi
 import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind, runsByThread } from "@/shared/runtime"
-import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withDelegatedSettings, withNativeTitle } from "@/features/Sessions"
+import { activeWorkbenchTab, newSessionDraft, nextDraftFrom, openWorkbenchTab, promptTitle, selectWorkbenchTab, withDelegatedSettings, withNativeTitle } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent, type SpotlightAction } from "@/features/Sessions"
@@ -304,6 +304,12 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     }] : [],
   ])
   const [loadingReview, setLoadingReview] = useState(false)
+  const [backgroundLaunch, setBackgroundLaunch] = useState<{ projectId: string; chatId: string; title: string }>()
+  useEffect(() => {
+    if (!backgroundLaunch) return
+    const timer = window.setTimeout(() => setBackgroundLaunch(undefined), 6000)
+    return () => window.clearTimeout(timer)
+  }, [backgroundLaunch])
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
@@ -1843,14 +1849,15 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   }
 
 
-  async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined, targetProjectId = projectId, targetDirectory = directory) {
+  async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined, attachments?: ChatAttachment[], targetProjectId = projectId, targetDirectory = directory) {
     if (chat.history === "none" || chat.history === "partial") chat = await loadComplete(chat.id)
     const turn = visibleConversationTurns(chat.turns).find(turn => turn.id === turnId)
     if (!turn || chat.importInfo || chat.queued) throw new Error("This message can no longer be resent.")
-    await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId, undefined, chat.temporary, targetProjectId, targetDirectory)
+    const nextAttachments = attachments === undefined ? turn.attachments : (attachments.length ? attachments : undefined)
+    await run(chat, prompt, undefined, target, undefined, true, nextAttachments, turnId, undefined, chat.temporary, targetProjectId, targetDirectory)
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ComposerOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary, targetProjectId = projectId, targetDirectory = directory) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ComposerOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary, targetProjectId = projectId, targetDirectory = directory, background = false) {
     if (session.history === "none" || session.history === "partial") session = await loadComplete(session.id)
     const executionTrees = session.id === activeId ? trees : session.id === splitChat?.id ? splitTrees : session.id === paneChat?.id ? paneTrees : []
     if (!targetProjectId || !targetDirectory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
@@ -1874,10 +1881,14 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
     if (firstMessage && await chatWindows.claim(id)) return
+    const launchInBackground = firstMessage && background && !session.parentThreadId
+    const nextDraftId = launchInBackground ? uid() : undefined
     const worktree = (firstMessage ? session.worktree ?? project?.defaultWorktree : session.worktree) === true
     const controller = new AbortController()
     inflight.current.set(id, controller)
     setRunning(current => new Set(current).add(id))
+    const titleFor = (entry: Session) => entry.title === (entry.parentThreadId ? "Side chat" : "New session") ? promptTitle(prompt, attachments?.[0]?.name, entry.title) : entry.title
+    const launchedTitle = titleFor(session)
     const append = (session: Session): Session => ({
       ...session,
       temporary: firstMessage && temporary ? true : session.temporary,
@@ -1886,11 +1897,17 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       draftAttachments: attachments?.length && !replacesTurnId ? undefined : session.draftAttachments,
       mode: operation ? session.mode : mode,
       updatedAt: turn.startedAt,
-      title: session.title === (session.parentThreadId ? "Side chat" : "New session") ? promptTitle(prompt, attachments?.[0]?.name, session.title) : session.title,
+      title: titleFor(session),
       turns: [...session.turns, turn],
     })
     const startChat = (state: DesktopState) => {
       const newDrafts = { ...state.newDrafts }
+      if (launchInBackground && nextDraftId) {
+        newDrafts[ownerId] = nextDraftFrom(session, nextDraftId)
+        return editProject({ ...state, draftProjectId: ownerId, newDrafts }, ownerId, project => ({
+          ...project, sessions: [append(session), ...project.sessions],
+        }))
+      }
       delete newDrafts[ownerId]
       return editProject({ ...state, draftProjectId: undefined, newDrafts }, ownerId, project =>
         openSession({ ...project, sessions: [append(session), ...project.sessions] }, id))
@@ -1898,6 +1915,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (firstMessage && temporary) updatePreferences(current => ({
       expiresAt: { ...current.expiresAt, [id]: Date.now() + Number(current.temporaryHours) * 3600000 },
     }))
+    if (launchInBackground) setBackgroundLaunch({ projectId: ownerId, chatId: id, title: launchedTitle })
     if (firstMessage) setDesktop(startChat)
     else updateSession(ownerId, id, append)
 
@@ -2177,7 +2195,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
           send={async (prompt, mode, operation, keepDraft, attachments, resumeOf) => {
             if (computer?.available) await run(chat, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, chat.temporary, paneProjectId, paneDirectory)
           }}
-          editFrom={computer?.available ? (turnId, prompt) => editFrom(chat, turnId, prompt, computer, paneProjectId, paneDirectory) : undefined}
+          editFrom={computer?.available ? (turnId, prompt, attachments) => editFrom(chat, turnId, prompt, computer, attachments, paneProjectId, paneDirectory) : undefined}
           stop={() => stopChat(chat, paneProjectId)} />
       </div>
     </div>
@@ -2473,6 +2491,18 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       onAction: (action, trigger) => chatAction(session.id, action, trigger, project),
     } : undefined}
   />
+  const backgroundLaunchNotice = drafting && backgroundLaunch && backgroundLaunch.projectId === projectId ? <div role="status"
+    className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border/30 bg-card/70 px-3 py-1.5 text-xs text-muted-foreground">
+    <span className="min-w-0 truncate">Started “{backgroundLaunch.title}” in a new chat.</span>
+    <div className="flex shrink-0 items-center gap-1">
+      <Button type="button" size="xs" variant="ghost" onClick={() => {
+        const { chatId } = backgroundLaunch
+        setBackgroundLaunch(undefined)
+        selectSession(chatId)
+      }}>Open</Button>
+      <Button type="button" size="xs" variant="ghost" onClick={() => setBackgroundLaunch(undefined)}>Dismiss</Button>
+    </div>
+  </div> : undefined
   const splitNotice = (splitFeedback || (splitChat && !splitVisible) || splitBlocksWorkbench) && <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
     <span>{splitFeedback || (splitVisible ? "Widen the workspace or close the split to show the right sidebar." : "Widen the workspace to restore the second chat.")}</span>
     {splitFeedback
@@ -2587,7 +2617,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading || loadingReview}
-                      splitFits={splitFits} chatNotice={splitNotice} header={{ nativeOverlay, chat: homeHeader, navigation: homeNavigation, actions: openWorkbenchToggle, fullViewActions: homeActions(openWorkbenchToggle) }}
+                      splitFits={splitFits} chatNotice={splitNotice} emptyNotice={backgroundLaunchNotice} header={{ nativeOverlay, chat: homeHeader, navigation: homeNavigation, actions: openWorkbenchToggle, fullViewActions: homeActions(openWorkbenchToggle) }}
                       terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
@@ -2622,11 +2652,11 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
                       onLastWorkbenchTabClose={focusWorkbenchToggle}
                       onBrowserCloseError={() => setCleanupError(true)}
                       edit={editCurrent}
-                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary)}
+                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary, background) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary, projectId, directory, background)}
                       sendCompare={runner?.delegations?.startCompare ? (prompt, modelIds, attachments) => sendCompare(session, prompt, modelIds, attachments) : undefined}
                       keepCompare={runner?.delegations?.keepCompare ? taskId => keepCompare(taskId) : undefined}
                       judgeCompare={runner?.delegations?.judgePrompt ? (groupId, modelId) => judgeCompare(session, groupId, modelId) : undefined}
-                      editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => stopChat(session)}
+                      editFrom={(turnId, prompt, attachments) => editFrom(session, turnId, prompt, computer, attachments)} stop={() => stopChat(session)}
                       showChanges={showChanges}
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ModelMentionCatalog.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>

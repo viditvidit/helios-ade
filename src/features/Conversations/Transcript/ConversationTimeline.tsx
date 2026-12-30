@@ -38,7 +38,9 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { ToolPart, TranscriptPart, WorkspaceRunner } from "@/shared/runner"
+import type { ChatAttachment } from "@/shared/chatAttachments"
 import type { Turn } from "@/features/Sessions"
+import { PromptMessageEditor } from "./PromptMessageEditor"
 import { useWorkspaceAccess } from "@/features/Hub"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { RunSteer } from "@/shared/runtime"
@@ -137,7 +139,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   previousParts?: TranscriptPart[]
   sourceChat?: boolean
   readAttachment?: WorkspaceRunner["readAttachment"]
-  resend?: (prompt: string) => Promise<void>
+  resend?: (prompt: string, attachments?: ChatAttachment[]) => Promise<void>
   delivery?: RunSteer["state"]
 }) {
   const files = useContext(MessageFiles)
@@ -152,7 +154,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
     return turn.parts?.flatMap(part => part.type === "tool" ? [part.name, ...(part.action?.targets ?? []), ...(part.locations ?? [])]
       .flatMap(target => [...target.matchAll(/[/\\]skills[/\\]([\w.:-]+)[/\\]SKILL\.md\b/g)].map(match => match[1])) : [])
   }, [turn.skillNames, turn.parts, turn.providerKind, body])
-  const [revision, setRevision] = useState<string>()
+  const [editingDraft, setEditingDraft] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [selectedImage, setSelectedImage] = useState<number>()
@@ -162,24 +164,24 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
     ...images.map(image => ({ ...image, directory: files?.directory, clipboard: sourceChat })),
   ]
 
-  async function submit(prompt: string) {
+  async function submit(prompt: string, attachments?: ChatAttachment[]) {
     if (!resend || saving) return
     setError("")
     setSaving(true)
-    try { await resend(prompt); setRevision(undefined) }
+    try { await resend(prompt, attachments); setEditingDraft(false) }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setSaving(false) }
   }
 
   function cancelEdit() {
-    setRevision(undefined)
+    setEditingDraft(false)
     setError("")
   }
 
-  const editing = (resend || saving) && revision !== undefined
+  const editing = (resend || saving) && editingDraft
   return <Message align="end" className="group/prompt" data-chat-prompt-id={turn.id} tabIndex={-1}>
     <MessageContent className="gap-1">
-      {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
+      {!editing && turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
         const file = turn.attachments?.[index]
         if (!file || file.mimeType === "text/plain") return
         if (sidebar && openInSidebar) return openInSidebar({ file: { ...file, mimeType: file.mimeType } })
@@ -202,25 +204,12 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
       {delivery && delivery !== "accepted" && <p role="status" className="self-end text-end text-xs text-muted-foreground">
         {delivery === "sending" ? "Sending follow-up…" : "Follow-up delivery uncertain"}
       </p>}
-      {editing ? <form className="flex flex-col gap-1" onSubmit={event => {
-        event.preventDefault()
-        if (revision.trim() && revision.trim() !== turn.prompt.trim()) void submit(revision)
-      }} onKeyDown={event => {
-        if (event.key === "Escape" && !saving) { event.stopPropagation(); cancelEdit() }
-      }}>
-        <Bubble align="end" variant="secondary" className={promptBubbleWidth}><BubbleContent className="grid grid-cols-1 select-text">
-          <span className="invisible col-start-1 row-start-1 min-h-0 min-w-0 [font:inherit] whitespace-pre-wrap wrap-anywhere" aria-hidden="true">{revision + "\u200b"}</span>
-          <textarea className="col-start-1 row-start-1 min-h-0 min-w-0 w-full resize-none overflow-hidden border-0 bg-transparent p-0 [contain:inline-size] [font:inherit] whitespace-pre-wrap wrap-anywhere outline-none shadow-none" aria-label="Edit message" rows={1} autoFocus value={revision} onChange={event => setRevision(event.target.value)} />
-        </BubbleContent></Bubble>
-        <div className="flex justify-end gap-1">
-          <Button type="button" size="xs" variant="ghost" disabled={saving} onClick={cancelEdit}>Cancel</Button>
-          <Button type="submit" size="xs" disabled={saving || !revision.trim() || revision.trim() === turn.prompt.trim()}
-            title="Replace this message and regenerate from here">Save and resend</Button>
-        </div>
-      </form> : <div className={`${messageActions} justify-end group-hover/prompt:opacity-100 group-focus-within/prompt:opacity-100`}>
+      {editing ? <PromptMessageEditor originalPrompt={turn.prompt} originalAttachments={turn.attachments} readAttachment={readAttachment}
+        saving={saving} onSave={(prompt, attachments) => submit(prompt, attachments)} onCancel={cancelEdit} onError={setError} />
+        : <div className={`${messageActions} justify-end group-hover/prompt:opacity-100 group-focus-within/prompt:opacity-100`}>
         <SessionTime timestamp={turn.startedAt} absolute />
         {body.trim() && <CopyButton text={body} content="message" />}
-        {resend && turn.prompt.trim() && <Button type="button" size="icon-xs" variant="ghost" aria-label="Edit message" disabled={saving} onClick={() => { setError(""); setRevision(turn.prompt) }} title="Edit message"><Icon icon={Edit03Icon} /></Button>}
+        {resend && (turn.prompt.trim() || turn.attachments?.length) && <Button type="button" size="icon-xs" variant="ghost" aria-label="Edit message" disabled={saving} onClick={() => { setError(""); setEditingDraft(true) }} title="Edit message"><Icon icon={Edit03Icon} /></Button>}
         {resend && <Button type="button" size="icon-xs" variant="ghost" aria-label="Retry message" title="Retry message and regenerate from here" disabled={saving} onClick={() => void submit(turn.prompt)}><Icon icon={ReloadIcon} /></Button>}
       </div>}
       {error && <p role="alert" className="text-end text-xs text-destructive">{error}</p>}
@@ -244,7 +233,7 @@ type GroupProps = {
   active: boolean; latest: boolean; waiting: boolean; waitingForChild: boolean; sending: boolean; complete: boolean; status?: string; delegationStatus?: string
   returnedTask?: DelegationView; groupTasks: DelegationView[]; sourceChat: boolean; monochrome: boolean
   agent: ComponentProps<typeof AgentIcon>["agent"] | null; readAttachment?: WorkspaceRunner["readAttachment"]; canEdit: boolean
-  editFrom?: (turnId: string, prompt: string) => Promise<void>; reviewChanges?: (review: TurnReview) => void
+  editFrom?: (turnId: string, prompt: string, attachments?: ChatAttachment[]) => Promise<void>; reviewChanges?: (review: TurnReview) => void
   renderDelegation?: (task: DelegationView) => ReactNode; renderCompare?: (tasks: DelegationView[]) => ReactNode; planDecision?: PlanAction
 }
 
@@ -289,7 +278,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
     {!turn.continuationOf && turn.handoffFrom && handoff && <p className="mb-6 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} identity={previousAccount?.agentId ?? turn.handoffFrom} size={12} />}{previousAccount?.provider ?? turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} identity={currentAgentId} size={12} />{currentAccount?.provider ?? participantDisplayLabel(turn.participantName, turn.providerKind)}</p>}
     {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantDisplayLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
     {returnedTask ? <p className="text-xs text-muted-foreground">Continued after delegated work · {returnedTask.child.title}</p> :
-      !turn.continuationOf && <PromptMessage turn={turn} previousParts={previousParts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={canEdit && !compareOnly && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom!(turn.id, prompt) : undefined} />}
+      !turn.continuationOf && <PromptMessage turn={turn} previousParts={previousParts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={canEdit && !compareOnly && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? (prompt, attachments) => editFrom!(turn.id, prompt, attachments) : undefined} />}
     {compareTasks.length > 0 && <div className="mt-3">{renderCompare?.(compareTasks)}</div>}
     {compareOnly && response.error && <div className="mt-3"><Alert variant="destructive">
       <Icon icon={AlertCircleIcon} />
@@ -324,7 +313,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   </>
 }, sameGroupProps)
 
-export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, renderCompare, agent = "codex", monochrome = false, partial = false }: { turns: Turn[]; partial?: boolean; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; renderCompare?: (tasks: DelegationView[]) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, renderCompare, agent = "codex", monochrome = false, partial = false }: { turns: Turn[]; partial?: boolean; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string, attachments?: ChatAttachment[]) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; renderCompare?: (tasks: DelegationView[]) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   const stableEdit = useStableFn(editFrom)
   const stableReview = useStableFn(reviewChanges)
   const sectionRef = useRef<HTMLElement>(null)
