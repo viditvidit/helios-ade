@@ -65,10 +65,10 @@ function keepsFullOutput(turn: SavedTurn, part: ToolPart) {
 }
 
 /** Transcript pages send the start and end of a long tool output; Work details reads the rest when expanded. */
-function previewTurn(turn: SavedTurn): SavedTurn {
+function previewTurn(turn: SavedTurn, compact = false): SavedTurn {
   if (!turn.parts.some(part => part.type === "tool" && part.output.length > OUTPUT_PREVIEW_LIMIT)) return turn
   return { ...turn, parts: turn.parts.map((part, position) => {
-    if (part.type !== "tool" || part.output.length <= OUTPUT_PREVIEW_LIMIT || keepsFullOutput(turn, part)) return part
+    if (part.type !== "tool" || part.output.length <= OUTPUT_PREVIEW_LIMIT || (!compact && keepsFullOutput(turn, part))) return part
     return { ...part, output: part.output.slice(0, OUTPUT_PREVIEW_EDGE) + "\n…\n" + part.output.slice(-OUTPUT_PREVIEW_EDGE),
       outputOmitted: { turnId: turn.id, position, length: part.output.length } }
   }) }
@@ -321,7 +321,7 @@ export class OrchestrationStore {
   }
 
   /** Pages turns in start order, so a turn saved without a run (such as a rejected admission) keeps its place among run turns. */
-  historyPage(threadId: string, imported: boolean, before: string | null, limit: number, previews: boolean) {
+  historyPage(threadId: string, imported: boolean, before: string | null, limit: number, previews: boolean, settledOnly = false) {
     this.flushStreams(threadId)
     const anchor = before === null ? undefined : this.statement(`SELECT ${startedAt} AS started,(t.run_id IS NOT NULL) AS managed,t.ordinal
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
@@ -331,6 +331,7 @@ export class OrchestrationStore {
     const rows = this.statement(`SELECT t.*,r.status AS run_status,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
+        ${settledOnly ? "AND (t.run_id IS NULL OR r.status IN ('completed','failed','interrupted'))" : ""}
         AND (?=0 OR (${startedAt},t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?,?))
       ORDER BY ${startedAt} DESC,(t.run_id IS NOT NULL) DESC,t.ordinal DESC,t.turn_id DESC LIMIT ?`)
       .all(threadId, Number(imported), Number(before !== null), Number(anchor?.started ?? 0), Number(anchor?.managed ?? 0), Number(anchor?.ordinal ?? 0), before ?? "", limit + 1)
@@ -339,6 +340,7 @@ export class OrchestrationStore {
     rows.reverse()
     const turns = rows.map(row => {
       const turn = this.readTurn(row)
+      if (settledOnly && previews) return previewTurn(turn, true)
       // Only settled, hub-owned turns are immutable and excluded from renderer saves.
       return previews && ["completed", "failed", "interrupted"].includes(String(row.run_status)) ? previewTurn(turn) : turn
     })

@@ -138,11 +138,11 @@ export class Store {
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
   projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
 
-  threadTurns(id: string, before: string | null, limit: number, previews: boolean) {
+  threadTurns(id: string, before: string | null, limit: number, previews: boolean, settledOnly = false) {
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id) || !this.db.prepare("SELECT 1 FROM threads WHERE id=?").get(id)) throw new Error("Chat not found")
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
     const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
-    return this.orchestration.historyPage(id, imported, before, limit, previews)
+    return this.orchestration.historyPage(id, imported, before, limit, previews, settledOnly)
   }
 
   toolOutput(threadId: string, turnId: string, position: number) {

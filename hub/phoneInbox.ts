@@ -12,6 +12,7 @@ import type { Store } from "./store.ts"
 
 export type PhoneContext = { store: Store; runtime: Runtime; delegations: Delegations; preferences: () => ChatPreferences }
 export const hubName = hostname()
+const startedAt = Date.now()
 
 function projectInbox({ store, runtime, delegations, preferences }: PhoneContext) {
   const saved = store.snapshot(false).projects.filter(projectVisible)
@@ -22,12 +23,13 @@ function projectInbox({ store, runtime, delegations, preferences }: PhoneContext
   const pinned = new Set(state.pinnedChats)
   const completed = new Map(Object.entries(state.chatLifecycle))
   const view = runtime.view(Number.MAX_SAFE_INTEGER)
-  const approvals = new Map(view.approvals.map(approval => [approval.threadId, { approval, sending: false }]))
+  const approvals = new Map(view.approvals.slice().reverse().map(approval => [approval.threadId, { approval, sending: false }]))
+  const trees = new Map(view.worktrees?.map(tree => [tree.threadId, tree]))
   const running = new Set<string>()
   const paused = new Set<string>()
   for (const run of runtime.recordedRuns()) {
     if (!run.assignmentId && activeRun(run.state)) running.add(run.threadId)
-    if (run.stopRequested && run.state === "interrupted") paused.add(run.id)
+    if (run.stopRequested && run.state === "interrupted" && (run.turn.finishedAt ?? 0) >= startedAt) paused.add(run.id)
   }
   for (const task of tasks) if (delegationWait(task) === "waiting") running.add(task.parentThreadId)
   const plans = new Set<string>()
@@ -53,10 +55,12 @@ function projectInbox({ store, runtime, delegations, preferences }: PhoneContext
     tasks, view.queued ?? [], state, completed, chat => pinned.has(chat.id) ? "Pinned" : undefined, Date.now(),
     sessions => sessions, chat => chat.summary!, id => !!id && paused.has(id), false)
   const chats = rows.map(({ project, chat, status, action, active, updatedAt }): PhoneChat => {
-    const tree = runtime.chatWorktree(chat.id)
-    const computerId = tree?.computerId ?? chat.summary?.computerId ?? chat.importInfo?.sourceHost ?? project.hostId
-    return { id: chat.id, title: chat.title, projectId: project.id, computerId, pinned: pinned.has(chat.id), updatedAt,
-      folder: basename(tree?.directory ?? chat.summary?.directory ?? chat.importInfo?.sourceDirectory ?? project.directory),
+    const tree = trees.get(chat.id)
+    const last = chat.summary?.lastTurn
+    const run = last && runtime.recordedRun(last.id)
+    const computerId = tree?.computerId ?? (run ? run.hostId ?? "local" : chat.importInfo?.sourceHost ?? project.hostId)
+    return { id: chat.id, title: (!chat.titleRenamed && last?.nativeTitle) || chat.title, projectId: project.id, computerId, pinned: pinned.has(chat.id), updatedAt,
+      folder: basename(tree?.directory ?? run?.executionDirectory ?? run?.request.directory ?? chat.importInfo?.sourceDirectory ?? project.directory),
       status: status === "Needs Attention" ? "attention" : status === "Completed" ? "completed" : active ? "working" : status === "Review" ? "review" : "idle",
       ...(status === "Needs Attention" ? { action } : {}) }
   })

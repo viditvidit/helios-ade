@@ -467,6 +467,7 @@ export class Runtime {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
     }
+    const stillRunning = run.state === "running" && run.turn.runState === "running" && this.runs.has(run.id)
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
     if (!activeRun(run.state)) {
@@ -493,7 +494,8 @@ export class Runtime {
     this.clearStream(run)
     run.sequence = this.cursor = projection.sequence * CURSOR_STRIDE
     if (!activeRun(run.state)) this.store.orchestration.releaseRunBody(run)
-    this.touch()
+    // Remote streams arrive as persisted runs. Queue and approval changes notify separately.
+    this.onChange(stillRunning)
   }
   previewProcesses() {
     const recent = Date.now() - 15_000

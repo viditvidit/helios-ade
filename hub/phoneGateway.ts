@@ -4,7 +4,6 @@ import { networkInterfaces } from "node:os"
 import type { Socket } from "node:net"
 import { PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
-import { activeRun } from "../src/shared/runtime.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
 import { PhoneStream } from "./phoneStream.ts"
@@ -133,6 +132,7 @@ export class PhoneGateway {
       server.maxRequestsPerSocket = 1
       server.setTimeout(65_000)
       server.on("connection", socket => {
+        socket.setKeepAlive(true, 30_000)
         this.sockets.add(socket)
         socket.on("close", () => this.sockets.delete(socket))
       })
@@ -200,7 +200,7 @@ export class PhoneGateway {
     }
     const id = /^\/mobile\/v1\/chats\/([\w-]+)\/turns$/.exec(path)?.[1]
     if (!id || !this.stream.inbox.family(id).has(id)) return missing()
-    const page = this.store.threadTurns(id, url.searchParams.get("before") || null, Number(url.searchParams.get("limit") ?? 50), true)
-    return reply(response, 200, { ...page, turns: page.turns.filter(turn => !turn.runState || !activeRun(turn.runState)) })
+    const page = this.store.threadTurns(id, url.searchParams.get("before") || null, Number(url.searchParams.get("limit") ?? 50), true, true)
+    return reply(response, 200, page)
   }
 }
