@@ -6,6 +6,8 @@ import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
+import { PhoneGateway } from "./phoneGateway.ts"
+import { ChatPreferenceStore } from "./chatPreferences.ts"
 import { Push } from "./push.ts"
 import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
@@ -155,8 +157,11 @@ const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, c
   async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
+const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new ChatPreferenceStore(store, () => runtime.touch())
+const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations,
+  preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
-runtime.onChange = () => push.notify()
+runtime.onChange = streaming => { push.notify(); phones?.stream.notify(streaming) }
 store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
@@ -299,6 +304,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
+    else if (request.method === "GET" && phones && url.pathname === "/phones") result = phones.settings()
     else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
     else if (request.method === "GET" && url.pathname === "/devices/health") result = devices.health()
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
@@ -382,7 +388,7 @@ const server = createServer(async (request, response) => {
       return
     } else if (request.method === "POST" && url.pathname === "/devices/upload") {
       result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
-    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/phones", "/chat-preferences", "/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -395,6 +401,14 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/phones":
+            if (!phones) throw new Error("Phone access requires the coordinating hub.")
+            result = await phones.manage(input)
+            break
+          case "/chat-preferences":
+            if (!chatPreferences) throw new Error("Chat preferences require the coordinating hub.")
+            result = chatPreferences.desktop(input)
+            break
           case "/project/folder": {
             if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
             if (input.list === true) {
@@ -674,6 +688,7 @@ server.listen(port, "127.0.0.1", () => {
     writeFileSync(path + ".next", JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
     renameSync(path + ".next", path)
   }
+  void phones?.start()
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
@@ -689,6 +704,7 @@ async function shutdown() {
   server.closeIdleConnections()
   deviceRuns.close()
   devices.stopHealthPolling()
+  phones?.close()
   push.close()
   await projectOperations.close()
   runtime.stopRegistryInstalls()

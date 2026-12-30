@@ -143,3 +143,5 @@ export function groupActivity<Session extends Chat, Project extends { sessions: 
   }
   return { rows: rows.sort((a, b) => b.updatedAt - a.updatedAt), nextDeadline }
 }
+
+export type ChatPreferenceChange = { id: string; pinned?: boolean; readAt?: number; lifecycle?: ChatLifecycle | null }
