@@ -72,7 +72,7 @@ The hub imposes no global cap on concurrent runs; provider and account limits su
 
 ## Runtime and data principles
 
-By default the packaged macOS hub runs under a per-user LaunchAgent and outlives the desktop. Quitting still closes local and device terminals. With background mode off, the desktop owns the hub child and stops it on quit. Tauri dev keeps its own startup and shutdown path. The `helios` command queues chat messages only on a chat's saved route and leaves approvals and questions to the desktop.
+By default the packaged macOS hub runs under a per-user LaunchAgent and outlives the desktop. Quitting still closes terminals on this Mac. With background mode off, the desktop owns the hub child and stops it on quit. Tauri dev keeps its own startup and shutdown path. The `helios` command queues chat messages only on a chat's saved route and leaves approvals and questions to the desktop.
 
 The packaged macOS app and Tauri dev use separate loopback ports and hub data directories (`~/.helios/hub` and `~/.helios/hub-dev`) so they can run together. The first Tauri dev start copies the packaged app's state into `hub-dev`, holding queued follow-ups and ready delegation results so the two hubs never send the same request; the two then diverge. Account homes and runtimes stay shared.
 
@@ -93,7 +93,7 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 ## UI rules
 
 - On macOS, **Settings → Appearance → High refresh rate** defaults to on in standard builds. Apply changes live to the main and detached chat webviews. Leave previews and website popups on WebKit defaults.
-- On macOS, **Settings → General → Keep Mac awake while Helios is running** defaults to on. Hold one idle system sleep activity per app process until disabled or the app quits. Allow display sleep and locking.
+- On macOS, **Settings → General → Keep Mac awake while Helios is running** defaults to on. Hold one idle system sleep activity per app process until disabled or the app quits. The background hub follows the same setting and holds sleep off only while local runs or worktree setup are working, not while they wait for an answer. Allow display sleep and locking.
 
 - Split view shows two top-level chats (from the same or different projects) with independent composers, routes, approvals, and questions. Offer **Open in split view** only for chats outside the visible panes and **Move to New Window** only in other chats’ menus. Sidebar selection follows the active pane, and an **Open in split view** section lists both panes with close controls. Show each chat as a tab at the leading edge of its own pane, with its agent and computer. Hide the project and chat selectors in split view, keeping the sidebar and history controls. Use a selected tab background to show which pane is active. Offer Swap beside the leading tab and Maximize and Close on the active tab. Maximize keeps that chat and Close keeps the other. Keep the workbench and terminal with the primary chat, and use the originating checkout for secondary reply reviews and file links. Give each chat at least 360px.
 

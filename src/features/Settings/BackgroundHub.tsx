@@ -76,7 +76,7 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
     ? <p role="alert" className="px-4 pb-3 text-sm text-destructive wrap-anywhere">{error.text}</p> : null
   const rows = <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
     <SettingRow id="background-enabled" title="Keep Helios running in the background"
-      description="Runs, queued follow-ups and PR watches continue after quitting. Terminals still close. macOS shows a “Background Item Added” notice on installation.">
+      description="Runs, queued follow-ups and PR watches continue after quitting. Terminals on this Mac still close. macOS shows a “Background Item Added” notice on installation.">
       <Switch id="background-enabled" disabled={busy || !config} checked={enabled ?? true} onCheckedChange={value => run("enabled", value)} />
     </SettingRow>
     {failure("enabled")}
