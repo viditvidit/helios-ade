@@ -194,8 +194,8 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
   const openPlan = useCallback((markdown: string) => {
     openTabAndShow({ id: uid(), kind: "plan", markdown })
   }, [])
-  const openMedia = useCallback((item: SidebarMedia) => {
-    openTabAndShow({ id: uid(), kind: "media", ...item })
+  const openMedia = useCallback((gallery: SidebarMedia[], selected: number) => {
+    openTabAndShow({ id: uid(), kind: "media", gallery, selected, ...gallery[selected] })
   }, [])
   const openFile = useCallback((path: string, fileDirectory?: string, root?: FileRoot) => {
     openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })

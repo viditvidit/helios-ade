@@ -65,8 +65,7 @@ export type WorkbenchTab =
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
   /** An image or video attached to a chat message. */
-  | { id: string; kind: "media"; file: import("@/shared/replyMedia").ReplyMedia; image?: never }
-  | { id: string; kind: "media"; image: SidebarImage; file?: never }
+  | ({ id: string; kind: "media"; gallery?: SidebarMedia[]; selected?: number } & SidebarMedia)
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
@@ -275,7 +274,7 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
   return { ...state, newDrafts, projects: state.projects.map(project => ({
     ...project, sessions: project.sessions.map(session => {
       // Open plans and non-artifact images can contain transcript content or data URLs, so keep their tabs in memory.
-      const ephemeral = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan" || (tab.kind === "media" && !tab.file)).map(tab => tab.id))
+      const ephemeral = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan" || (tab.kind === "media" && (!tab.file || tab.gallery?.some(item => item.image)))).map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !ephemeral.has(id))
       const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, historyError: _historyError, ...stored } = session
       return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
