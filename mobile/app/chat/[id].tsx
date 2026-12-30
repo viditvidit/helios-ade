@@ -1,12 +1,22 @@
 import type { ApprovalAnswer } from "@helios/shared/runtime"
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
-import { Composer, Transcript } from "@/chat"
+import {
+  Composer,
+  ComposerPills,
+  DeviceOfflineBanner,
+  DeviceOfflineSheet,
+  ModelPickerSheet,
+  Transcript,
+  useChatControls,
+  WorkspaceSheet,
+} from "@/chat"
 import type { ComposerInputRef } from "@/chat/composer"
 import { addToDraft, newChatDraft, useDraft } from "@/chat/drafts"
-import { hub, useChat, useConnection } from "@/hub"
+import { formatPlainTitle } from "@/chat/prompt-text"
+import { hub, useChat, useConnection, useInbox, type Delegation } from "@/hub"
 import { confirmDelete } from "@/inbox/confirm-delete"
 import { errorMessage } from "@/pairing/pair-link"
 import { FloatingBar } from "@/ui/floating-bar"
@@ -18,12 +28,16 @@ export default function Chat() {
   const theme = useTheme()
   const headerHeight = useHeaderHeight()
   const detail = useChat(id)
+  const inbox = useInbox()
   const connection = useConnection()
   const live = connection.state === "live"
   const focused = useIsFocused()
   const [draft, setDraft] = useDraft(id)
   const inputRef = useRef<ComposerInputRef>(null)
 
+  const [modelPickerOpen, setModelPickerOpen] = useState(false)
+  const [workspaceOpen, setWorkspaceOpen] = useState(false)
+  const [offlineOpen, setOfflineOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | undefined>()
   const stoppingRef = useRef(false)
@@ -36,6 +50,20 @@ export default function Chat() {
   const working = detail?.chat.status === "working"
   const projectId = detail?.chat.projectId
   const computerId = detail?.chat.computerId
+  const project = useMemo(() => inbox.projects.find(item => item.id === projectId), [inbox.projects, projectId])
+  const computer = useMemo(() => inbox.computers.find(item => item.id === computerId), [inbox.computers, computerId])
+  const alternateComputer = useMemo(
+    () => inbox.computers.find(item => item.id !== computerId && item.available),
+    [inbox.computers, computerId],
+  )
+
+  const controls = useChatControls({
+    project,
+    chat: detail?.chat,
+    computers: inbox.computers,
+    models: inbox.models,
+    defaultModel: inbox.defaultModel,
+  })
 
   useEffect(() => {
     if (focused && unread) hub.markRead(id)
@@ -106,8 +134,17 @@ export default function Chat() {
 
   const handleSend = useCallback((prompt: string) => {
     setStopError(undefined)
-    hub.send(id, prompt)
-  }, [id])
+    const settings = Object.keys(controls.turnSettings).length ? controls.turnSettings : undefined
+    hub.send(id, prompt, settings)
+  }, [controls.turnSettings, id])
+
+  const handleOpenChanges = useCallback((file?: string) => {
+    router.push({ pathname: "/changes/[id]", params: file ? { id, file } : { id } })
+  }, [id, router])
+
+  const handleOpenDelegation = useCallback((delegation: Delegation) => {
+    router.push({ pathname: "/delegation/[id]", params: { id: delegation.childChatId, parentId: id } })
+  }, [id, router])
 
   if (!detail) {
     return (
@@ -128,10 +165,18 @@ export default function Chat() {
         detail={detail}
         live={live}
         onAnswer={handleAnswer}
+        onSend={handleSend}
+        onOpenChanges={handleOpenChanges}
+        onOpenDelegation={handleOpenDelegation}
         onLoadEarlier={handleLoadEarlier}
         onRetryOutbox={handleRetryOutbox}
         onEditOutbox={handleEditOutbox}
       />
+      {computer && !computer.available && !deleting && !deleteError && (
+        <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
+          <DeviceOfflineBanner computer={computer} onPress={() => setOfflineOpen(true)} />
+        </View>
+      )}
       {(deleting || deleteError) && (
         <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
           <Pressable
@@ -152,9 +197,17 @@ export default function Chat() {
           </Pressable>
         </View>
       )}
-      <Stack.Screen.Title>{chat.title}</Stack.Screen.Title>
+      <Stack.Screen.Title>{formatPlainTitle(chat.title, inbox.computers, inbox.chats, inbox.models)}</Stack.Screen.Title>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" title="Chat actions">
+          <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction icon="folder" onPress={() => setWorkspaceOpen(true)}>
+              Workspace
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction icon="doc.text.magnifyingglass" onPress={() => handleOpenChanges()}>
+              Review changes
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
           <Stack.Toolbar.MenuAction icon={chat.pinned ? "pin.slash" : "pin"} disabled={deleting} onPress={() => hub.setPinned(id, !chat.pinned)}>
             {chat.pinned ? "Unpin" : "Pin"}
           </Stack.Toolbar.MenuAction>
@@ -166,12 +219,16 @@ export default function Chat() {
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
-      <FloatingBar>
+      <FloatingBar above={<ComposerPills controls={controls} />}>
         <Composer
           placeholder="Follow up"
           value={draft}
           onChangeText={setDraft}
           inputRef={inputRef}
+          projectId={projectId}
+          chatId={id}
+          model={controls.model}
+          onPressModel={() => setModelPickerOpen(true)}
           onSend={handleSend}
           onStop={working ? handleStop : undefined}
           stopDisabled={!live}
@@ -179,6 +236,38 @@ export default function Chat() {
           error={stopError}
         />
       </FloatingBar>
+      <ModelPickerSheet
+        visible={modelPickerOpen}
+        onClose={() => setModelPickerOpen(false)}
+        models={controls.models}
+        selectedId={controls.model?.id}
+        effort={controls.reasoningEffort}
+        onSelectModel={controls.selectModel}
+        onSelectEffort={controls.selectEffort}
+      />
+      <WorkspaceSheet
+        visible={workspaceOpen}
+        onClose={() => setWorkspaceOpen(false)}
+        chat={chat}
+        project={project}
+        computer={computer}
+        model={controls.model}
+        onOpenChanges={() => handleOpenChanges()}
+      />
+      {computer && !computer.available && (
+        <DeviceOfflineSheet
+          visible={offlineOpen}
+          onClose={() => setOfflineOpen(false)}
+          computer={computer}
+          onRetry={() => {
+            hub.retryConnection()
+            void hub.refresh().catch(() => {})
+          }}
+          onStartOnAnotherComputer={alternateComputer
+            ? () => router.push({ pathname: "/new", params: { project: projectId, computer: alternateComputer.id } })
+            : undefined}
+        />
+      )}
     </>
   )
 }

@@ -33,11 +33,12 @@ export default function Layout() {
               <Stack.Screen name="index" />
               <Stack.Screen name="status/[status]" />
               <Stack.Screen name="chat/[id]" />
+              <Stack.Screen name="changes/[id]" />
+              <Stack.Screen name="delegation/[id]" />
+              <Stack.Screen name="settings" />
               <Stack.Screen name="new" options={{ presentation: "modal" }} />
             </Stack.Protected>
-            <Stack.Protected guard={!paired || removed} redirectTo={{ name: "index" }}>
-              <Stack.Screen name="pair" options={{ headerShown: false, presentation: removed ? "modal" : "card" }} />
-            </Stack.Protected>
+            <Stack.Screen name="pair" options={{ headerShown: false, presentation: paired || removed ? "modal" : "card" }} />
           </Stack>
         </ThemeProvider>
         <StatusBar style="auto" />

@@ -1,2 +1,6 @@
 export { Composer } from "./composer"
+export { ComposerPills, ModelPickerSheet, useChatControls } from "./composer-controls"
+export { DelegationCards } from "./delegation-cards"
+export { DeviceOfflineBanner, DeviceOfflineSheet } from "./offline-sheet"
 export { Transcript } from "./transcript"
+export { WorkspaceSheet } from "./workspace-sheet"
