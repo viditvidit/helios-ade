@@ -11,6 +11,7 @@ import {
 export type ChatWindowRequest = { select?: string }
 type Drafts = NonNullable<DesktopState["newDrafts"]>
 type Owners = Record<string, string>
+type WindowOwnership = { revision: number; owners: Owners; noticeOwners: Owners }
 type Sync = { requestId: string; windowLabel: string; before: Project[]; after: Project[]; drafts?: Drafts }
 type Synced = { requestId: string; error?: string }
 const windowStateKey = "helios.window-workspace.v1"
@@ -20,6 +21,11 @@ type Persistence = { save: (state: DesktopState) => Promise<void> }
 const label = isTauri() ? getCurrentWindow().label : "main"
 /** This window's unique ID when it is a secondary workspace window. */
 export const ownChatWindow = label.startsWith("chat-") ? label.slice("chat-".length) : undefined
+
+function sameMap(a: Owners, b: Owners) {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
+}
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>) {
   if (a.size !== b.size) return false
@@ -132,32 +138,32 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
   }, [desktopRef, setDesktop])
 
   const [moved, setMovedState] = useState<ReadonlySet<string>>(() => new Set())
-  const [owned, setOwnedState] = useState<ReadonlySet<string>>(() => new Set())
+  const [noticeOwners, setNoticeOwnersState] = useState<Owners>(() => ({}))
   // Read synchronously, so a chat returned and selected in the same event opens here rather than refocusing its closing window.
   const movedRef = useRef<ReadonlySet<string>>(moved)
-  const ownedRef = useRef<ReadonlySet<string>>(owned)
+  const latestRevision = useRef(-1)
   const setMoved = useCallback((change: (current: ReadonlySet<string>) => ReadonlySet<string>) => {
     const next = change(movedRef.current)
     if (sameSet(movedRef.current, next)) return
     movedRef.current = next
     setMovedState(next)
   }, [])
-  const setOwned = useCallback((change: (current: ReadonlySet<string>) => ReadonlySet<string>) => {
-    const next = change(ownedRef.current)
-    if (sameSet(ownedRef.current, next)) return
-    ownedRef.current = next
-    setOwnedState(next)
+  const setNoticeOwners = useCallback((change: (current: Owners) => Owners) => {
+    setNoticeOwnersState(current => {
+      const next = change(current)
+      return sameMap(current, next) ? current : next
+    })
   }, [])
-  const applyOwners = useCallback((owners: Owners) => {
+  const applyOwnership = useCallback(({ revision, owners, noticeOwners }: WindowOwnership) => {
+    if (revision < latestRevision.current) return
+    latestRevision.current = revision
     const nextMoved = new Set<string>()
-    const nextOwned = new Set<string>()
     for (const [chatId, owner] of Object.entries(owners)) {
-      if (owner === label) nextOwned.add(chatId)
-      else nextMoved.add(chatId)
+      if (owner !== label) nextMoved.add(chatId)
     }
     setMoved(() => nextMoved)
-    setOwned(() => nextOwned)
-  }, [setMoved, setOwned])
+    setNoticeOwners(() => noticeOwners)
+  }, [setMoved, setNoticeOwners])
   const opening = useRef(new Set<string>())
   const onRequest = useEffectEvent(request)
   const reportError = useEffectEvent(onError)
@@ -199,14 +205,17 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
     const stops: (() => void)[] = []
     const keep = (stop: () => void) => { if (stopped) stop(); else stops.push(stop) }
     const currentWindow = getCurrentWindow()
-    void invoke<Owners>("chat_windows").then(owners => { if (!stopped) applyOwners(owners) }).catch(console.error)
-    void listen<Owners>("chat-windows-changed", ({ payload }) => applyOwners(payload)).then(keep)
+    // Register the change listener before fetching the initial snapshot so updates in between are not missed.
+    void listen<WindowOwnership>("chat-windows-changed", ({ payload }) => applyOwnership(payload)).then(stop => {
+      keep(stop)
+      if (!stopped) void invoke<WindowOwnership>("chat_windows").then(ownership => { if (!stopped) applyOwnership(ownership) }).catch(console.error)
+    })
     if (!ownChatWindow) {
       void currentWindow.listen<Sync>("chat-window-sync", ({ payload }) => { void applySync(payload) }).then(keep)
     }
     void currentWindow.listen<ChatWindowRequest>("chat-window-request", ({ payload }) => onRequest(payload)).then(keep)
     return () => { stopped = true; stops.forEach(stop => stop()) }
-  }, [applyOwners])
+  }, [applyOwnership])
 
   /** Opens the chat in its own window, or focuses the one it already has. */
   const move = useCallback(async (chatId?: string) => {
@@ -227,22 +236,21 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
       const chat = project?.sessions.find(item => item.id === chatId)
       if (!project || !chat) return
       const handoff = desktopForStorage({ projects: [{ ...project, sessions: project.sessions, tabs: [chatId], active: chatId }], projectId: projectKey(project) }, true)
-      await invoke("open_chat_window", { windowId: uid(), chatId, title: "Helios", startedAt: windowStartedAt, state: JSON.stringify(handoff) })
+      const windowId = uid()
+      await invoke("open_chat_window", { windowId, chatId, title: "Helios", startedAt: windowStartedAt, state: JSON.stringify(handoff) })
       setMoved(current => new Set(current).add(chatId))
-      setOwned(current => {
-        if (!current.has(chatId)) return current
-        const next = new Set(current)
-        next.delete(chatId)
-        return next
-      })
+      setNoticeOwners(current => ({ ...current, [chatId]: `chat-${windowId}` }))
       setDesktop(current => editProject(current, projectKey(project), owner => closeSession(owner, chatId)))
     } finally {
       opening.current.delete(chatId)
     }
-  }, [desktopRef, persistence, setDesktop, setMoved, setOwned])
+  }, [desktopRef, persistence, setDesktop, setMoved, setNoticeOwners])
 
   const isMoved = useCallback((chatId: string) => movedRef.current.has(chatId), [])
-  const owns = useCallback((chatId: string) => ownChatWindow ? owned.has(chatId) : !moved.has(chatId), [owned, moved])
+  const owns = useCallback((chatId: string) => {
+    const owner = noticeOwners[chatId]
+    return owner ? owner === label : !ownChatWindow
+  }, [noticeOwners])
 
   /** Brings forward the window that owns a moved chat. */
   const focus = useCallback((chatId: string) => {
@@ -260,22 +268,22 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
           next.delete(chatId)
           return next
         })
-        setOwned(current => current.has(chatId) ? current : new Set(current).add(chatId))
+        setNoticeOwners(current => current[chatId] === label ? current : { ...current, [chatId]: label })
       }
       return ownedElsewhere
     } catch (error) {
       onError(String(error))
       return true
     }
-  }, [onError, setMoved, setOwned])
+  }, [onError, setMoved, setNoticeOwners])
 
-  const sync = useCallback(async (chatIds: readonly string[]) => {
+  const sync = useCallback(async (chatIds: readonly string[]): Promise<string[] | undefined> => {
     if (!isTauri()) return []
     try {
       return await invoke<string[]>("sync_window_chats", { chatIds })
     } catch (error) {
       onError(String(error))
-      return []
+      return undefined
     }
   }, [onError])
 

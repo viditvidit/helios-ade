@@ -433,7 +433,12 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const rows = computerRows?.projectId === projectId ? computerRows?.rows : undefined
   const delegations = runner?.delegations?.views() ?? emptyDelegations
   const computerName = useCallback((id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id, [runner])
-  const ownsChat = (id: string) => chatWindows.owns(id)
+  const ownsChat = (id: string) => {
+    const ownerProject = desktop.projects.find(item => item.sessions.some(chat => chat.id === id))
+    const chat = ownerProject?.sessions.find(item => item.id === id)
+    const rootId = (ownerProject && chat ? workbenchParent(ownerProject, chat, delegations)?.id : undefined) ?? id
+    return chatWindows.owns(rootId)
+  }
   const { moveChat, switchingTo } = useChatMoves({
     runner, connecting, computerName, owns: ownsChat,
     title: id => getChat(id)?.title ?? "Chat",
@@ -558,17 +563,27 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     [visibleChatId, validSplitId],
   )
   const heldChatsRef = useRef(heldChats)
+  const previousHeldRef = useRef<readonly string[]>(heldChats)
   heldChatsRef.current = heldChats
+  useEffect(() => {
+    if (projectId && project?.active && chatWindows.moved.has(project.active) && desktop.draftProjectId !== projectId) {
+      setDesktop(state => state.projectId === projectId && state.draftProjectId !== projectId
+        ? { ...state, draftProjectId: projectId } : state)
+    }
+  }, [projectId, project?.active, chatWindows.moved, desktop.draftProjectId])
   useEffect(() => {
     if (connecting) return
     if (splitSecondaryId && splitSecondaryId !== validSplitId) {
       setSplit(undefined)
       return
     }
+    const released = previousHeldRef.current.some(id => !heldChats.includes(id))
+    previousHeldRef.current = heldChats
     let current = true
-    const sync = () => {
-      void syncChatWindow(heldChats).then(conflicts => {
-        if (!current) return
+    const sync = (flush: boolean) => {
+      const prepare = flush && persistence ? persistence.save(desktopRef.current).catch(() => {}) : Promise.resolve()
+      void prepare.then(() => current ? syncChatWindow(heldChats) : undefined).then(conflicts => {
+        if (!current || !conflicts) return
         const conflictSet = new Set(conflicts)
         if (visibleChatId && conflictSet.has(visibleChatId)) {
           setDesktop(state => ({ ...state, projects: state.projects.map(project => closeSession(project, visibleChatId)) }))
@@ -581,13 +596,14 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         }
       })
     }
-    sync()
-    window.addEventListener("focus", sync)
+    sync(released)
+    const onFocus = () => sync(false)
+    window.addEventListener("focus", onFocus)
     return () => {
       current = false
-      window.removeEventListener("focus", sync)
+      window.removeEventListener("focus", onFocus)
     }
-  }, [visibleChatId, validSplitId, splitSecondaryId, heldChats, connecting, setSplit, syncChatWindow])
+  }, [visibleChatId, validSplitId, splitSecondaryId, heldChats, connecting, persistence, setSplit, syncChatWindow])
   const splitFits = !splitVisible || workspaceWidth >= CHAT_PANE_MIN * 2 + 170
   const readSidePane = useCallback(() => isWorkbenchOpen(readPreferences(), activeId, hasWorkbenchTabs, splitFits), [activeId, hasWorkbenchTabs, readPreferences, splitFits])
   const splitBlocksWorkbench = usePreference(state => {
@@ -2476,7 +2492,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     nativeOverlay={nativeOverlay}
     onSelectProject={item => {
       const key = projectKey(item)
-      setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active ? undefined : key }))
+      setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active && !chatWindows.isMoved(item.active) ? undefined : key }))
     }}
     onProjectSettings={item => {
       openSettings("project")
