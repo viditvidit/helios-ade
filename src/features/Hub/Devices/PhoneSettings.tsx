@@ -13,17 +13,17 @@ export function PhoneSettings({ client }: { client: HubClient }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [copied, setCopied] = useState("")
-  const pending = useRef(false)
+  const latest = useRef(0)
   const refresh = useCallback(async (action?: PhoneAction) => {
-    if (pending.current && !action) return
-    pending.current = true
+    const request = ++latest.current
     if (action) setBusy(true)
     try {
       const result = await client.api<Settings>("/phones", action)
+      if (request !== latest.current) return
       setSettings(result)
       setError("")
-    } catch (error) { setError(String(error)) }
-    finally { setBusy(false); pending.current = false }
+    } catch (error) { if (request === latest.current) setError(String(error)) }
+    finally { if (request === latest.current) setBusy(false) }
   }, [client])
   useEffect(() => { void refresh() }, [refresh])
   const pairing = settings?.pairing
@@ -33,7 +33,7 @@ export function PhoneSettings({ client }: { client: HubClient }) {
     return () => clearTimeout(timer)
   }, [pairing, busy, refresh])
 
-  const address = settings?.address ?? selection ?? settings?.addresses[0]?.address
+  const address = settings?.address ?? settings?.addresses.find(item => item.address === selection)?.address ?? settings?.addresses[0]?.address
   const chosen = settings?.addresses.find(item => item.address === address)
   const configure = (address: string | null) => void refresh({ action: "configure", address })
   return <section aria-labelledby="phone-heading" className="min-w-0">
