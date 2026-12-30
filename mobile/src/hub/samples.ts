@@ -7,9 +7,9 @@ export const computers: Computer[] = [
 ]
 
 export const projects: Project[] = [
-  { id: "helios", name: "Helios" },
-  { id: "website", name: "Website" },
-  { id: "reports", name: "Reports" },
+  { id: "helios", name: "Helios", computerIds: ["mac", "linux"] },
+  { id: "website", name: "Website", computerIds: ["mac", "linux"] },
+  { id: "reports", name: "Reports", computerIds: ["mac", "linux"] },
 ]
 
 const folders: Record<string, string> = { helios: "helios-web", website: "helios-website", reports: "reports" }
@@ -44,8 +44,10 @@ type Sample = {
   failed?: boolean
   approval?: ChatDetail["approval"]
 }
+/** Sample transcripts are always loaded. */
+export type LoadedChat = ChatDetail & { turns: ChatTurn[] }
 
-function sample(input: Sample): ChatDetail {
+function sample(input: Sample): LoadedChat {
   const { id, title, projectId, computerId, status, pinned = false, agent = codex, history = [], approval } = input
   const updatedAt = now - input.ago
   const running = status === "working" || status === "attention"
@@ -66,11 +68,11 @@ function sample(input: Sample): ChatDetail {
       id, title, projectId, computerId, folder: folderFor(projectId), status, updatedAt, pinned,
       action: approval ? "Review permission" : undefined,
     },
-    turns, approval,
+    turns, approval, hasEarlier: false, loadingEarlier: false, queued: [], outbox: [],
   }
 }
 
-export const samples: ChatDetail[] = [
+export const samples: LoadedChat[] = [
   sample({
     id: "mobile", title: "Mobile app structure", projectId: "helios", computerId: "mac",
     ago: 2 * minute, status: "review", pinned: true,
@@ -103,7 +105,7 @@ export const samples: ChatDetail[] = [
       note("I found the test script. I need permission to run it on the Linux VM."),
     ],
     approval: {
-      id: "run-tests", title: "Allow this command on Linux VM?", details: "npm test",
+      id: "run-tests", runId: "checks-0", threadId: "checks", method: "item/commandExecution/requestApproval", details: "npm test",
       options: [{ id: "decline", label: "Decline" }, { id: "accept", label: "Allow once" }],
     },
   }),

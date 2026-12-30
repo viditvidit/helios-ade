@@ -1,31 +1,38 @@
 import { useSyncExternalStore } from "react"
-import { codex, computers, folderFor, projects, samples } from "./samples"
-import type { ChatDetail, ChatTurn, HubActions, Inbox, InboxChat } from "./types"
+import { codex, computers, folderFor, projects, samples, type LoadedChat } from "./samples"
+import type { ChatDetail, ChatTurn, Connection, HubActions, Inbox, InboxChat } from "./types"
 
 export type * from "./types"
 
 const details = new Map(samples.map(detail => [detail.chat.id, detail]))
 const listeners = new Set<() => void>()
-let inbox: Inbox = { computers, projects, chats: samples.map(detail => detail.chat) }
+let inbox: Inbox = { loaded: true, computers, projects, chats: samples.map(detail => detail.chat) }
 let sequence = 0
+let connection: Connection = { state: "live", hubName: "MacBook Pro" }
+const settled = { hasEarlier: false, loadingEarlier: false, queued: [], outbox: [] }
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
-function publish(id: string, detail?: ChatDetail) {
+function publish(id: string, detail?: LoadedChat) {
   const previous = details.get(id)
   if (detail) details.set(id, detail)
   else details.delete(id)
   if (previous?.chat !== detail?.chat) {
-    inbox = { computers, projects, chats: Array.from(details.values(), item => item.chat) }
+    inbox = { loaded: true, computers, projects, chats: Array.from(details.values(), item => item.chat) }
   }
   for (const listener of listeners) listener()
 }
 
 export function useInbox(): Inbox {
   const snapshot = () => inbox
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
+}
+
+export function useConnection(): Connection {
+  const snapshot = () => connection
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
 
@@ -41,7 +48,7 @@ function interrupt(turn: ChatTurn): ChatTurn {
 function stream(chat: InboxChat, history: ChatTurn[], turn: ChatTurn, reply: string) {
   const { id } = chat
   publish(id, {
-    chat: { ...chat, status: "working", action: undefined, updatedAt: Date.now() },
+    ...settled, chat: { ...chat, status: "working", action: undefined, updatedAt: Date.now() },
     turns: [...history, turn],
   })
 
@@ -60,7 +67,7 @@ function stream(chat: InboxChat, history: ChatTurn[], turn: ChatTurn, reply: str
       state: done ? "completed" : "running", finishedAt: done ? now : undefined,
     }
     publish(id, {
-      chat: done ? { ...detail.chat, status: "review", updatedAt: now } : detail.chat,
+      ...settled, chat: done ? { ...detail.chat, status: "review", updatedAt: now } : detail.chat,
       turns: [...history, next],
     })
     if (!done) setTimeout(tick, 120)
@@ -79,7 +86,19 @@ function startTurn(chat: InboxChat, turns: ChatTurn[], prompt: string) {
   stream(chat, history, turn, "I’ve added your request to this conversation. This is a **sample reply**. No commands ran and no files changed.")
 }
 
+function setConnection(next: Connection) {
+  connection = next
+  for (const listener of listeners) listener()
+}
+
 export const hub: HubActions = {
+  async pair() { setConnection({ state: "live", hubName: "MacBook Pro" }) },
+  async unpair() { setConnection({ state: "unpaired" }) },
+  retryConnection() {},
+  async refresh() {},
+  loadEarlier() {},
+  retryMessage() {},
+  withdrawMessage: () => undefined,
   setPinned(id, pinned) {
     const detail = details.get(id)
     if (!detail || detail.chat.pinned === pinned) return
@@ -101,7 +120,7 @@ export const hub: HubActions = {
       },
     })
   },
-  deleteChat(id) {
+  async deleteChat(id) {
     if (details.has(id)) publish(id)
   },
   markRead(id) {
@@ -113,21 +132,21 @@ export const hub: HubActions = {
     const detail = details.get(id)
     if (detail && prompt.trim()) startTurn(detail.chat, detail.turns, prompt)
   },
-  stop(id) {
+  async stop(id) {
     const detail = details.get(id)
     const last = detail?.turns.at(-1)
     if (!detail || last?.state !== "running") return
     publish(id, {
-      chat: { ...detail.chat, status: "attention", action: "Review paused turn", updatedAt: Date.now() },
+      ...settled, chat: { ...detail.chat, status: "attention", action: "Review paused turn", updatedAt: Date.now() },
       turns: [...detail.turns.slice(0, -1), interrupt(last)],
     })
   },
-  answer(id, answer) {
+  async answer(id, answer) {
     const detail = details.get(id)
     const approval = detail?.approval
     const last = detail?.turns.at(-1)
     if (!detail || !approval || !last || approval.id !== answer.id) return
-    if (!approval.options.some(option => option.id === answer.decision)) return
+    if (!approval.options?.some(option => option.id === answer.decision)) return
     const reply = answer.decision === "accept"
       ? "The sample suite finished on **Linux VM**. All 42 checks passed."
       : "I skipped the test suite as requested. No commands ran."

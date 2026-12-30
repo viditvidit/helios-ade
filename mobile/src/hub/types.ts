@@ -1,63 +1,92 @@
 import type { TranscriptPart, TurnFileChange } from "@helios/shared/runner"
-import type { ApprovalAnswer, ProviderKind, RunState } from "@helios/shared/runtime"
+import type { PhoneChat, PhoneChatStatus, PhoneComputer, PhoneProject } from "@helios/shared/phone"
+import type { Approval, ApprovalAnswer, ProviderKind, RunState } from "@helios/shared/runtime"
 
-export type Computer = { id: string; name: string; kind: "laptop" | "server"; available: boolean }
-export type Project = { id: string; name: string }
-
-/** What a chat is doing. Working means live work only. An open chat whose replies are all read is idle, which has no tile. */
-export type InboxStatus = "attention" | "working" | "review" | "idle" | "completed"
+export type Computer = PhoneComputer
+export type Project = PhoneProject
+export type InboxChat = PhoneChat
+export type InboxStatus = PhoneChatStatus
+/** Idle chats have no tile. */
 export type TileStatus = Exclude<InboxStatus, "idle">
-
-/** One top-level chat. Delegated and side chats surface on their parent's row. */
-export type InboxChat = {
-  id: string
-  title: string
-  projectId: string
-  computerId: string
-  /** Name of the folder the chat works in. */
-  folder: string
-  status: InboxStatus
-  /** What the chat needs, such as "Review permission". Set only with the attention status. */
-  action?: string
-  pinned: boolean
-  updatedAt: number
-}
-
-export type Inbox = { computers: Computer[]; projects: Project[]; chats: InboxChat[] }
+/** `loaded` is false until a saved or live inbox is available. */
+export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[] }
 
 export type ChatTurn = {
   id: string
   prompt: string
-  providerKind: ProviderKind
-  agent: string
-  model: string
+  providerKind?: ProviderKind
+  agent?: string
+  model?: string
   state: RunState
   startedAt: number
   finishedAt?: number
+  error?: string
   parts: TranscriptPart[]
   files: TurnFileChange[]
 }
 
-export type PendingApproval = {
+/** A message saved on the phone that the hub has not confirmed. */
+export type OutboxMessage = {
   id: string
-  title: string
-  /** The command or action being requested, shown verbatim. */
-  details: string
-  options: { id: string; label: string }[]
+  prompt: string
+  createdAt: number
+  /** `waiting` has no connection, `sending` is in flight or retrying, `failed` needs the user. */
+  state: "waiting" | "sending" | "failed"
+  /** Why it failed. */
+  reason?: string
 }
 
-export type ChatDetail = { chat: InboxChat; turns: ChatTurn[]; approval?: PendingApproval }
+/** A message the hub holds behind the chat's current work. */
+export type QueuedMessage = { id: string; prompt: string; held: boolean; reason?: string }
+
+export type ChatDetail = {
+  chat: InboxChat
+  /** Undefined until a saved or live transcript is available. Turn objects keep their identity until they change. */
+  turns?: ChatTurn[]
+  hasEarlier: boolean
+  loadingEarlier: boolean
+  approval?: Approval
+  queued: QueuedMessage[]
+  outbox: OutboxMessage[]
+}
+
+/** The connection to the paired computer, kept apart from whether chats are loaded. */
+export type Connection =
+  | { state: "unpaired" }
+  | { state: "connecting" | "live"; hubName: string }
+  /** `retryAt` is set while an automatic retry is scheduled. */
+  | { state: "offline"; hubName: string; reason: "network" | "unreachable"; retryAt?: number }
+  /** Needs the user: the phone was removed on the computer, or one of the apps is too old. */
+  | { state: "blocked"; hubName: string; reason: "removed" | "version" }
+
+/** Resolves when the hub confirms, and throws an Error with a message to show when it does not. */
+type Confirmed = Promise<void>
 
 export type HubActions = {
+  /** `link` is the scanned or pasted `helios://pair` link. */
+  pair(link: string): Confirmed
+  /** Forgets the computer and deletes its saved chats, drafts and unsent messages from the phone. */
+  unpair(): Promise<void>
+  retryConnection(): void
+  /** Reloads the inbox for pull to refresh. */
+  refresh(): Promise<void>
+  loadEarlier(chatId: string): void
+
+  // Saved on the phone and delivered later when offline.
   setPinned(chatId: string, pinned: boolean): void
   /** Does nothing while the chat is working. */
   setCompleted(chatId: string, completed: boolean): void
-  deleteChat(chatId: string): void
   /** Marks a finished reply as read, which moves the chat out of Review. */
   markRead(chatId: string): void
   send(chatId: string, prompt: string): void
-  stop(chatId: string): void
-  answer(chatId: string, answer: ApprovalAnswer): void
-  /** Returns the new chat's ID. */
+  /** Returns the new chat's ID, which opens at once. */
   startChat(input: { projectId: string; computerId: string; prompt: string }): string
+  retryMessage(chatId: string, messageId: string): void
+  /** Removes an unsent message and returns its text for the draft. Undefined once it may have been sent. */
+  withdrawMessage(chatId: string, messageId: string): string | undefined
+
+  // Need a live connection and are never saved for later.
+  stop(chatId: string): Confirmed
+  answer(chatId: string, answer: ApprovalAnswer): Confirmed
+  deleteChat(chatId: string): Confirmed
 }

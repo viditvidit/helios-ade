@@ -28,6 +28,16 @@
             "backgroundColor": "#0a0a0a"
           }
         }
+      ],
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Helios uses the camera to scan the pairing code on your computer.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "experiments": {

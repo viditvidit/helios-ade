@@ -14,7 +14,7 @@ import {
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import type { ChatDetail, ChatTurn, PendingApproval } from "@/hub"
+import type { ChatDetail, ChatTurn } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
 import { Markdown, monoFont } from "./markdown"
@@ -85,15 +85,15 @@ function ChangedFilesCard({ files }: { files: TurnFileChange[] }) {
   )
 }
 
-function ApprovalCard({ approval, onAnswer }: { approval: PendingApproval; onAnswer: (answer: ApprovalAnswer) => void }) {
+function ApprovalCard({ approval, onAnswer }: { approval: NonNullable<ChatDetail["approval"]>; onAnswer: (answer: ApprovalAnswer) => void }) {
   const theme = useTheme()
-  const primaryId = approval.options.find(option => !declinePattern.test(`${option.id} ${option.label}`))?.id
+  const primaryId = approval.options?.find(option => !declinePattern.test(`${option.id} ${option.label}`))?.id
 
   return (
     <View style={[styles.card, styles.approvalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
       <View style={styles.approvalHeader}>
         <Icon icon={AlertCircleIcon} size={18} color="attention" />
-        <Text style={[styles.approvalTitle, { color: theme.foreground }]}>{approval.title}</Text>
+        <Text style={[styles.approvalTitle, { color: theme.foreground }]}>{approval.method}</Text>
       </View>
       {approval.details.trim().length > 0 && (
         <View style={[styles.commandWell, { backgroundColor: theme.secondary }]}>
@@ -103,7 +103,7 @@ function ApprovalCard({ approval, onAnswer }: { approval: PendingApproval; onAns
         </View>
       )}
       <View style={styles.approvalOptions}>
-        {approval.options.map(option => {
+        {approval.options?.map(option => {
           const primary = option.id === primaryId
           return (
             <Pressable
@@ -200,6 +200,7 @@ function TurnItem({ turn, waitingForApproval }: { turn: ChatTurn; waitingForAppr
 }
 
 export function Transcript({ detail, onAnswer }: TranscriptProps) {
+  const turns = detail.turns ?? []
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   // Padding for the transparent iOS header. An automatic inset arrives after the first layout and leaves the opening scroll short.
@@ -211,7 +212,7 @@ export function Transcript({ detail, onAnswer }: TranscriptProps) {
   const initialScrolledRef = useRef(false)
   const layoutHeightRef = useRef(0)
   const contentHeightRef = useRef(0)
-  const prevTurnCountRef = useRef(detail.turns.length)
+  const prevTurnCountRef = useRef(turns.length)
 
   function flushInitialScroll() {
     if (initialScrolledRef.current || layoutHeightRef.current <= 0 || contentHeightRef.current <= 0) return
@@ -222,17 +223,17 @@ export function Transcript({ detail, onAnswer }: TranscriptProps) {
   useEffect(() => {
     pinnedToBottomRef.current = true
     initialScrolledRef.current = false
-    prevTurnCountRef.current = detail.turns.length
+    prevTurnCountRef.current = turns.length
     flushInitialScroll()
   }, [detail.chat.id])
 
   useEffect(() => {
-    if (detail.turns.length > prevTurnCountRef.current) {
+    if (turns.length > prevTurnCountRef.current) {
       pinnedToBottomRef.current = true
       requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }))
     }
-    prevTurnCountRef.current = detail.turns.length
-  }, [detail.turns.length])
+    prevTurnCountRef.current = turns.length
+  }, [turns.length])
 
   function updatePinned(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -281,11 +282,11 @@ export function Transcript({ detail, onAnswer }: TranscriptProps) {
         userScrollingRef.current = false
       }}
     >
-      {detail.turns.map((turn, index) => (
+      {turns.map((turn, index) => (
         <TurnItem
           key={turn.id}
           turn={turn}
-          waitingForApproval={Boolean(detail.approval) && index === detail.turns.length - 1}
+          waitingForApproval={Boolean(detail.approval) && index === turns.length - 1}
         />
       ))}
       {detail.approval && <ApprovalCard approval={detail.approval} onAnswer={onAnswer} />}
