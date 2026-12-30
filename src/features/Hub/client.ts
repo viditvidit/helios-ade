@@ -329,6 +329,34 @@ export class HubClient implements WorkspaceRunner {
     keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
     dismiss: id => this.moveAction({ action: "dismiss", id }),
   }
+  simulatorBinding: NonNullable<WorkspaceRunner["simulatorBinding"]> = threadId =>
+    this.runtime.simulators?.find(binding => binding.threadId === threadId)
+  simulator: import("@/shared/simulator").SimulatorClient = {
+    list: computerId => this.api(computerId ? `/simulator/list?computerId=${encodeURIComponent(computerId)}` : "/simulator/list", undefined, AbortSignal.timeout(30_000)),
+    setEnabled: (enabled, computerId) => this.api("/simulator/enabled", { enabled, computerId }, AbortSignal.timeout(30_000)),
+    installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(620_000)),
+    boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(90_000)),
+    shutdown: async (computerId, deviceId, platform) => { await this.api("/simulator/shutdown", { computerId, deviceId, platform }, AbortSignal.timeout(30_000)) },
+    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(30_000)),
+    closeStream: async (computerId, deviceId, threadId) => { await this.api("/simulator/stream/close", { computerId, deviceId, threadId }, AbortSignal.timeout(15_000)) },
+    sendInput: async (computerId, deviceId, platform, action) => { await this.api("/simulator/input", { computerId, deviceId, platform, action }, AbortSignal.timeout(20_000)) },
+    screenshot: async (computerId, deviceId, platform) => {
+      const { base64, mimeType } = await this.api<{ base64: string; mimeType: string }>("/simulator/screenshot", { computerId, deviceId, platform }, AbortSignal.timeout(25_000))
+      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+      return new Blob([bytes], { type: mimeType || "image/png" })
+    },
+    repairIosInput: async (computerId, deviceId) => { await this.api("/simulator/repair-input", { computerId, deviceId }, AbortSignal.timeout(30_000)) },
+    setAgentControl: async (threadId, allowed, device) => {
+      const binding = await this.api<import("@/shared/simulator").SimulatorChatBinding>("/simulator/control", { threadId, allowed, device }, AbortSignal.timeout(15_000))
+      await this.refreshRuntime()
+      return binding
+    },
+    takeControl: async threadId => {
+      const binding = await this.api<import("@/shared/simulator").SimulatorChatBinding>("/simulator/control", { threadId, action: "take" }, AbortSignal.timeout(15_000))
+      await this.refreshRuntime()
+      return binding
+    },
+  }
   private async moveAction<T = void>(input: object) {
     const result = await this.api<T>("/chats/move", input, AbortSignal.timeout(600_000))
     await this.refreshRuntime()

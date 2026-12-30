@@ -14,6 +14,7 @@ import { setAppLogoLoader } from "@/components/AppLogo"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
+import { SimulatorDeviceSetting } from "./Devices/SimulatorDeviceSetting"
 import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
@@ -126,7 +127,10 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       worktrees: client && <WorktreeSettings client={client} terminals={terminals} />,
       updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       devices: <>
-        <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
+        <div className="rounded-lg border bg-(--settings-surface) [&>*+*]:border-t">
+          <SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow>
+          {client && <SimulatorDeviceSetting client={client} />}
+        </div>
         {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} focusHost={focusHost} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
       </>,
       imports: client ? <>

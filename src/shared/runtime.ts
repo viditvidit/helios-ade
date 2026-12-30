@@ -72,7 +72,7 @@ export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { i
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
 export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
-export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[]; moves?: import("./chatMove.js").ChatMoveView[] }
+export type RuntimeView = { removedTrees?: import("./worktrees.js").RetainedTree[]; setups?: SetupView[]; runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[]; moves?: import("./chatMove.js").ChatMoveView[]; simulators?: import("./simulator.js").SimulatorChatBinding[] }
 type CommandRef = { commandSet?: number }
 export type RuntimeSnapshot = Omit<RuntimeView, "runs"> & {
   runs: (RunView & CommandRef & { turn?: SavedTurn & CommandRef })[]

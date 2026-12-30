@@ -70,6 +70,8 @@ export type WorkbenchTab =
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
+  /** A live iOS Simulator or Android Emulator tab bound to a computer and device. */
+  | { id: string; kind: "simulator"; computerId?: string; platform?: import("@/shared/simulator").SimulatorPlatform; deviceId?: string; deviceName?: string }
 
 export type Session = {
   history?: "complete" | "partial" | "none"
@@ -169,7 +171,9 @@ export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
       ((tab.scratchpadId && entry.scratchpadId === tab.scratchpadId) ||
        (tab.draftId && entry.draftId === tab.draftId))) ||
     (entry.kind === "github" && tab.kind === "github" && sameGitHubRef(entry.ref, tab.ref) &&
-      entry.root.computerId === tab.root.computerId && entry.root.directory === tab.root.directory))
+      entry.root.computerId === tab.root.computerId && entry.root.directory === tab.root.directory) ||
+    (entry.kind === "simulator" && tab.kind === "simulator" &&
+      ((tab.deviceId && entry.deviceId === tab.deviceId && entry.computerId === tab.computerId) || (!tab.deviceId && !entry.deviceId))))
   const updated = existing && tab.kind !== "panel" ? { ...existing.kind === "github" && existing, ...tab, id: existing.id } : tab
   return {
     ...selectWorkbenchTab(session, updated.id),

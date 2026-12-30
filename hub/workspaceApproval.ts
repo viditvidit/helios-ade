@@ -36,7 +36,7 @@ export function workspaceFile(path: unknown, roots: string[], create: boolean, m
 type Fields = Record<string, unknown>
 const only = (fields: Fields, keys: readonly string[]) => Object.keys(fields).every(key => keys.includes(key))
 const commonFields = ["toolCallId", "kind", "status", "title", "content", "locations"]
-const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_attach", "helios_apps_search", "helios_apps_execute", "helios_skill_read"]
+const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_attach", "helios_apps_search", "helios_apps_execute", "helios_skill_read", "helios_device_list", "helios_device_open", "helios_device_screenshot", "helios_device_act", "helios_device_close"]
 
 function bridgeRequest(run: StoredRun, tool: Fields, cursor: boolean) {
   const name = bridgeTools.find(name => cursor ? tool.title === `helios_context-${name}: ${name}` :

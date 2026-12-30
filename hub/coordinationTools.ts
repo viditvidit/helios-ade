@@ -115,3 +115,77 @@ export const skillReadTool = {
     properties: { name: { type: "string" }, path: { type: "string", description: "File inside the skill folder, defaults to SKILL.md" } },
   },
 }
+
+export const deviceListTool = {
+  name: "helios_device_list",
+  description: "List available iOS Simulators and Android Emulators, host prerequisites, and which simulator is open in this chat. Read-only.",
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: {
+      computerId: { type: "string", description: "Optional computer ID to inspect (defaults to all available computers)" },
+    },
+  },
+}
+
+export const deviceOpenTool = {
+  name: "helios_device_open",
+  description: "Boot (if needed) and open an iOS Simulator or Android Emulator in this chat's Simulator tab so you and the user can watch and drive it. Requires the user to enable Allow agent control in the Simulator tab.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["deviceId"],
+    properties: {
+      deviceId: { type: "string", description: "Simulator UDID, Android emulator serial, or avd:<name> from helios_device_list" },
+      computerId: { type: "string", description: "Computer hosting the simulator (defaults to this turn's computer)" },
+    },
+  },
+}
+
+export const deviceScreenshotTool = {
+  name: "helios_device_screenshot",
+  description: "Capture a PNG screenshot of the open (or specified) iOS Simulator or Android Emulator. Read-only.",
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: {
+      deviceId: { type: "string", description: "Optional device ID (defaults to the simulator open in this chat)" },
+      computerId: { type: "string", description: "Optional computer ID" },
+    },
+  },
+}
+
+export const deviceActTool = {
+  name: "helios_device_act",
+  description: "Inspect or drive the open simulator in this chat: read an accessibility snapshot, tap (normalized 0..1 coordinates or accessibility label), swipe, type text, press keys or hardware buttons, rotate, launch an app, or open a URL. Requires Allow agent control to be enabled in the Simulator tab.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["action"],
+    properties: {
+      action: { enum: ["snapshot", "tap", "swipe", "type", "key", "button", "rotate", "launch", "open_url"] },
+      deviceId: { type: "string", description: "Optional device ID (defaults to the simulator open in this chat)" },
+      computerId: { type: "string" },
+      x: { type: "number", minimum: 0, maximum: 1, description: "Normalized horizontal coordinate 0..1 for tap or swipe start" },
+      y: { type: "number", minimum: 0, maximum: 1, description: "Normalized vertical coordinate 0..1 for tap or swipe start" },
+      endX: { type: "number", minimum: 0, maximum: 1, description: "Normalized swipe end X (0..1)" },
+      endY: { type: "number", minimum: 0, maximum: 1, description: "Normalized swipe end Y (0..1)" },
+      durationMs: { type: "number", minimum: 50, maximum: 3000 },
+      label: { type: "string", description: "Accessibility label to tap (requires agent-device)" },
+      text: { type: "string", description: "Text to type" },
+      key: { enum: ["Backspace", "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] },
+      button: { enum: ["home", "back", "recents", "lock", "shake"] },
+      orientation: { enum: ["portrait", "landscape-left", "landscape-right"] },
+      appId: { type: "string", description: "Bundle identifier (iOS) or package name (Android) for launch" },
+      url: { type: "string", description: "Deep link or web URL for open_url" },
+    },
+  },
+}
+
+export const deviceCloseTool = {
+  name: "helios_device_close",
+  description: "Release agent control of the chat's simulator, optionally shutting it down.",
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: {
+      deviceId: { type: "string" },
+      shutdown: { type: "boolean", description: "Set true to power off the simulator or emulator" },
+    },
+  },
+}
