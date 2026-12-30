@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
+import { npmInstallEnvironment } from "./releaseInstall.ts"
 import type {
   PlatformCapability,
   SimulatorDevice,
@@ -150,7 +151,7 @@ export async function ensureSimulatorTool(dataDirectory: string, name: Simulator
       await execute(
         process.platform === "win32" ? "npm.cmd" : "npm",
         ["install", "--prefix", stagingDir, "--no-fund", "--no-audit", `${spec.name}@${spec.version}`],
-        { timeout: INSTALL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env } },
+        { timeout: INSTALL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, cwd: stagingDir, env: npmInstallEnvironment(process.env) },
       ).catch(error => {
         const err = error as NodeJS.ErrnoException & { stderr?: string }
         if (err.code === "ENOENT") {
