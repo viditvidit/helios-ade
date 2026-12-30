@@ -337,6 +337,7 @@ export class HubClient implements WorkspaceRunner {
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
   private reconnect?: ReturnType<typeof setTimeout>
+  private disconnectNotice?: ReturnType<typeof setTimeout>
   private socketDelay = 500
   private socketUpdates = 0
   private polling = false
@@ -449,6 +450,7 @@ export class HubClient implements WorkspaceRunner {
       if (socketUpdates !== this.socketUpdates) return
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       this.applyRuntime(update, true)
+      this.cancelDisconnectNotice()
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally {
@@ -499,6 +501,10 @@ export class HubClient implements WorkspaceRunner {
     this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
   }
+  private cancelDisconnectNotice() {
+    clearTimeout(this.disconnectNotice)
+    this.disconnectNotice = undefined
+  }
   private connectRuntime() {
     if (!this.listeners.size || this.socket) return
     const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
@@ -515,7 +521,7 @@ export class HubClient implements WorkspaceRunner {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
-          if (this.connectionError) this.usage.refreshStale()
+          if (this.connectionError || this.disconnectNotice) this.usage.refreshStale()
           socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", deltas: true, after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
@@ -523,6 +529,7 @@ export class HubClient implements WorkspaceRunner {
           const update = { ...view, runs: stream.read(view.runs, message.frame) }
           this.runsChanged = false
           this.applyRuntime(update, true)
+          this.cancelDisconnectNotice()
           this.connectionError = ""
           this.notifyRuntimeListeners()
         }
@@ -534,8 +541,12 @@ export class HubClient implements WorkspaceRunner {
       if (this.socket !== socket) return
       this.socket = undefined
       if (!this.listeners.size) return
-      this.connectionError = "Connection interrupted. Work may still be running."
-      this.notifyRuntimeListeners()
+      // Allow a brief reconnect without restarting the grace period on each retry.
+      this.disconnectNotice ??= setTimeout(() => {
+        if (this.connectionError) return
+        this.connectionError = "Connection interrupted. Work may still be running."
+        this.notifyRuntimeListeners()
+      }, 3_000)
       this.reconnect = setTimeout(() => { this.reconnect = undefined; this.connectRuntime() }, this.socketDelay)
       this.socketDelay = Math.min(30_000, this.socketDelay * 2)
     }
@@ -563,7 +574,15 @@ export class HubClient implements WorkspaceRunner {
     this.notifyNext = true
     if (this.socket) listener(this.runtime.runs)
     else this.connectRuntime()
-    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearTimeout(this.reconnect); this.reconnect = undefined; this.socket?.close(); this.socket = undefined } }
+    return () => {
+      this.listeners.delete(listener)
+      if (this.listeners.size) return
+      this.cancelDisconnectNotice()
+      clearTimeout(this.reconnect)
+      this.reconnect = undefined
+      this.socket?.close()
+      this.socket = undefined
+    }
   }
   queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings, attachments) => {
     await this.api("/runs/queue", { id, runId, prompt, settings, attachments })
