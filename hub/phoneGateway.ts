@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { networkInterfaces } from "node:os"
 import type { Socket } from "node:net"
 import { PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
-import type { PhoneAction, PhoneSettings } from "../src/shared/phoneSettings.ts"
+import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
@@ -60,6 +60,22 @@ export class PhoneGateway {
     db.exec("CREATE TABLE IF NOT EXISTS phones(id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, paired_at INTEGER NOT NULL)")
     const saved = db.prepare("SELECT value FROM metadata WHERE key='phone_address'").get()
     if (saved) this.address = String(saved.value)
+  }
+
+  // Only advance a desktop across phone edits. Leave unrelated stale writes to the usual conflict handling.
+  workspace(after: number): PhoneWorkspace {
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid revision")
+    const events = this.store.db.prepare("SELECT kind FROM events WHERE sequence>? ORDER BY sequence").all(after)
+    const added: PhoneWorkspace["added"] = []
+    const removed: string[] = []
+    const prefix = "phone.chat."
+    if (!events.length || events.some(row => !String(row.kind).startsWith(prefix))) return { revision: after, added, removed }
+    const snapshot = this.store.snapshot(false)
+    const ids = new Set(events.map(row => String(row.kind).slice(prefix.length)))
+    for (const project of snapshot.projects) for (const chat of project.sessions) {
+      if (ids.delete(chat.id)) added.push({ projectId: project.id, chat })
+    }
+    return { revision: snapshot.revision, added, removed: [...ids] }
   }
 
   settings(): PhoneSettings {

@@ -215,7 +215,7 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
 export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, warningClient, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
-  persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
+  persistence?: { watchPhoneChats?: HubClient["watchPhoneChats"]; save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[], focusHost?: { id: string; nonce: number }) => SettingsPanels
@@ -293,6 +293,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
+  useEffect(() => storage?.watchPhoneChats?.(setDesktop, setStorageError), [storage])
   const [cleanupError, setCleanupError] = useState(false)
   usePublishNotices("desktop-workspace", [
     ...folderError ? [{ id: "workspace-project", tone: "error" as const, text: `Couldn’t open the project. ${folderError}`, dismiss: () => setFolderError("") }] : [],

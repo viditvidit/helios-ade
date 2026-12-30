@@ -9,3 +9,9 @@ export type PhoneSettings = {
   phones: { id: string; name: string; pairedAt: number }[]
 }
 export type PhoneAction = { action: "configure"; address: string | null } | { action: "pair" } | { action: "remove"; id: string }
+
+export type PhoneWorkspace = {
+  revision: number
+  added: { projectId: string; chat: import("./hub.ts").SavedThread }[]
+  removed: string[]
+}

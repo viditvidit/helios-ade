@@ -23,7 +23,7 @@ export class DuplicateProjectFolders extends Conflict {
 export class Store {
   runtimeTurns: (threadId?: string) => HubRunView[] = () => []
   /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
-  onSaved: () => void = () => {}
+  onSaved: (phoneRevision?: number) => void = () => {}
   /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */
   private savedChats = new Map<string, string>()
   retainChild: (id: string) => boolean = () => false
@@ -383,7 +383,7 @@ export class Store {
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
       for (const [id, signature] of written) this.savedChats.set(id, signature)
-      this.onSaved()
+      this.onSaved(phoneChatId ? result.revision : undefined)
       return result
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
   }

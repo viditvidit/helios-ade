@@ -10,7 +10,8 @@ import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeSnapshot
 import { RunStream, type WireRuntime } from "@/shared/runDelta"
 import { activeRun, CATALOG_VERSION, runsByThread, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
-import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
+import type { PhoneWorkspace } from "@/shared/phoneSettings"
+import { deleteSession, desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject, WorkspaceProject } from "@/shared/hub"
 import type { Turn } from "@/features/Sessions"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
@@ -517,6 +518,9 @@ export class HubClient implements WorkspaceRunner {
           this.socketDelay = 500
           if (this.connectionError) this.usage.refreshStale()
           socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", deltas: true, after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
+        } else if (message.type === "desktop") {
+          if (message.field !== "chats") this.preferencesChanged?.()
+          if (message.field !== "preferences" && (!message.revision || message.revision > this.revision)) this.refreshPhoneChats?.()
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const view = message.view as WireRuntime
@@ -633,6 +637,36 @@ export class HubClient implements WorkspaceRunner {
       if (options.signal.aborted) stop()
       receive(this.runtime.runs)
     })
+  }
+
+  preferencesChanged?: () => void
+  private refreshPhoneChats?: () => void
+  private phoneAdds = new Map<string, PhoneWorkspace["added"][number]>()
+  watchPhoneChats = (apply: (change: (state: DesktopState) => DesktopState) => void, failed: (error: string) => void) => {
+    const refresh = () => {
+      this.queue = this.queue.then(async () => {
+        const { revision, added, removed } = await this.api<PhoneWorkspace>(`/phones/workspace?after=${this.revision}`)
+        if (revision <= this.revision || this.refreshPhoneChats !== refresh) return
+        for (const id of removed) {
+          this.expiredChats.add(id)
+          this.phoneAdds.delete(id)
+          this.forgetThreadHistory(id)
+        }
+        for (const item of added) {
+          this.phoneAdds.set(item.chat.id, item)
+          this.threadProjects.set(item.chat.id, item.projectId)
+        }
+        this.revision = revision
+        apply(state => ({ ...state, projects: state.projects.map(project => {
+          for (const id of removed) if (project.sessions.some(chat => chat.id === id)) project = deleteSession(project, id)
+          const sessions = added.filter(item => item.projectId === project.id && !project.sessions.some(chat => chat.id === item.chat.id))
+            .map(({ chat }) => ({ ...chat, draft: "", history: "none" as const }))
+          return sessions.length ? { ...project, sessions: [...project.sessions, ...sessions] } : project
+        }) }))
+      }).catch(error => failed(String(error)))
+    }
+    this.refreshPhoneChats = refresh
+    return () => { this.refreshPhoneChats = undefined }
   }
 
   private revision = 0
@@ -859,6 +893,15 @@ export class HubClient implements WorkspaceRunner {
         if (thread.history === "none" || thread.history === "partial") this.forgetThreadHistory(thread.id)
       }
       const projects = this.projectData(state, true)
+      // A save captured before React applied a phone addition must preserve that chat.
+      for (const [id, { projectId, chat }] of this.phoneAdds) {
+        const target = projects.find(project => project.id === projectId)
+        if (target?.sessions.some(session => session.id === id)) this.phoneAdds.delete(id)
+        else if (target) {
+          const { turns: _turns, summary: _summary, ...shell } = chat
+          target.sessions.push(shell)
+        }
+      }
       for (const { project, epoch } of this.historyAdds) {
         if (epoch <= captured) continue
         const target = projects.find(item => item.id === project.id)

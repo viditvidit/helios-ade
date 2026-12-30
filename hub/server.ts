@@ -157,12 +157,15 @@ const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, c
   async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
-const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new ChatPreferenceStore(store, () => runtime.touch())
+const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new ChatPreferenceStore(store, () => { phones?.stream.notify(); push.desktopChanged("preferences") })
 const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations,
   preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = streaming => { push.notify(); phones?.stream.notify(streaming) }
-store.onSaved = () => runtime.touch()
+store.onSaved = phoneRevision => {
+  if (phoneRevision) push.desktopChanged("chats", phoneRevision)
+  runtime.touch()
+}
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
@@ -304,6 +307,8 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
+    else if (request.method === "GET" && phones && url.pathname === "/phones/workspace") result = phones.workspace(Number(url.searchParams.get("after")))
+    else if (request.method === "GET" && chatPreferences && url.pathname === "/chat-preferences") result = chatPreferences.read()
     else if (request.method === "GET" && phones && url.pathname === "/phones") result = phones.settings()
     else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
     else if (request.method === "GET" && url.pathname === "/devices/health") result = devices.health()
