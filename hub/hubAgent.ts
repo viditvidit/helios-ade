@@ -82,7 +82,7 @@ export function hubAgent({
     const plist = plistFor(runAtLoad)
     mkdirSync(agentsDir, { recursive: true })
     const config = {
-      Label: label, ProgramArguments: [join(dir, "helios-node"), join(dir, "service/hub/server.js"), "--data-dir", dataDir],
+      Label: label, ProgramArguments: [join(dir, "helios-node"), "--import", join(dir, "service/hub/loginPath.js"), join(dir, "service/hub/server.js"), "--data-dir", dataDir],
       EnvironmentVariables: { HELIOS_HUB_PORT: String(port), HELIOS_HUB_SUPERVISOR: "launchd", HELIOS_HUB_RELEASE: release },
       StandardOutPath: log, StandardErrorPath: log, ProcessType: "Interactive",
       KeepAlive: { SuccessfulExit: false }, ThrottleInterval: 10, RunAtLoad: true,
