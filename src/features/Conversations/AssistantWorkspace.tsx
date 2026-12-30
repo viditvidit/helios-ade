@@ -16,9 +16,11 @@ import { PendingApprovals } from "@/features/Hub"
 import { replyIndex } from "./Transcript/liveTurns"
 import { MessageFiles } from "./Transcript/MessageText"
 import { ReplyChat } from "./GenerativeUi/replyTargets"
-import { StableChatContexts } from "./Transcript/StableChatContexts"
+import { StableChatContexts, useStableFn } from "./Transcript/StableChatContexts"
+import { PromptEditContext, type PromptEditConfig } from "./Transcript/PromptMessageEditor"
 import { ComposerSlot } from "./composerSlot"
 import { PromptMentions } from "./Composer/PromptMentions"
+import { resolveComposerEnter } from "./Composer/composerShortcuts"
 import { FlushScratchpads } from "./Composer/scratchpadMentionCatalog"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
@@ -108,7 +110,8 @@ type Props = {
   sendCompare?: SendCompare
   keepCompare?: (taskId: string) => Promise<void>
   judgeCompare?: (groupId: string, modelId: string) => Promise<void>
-  editFrom?: (turnId: string, prompt: string) => Promise<void>
+  editFrom?: (turnId: string, prompt: string, attachments?: ChatAttachment[]) => Promise<void>
+  emptyNotice?: ReactNode
   stop: () => void
   reviewChanges: (review?: TurnReview, chatId?: string) => void
   createSideChat?: (modelId?: string) => void
@@ -120,7 +123,7 @@ type Props = {
   attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, reviewChanges, createSideChat, movesCode, chooseComputer, isSideChat, splitPane }: Props) {
+export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, computer, projectComputers, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, emptyNotice, stop, reviewChanges, createSideChat, movesCode, chooseComputer, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -380,12 +383,12 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     if ("draft" in update && update.draft !== undefined) setDraftImmediate(update.draft)
     edit(update)
   }, [edit, setDraftImmediate])
-  const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary) => {
+  const sendPrompt: SendPrompt = useCallback((promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary, background) => {
     if (keepDraft || (mode && !operation)) flushDraft()
     else setDraftImmediate("")
     // Sending can load the whole earlier history above the view, so follow the new message even if the user had scrolled up.
     latest()
-    return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary)
+    return send(promptText, mode, operation, keepDraft, sendAttachments, resumeOf, temporary, background)
   }, [flushDraft, latest, send, setDraftImmediate])
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft)
@@ -483,6 +486,40 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   })]
   // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
   const menuCommands = [...heliosCommands, ...availableCommands.filter(command => native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase()))]
+  const editDelegate = Boolean(!childTask && !sourceOnly && compareModels.length)
+  const editRecentFiles = useCallback(() => runner?.recentFileChanges?.(session.id) ?? [], [runner, session.id])
+  const stableComputerName = useStableFn(delegationComputerName ?? runner?.computerName)
+  const editCommands = useMemo(() => {
+    const nativeList = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : []
+    const providerList = native && commandModel?.providerKind === "antigravity" && !nativeList.some(command => command.name === antigravityPlanCommand.name)
+      ? [antigravityPlanCommand, ...nativeList] : nativeList
+    return [
+      ...heliosMenuCommands({ delegate: editDelegate, device: false }),
+      ...providerList.map(command => ({ ...command, native: true, group: agentGroup })),
+    ]
+  }, [editDelegate, native, commandModel, sessionCommands, agentGroup])
+  const editLoadSkills = commandModel && discoverSkills && skillModel ? loadSkills : undefined
+  const editLoadApps = listApps && skillProject ? loadApps : undefined
+  const editLoadScratchpads = listScratchpads && skillProject ? loadScratchpads : undefined
+  const editImagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
+  const promptEditConfig = useMemo<PromptEditConfig>(() => ({
+    chatId: session.id,
+    directory,
+    projectId: computer?.projectId,
+    computers: runner?.computers,
+    currentComputerId,
+    computerName: stableComputerName,
+    recentFiles: editRecentFiles,
+    commands: editCommands,
+    agentLabel: agentGroup,
+    models: compareModels,
+    usage: runner?.usage,
+    loadSkills: editLoadSkills,
+    loadApps: editLoadApps,
+    loadScratchpads: editLoadScratchpads,
+    uploadAttachment: runner?.uploadAttachment,
+    imagesAllowed: editImagesAllowed,
+  }), [session.id, directory, computer?.projectId, runner?.computers, runner?.usage, runner?.uploadAttachment, currentComputerId, stableComputerName, editRecentFiles, editCommands, agentGroup, compareModels, editLoadSkills, editLoadApps, editLoadScratchpads, editImagesAllowed])
   const queued = session.queued
   const readOnlyPlan = !native && session.mode === "plan"
   const permission = turnPermission(commandModel, session.permission)
@@ -730,28 +767,31 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
           change={updateDraft}
           onKeyDown={(event) => {
-            const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-            if (event.key !== "Enter" || event.altKey || composing) return
-            const modified = event.metaKey || event.ctrlKey
-            // Command+Shift+Enter (Ctrl on other systems) sends a new chat's first message as a temporary chat.
-            if (event.shiftKey) {
-              if (!modified || !empty || sideChat || running || !canSend || !canSubmit || commands.submit) return
-              event.preventDefault()
-              if (!event.repeat) void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
-              return
-            }
-            if (running && modified && !comparing) {
-              const mac = navigator.platform.startsWith("Mac")
-              const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-              if (!alternate) return
-              event.preventDefault()
-              if (!event.repeat) void submitFollowUp(alternateFollowUp)
-              return
-            }
-            if (!running && (preferences.sendOn === "ctrlEnter" ? !modified : modified)) return
-            if (!canSubmit) return
+            const action = resolveComposerEnter(event.nativeEvent, {
+              mac: navigator.platform.startsWith("Mac"),
+              sendOn: preferences.sendOn,
+              empty,
+              sideChat,
+              running,
+              comparing,
+              canSend,
+              canSubmit,
+              hasCommandSubmit: Boolean(commands.submit || submitSide),
+            })
+            if (action === "newline") return
             event.preventDefault()
-            if (!event.repeat) form.current?.requestSubmit()
+            if (event.repeat) return
+            if (action === "temporary") {
+              void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true)
+                .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+            } else if (action === "background") {
+              void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, undefined, true)
+                .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+            } else if (action === "alternateFollowUp") {
+              void submitFollowUp(alternateFollowUp)
+            } else {
+              form.current?.requestSubmit()
+            }
           }} />
         <InputGroupAddon align="block-end" className="flex min-w-0 items-center gap-1.5 px-[7px] pt-0.5 pb-1.5" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
@@ -825,6 +865,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
       {!compact && composer}
+      {!compact && emptyNotice}
     </div>
   </div>
 
@@ -865,9 +906,9 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
-        <ReplyChat.Provider value={replyChat}><StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
+        <ReplyChat.Provider value={replyChat}><PromptEditContext.Provider value={promptEditConfig}><StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
           toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt) => { latest(); return editFrom(turnId, prompt) } : undefined}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued && editFrom ? (turnId, prompt, editedAttachments) => { latest(); return editFrom(turnId, prompt, editedAttachments) } : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <><DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />{runtimeRequests?.setupRow?.(task.child.id)}</>}
           renderCompare={tasks => openDelegation && runner?.delegations && <CompareCard tasks={tasks} access={runner.delegations}
@@ -877,7 +918,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void sendPrompt(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void sendPrompt(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts></ReplyChat.Provider>
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts></PromptEditContext.Provider></ReplyChat.Provider>
         {runtimeRequests?.setupRow?.(session.id)}
         {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />

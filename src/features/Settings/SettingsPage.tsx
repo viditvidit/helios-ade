@@ -148,6 +148,8 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
     ["End terminal and close its tab", "Ctrl", "D"],
     ["Toggle terminal", ...(modifier === "⌘" ? [modifier, "J"] : ["Ctrl", "`"])],
     ["Send prompt when idle", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
+    ["Send as a temporary chat (new chat)", modifier, "Shift", "Enter"],
+    ["Start in a new chat and stay here (new chat)", ...(prefs.sendOn === "ctrlEnter" ? [modifier, modifier === "⌘" ? "⌥" : "Alt", "Enter"] : [modifier, "Enter"])],
     ["Use preferred follow-up action", "Enter"],
     [prefs.runningMessageAction === "steer" ? "Queue during a run" : "Steer during a run", modifier, "Enter"],
   ]

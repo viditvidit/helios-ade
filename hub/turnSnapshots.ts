@@ -1,5 +1,5 @@
 import { constants } from "node:fs"
-import { open, realpath } from "node:fs/promises"
+import { access, open, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import { createTextPatch } from "../src/shared/turnFileChanges.ts"
 import type { TurnFileChange } from "../src/shared/runner.ts"
@@ -7,7 +7,9 @@ import { git } from "./gitWorktree.ts"
 
 const MAX_FILE_BYTES = 512 * 1024
 const MAX_CHANGED_FILES = 64
-type Snapshot = { directory: string; head: string; files: Map<string, string | undefined> }
+const REFLOG_LIMIT = 64
+const LOCAL_COMMIT = /^commit(?: \((?:initial|amend)\))?:/
+type Snapshot = { directory: string; head: string; files: Map<string, string | undefined>; initial: Set<string> }
 export type TurnSnapshot = Snapshot[]
 
 async function paths(directory: string, head: string) {
@@ -51,7 +53,7 @@ async function captureRoot(directory: string): Promise<Snapshot | undefined> {
     if (changed.size > MAX_CHANGED_FILES) return
     const files = new Map<string, string | undefined>()
     for (const path of changed.keys()) files.set(path, await workingFile(directory, path))
-    return { directory, head, files }
+    return { directory, head, files, initial: new Set(files.keys()) }
   } catch { /* Provider edit receipts still cover reported changes. */ }
 }
 
@@ -60,18 +62,43 @@ export async function captureTurnStart(roots: string[]) {
   if (snapshots.every(snapshot => snapshot !== undefined)) return snapshots
 }
 
+// Rebase the snapshot when HEAD moves by anything other than local commits (e.g. checkout, pull, rebase, reset).
+async function resolveBase(before: Snapshot) {
+  const currentHead = (await git(before.directory, ["rev-parse", "HEAD"])).trim()
+  if (currentHead === before.head) return currentHead
+  try {
+    // Guard against Git falling back to the branch reflog when HEAD's reflog is missing.
+    const reflog = (await git(before.directory, ["rev-parse", "--git-path", "logs/HEAD"])).trim()
+    await access(resolve(before.directory, reflog))
+    const entries = (await git(before.directory, ["log", "-g", "-n", String(REFLOG_LIMIT), "-z", "--format=%H%x00%gs", "HEAD"])).split("\0")
+    if (entries[0] !== currentHead) return currentHead
+    for (let i = 0; i + 1 < entries.length; i += 2) {
+      const hash = entries[i], subject = entries[i + 1]
+      if (hash === before.head) return before.head
+      if (!LOCAL_COMMIT.test(subject)) return hash
+    }
+  } catch { /* Fall back to current HEAD when the reflog is unavailable. */ }
+  return currentHead
+}
+
 async function changesSince(before: Snapshot, savePatch?: (patch: Buffer) => NonNullable<TurnFileChange["patch"]>) {
   const { directory } = before
   try {
-    const current = await paths(directory, before.head)
+    const expectedHead = before.head
+    const head = await resolveBase(before)
+    if (head !== expectedHead && before.head === expectedHead) {
+      before.head = head
+      for (const path of before.files.keys()) if (!before.initial.has(path)) before.files.delete(path)
+    }
+    const current = await paths(directory, head)
     const candidates = new Set([...current.keys(), ...before.files.keys()])
     if (candidates.size > MAX_CHANGED_FILES) return
     const files = new Map<string, TurnFileChange | undefined>()
     for (const path of candidates) {
       const oldText = before.files.has(path) ? before.files.get(path) : current.get(path) === "A" ? "" :
-        await git(directory, ["show", `${before.head}:./${path}`]).then(value => text(Buffer.from(value))).catch(() => undefined)
+        await git(directory, ["show", `${head}:./${path}`]).then(value => text(Buffer.from(value))).catch(() => undefined)
       // Cache the original HEAD text when a clean file first changes during the run.
-      before.files.set(path, oldText)
+      if (before.head === head) before.files.set(path, oldText)
       const newText = await workingFile(directory, path)
       if (oldText === undefined || newText === undefined) continue
       if (oldText === newText) { files.set(path, undefined); continue }
