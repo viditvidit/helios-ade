@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
+import { attachmentMimeTypes, validateChatAttachments } from "../src/shared/chatAttachments.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { projectVisible, type SavedThread, type WorkspaceProject } from "../src/shared/hub.ts"
 import type { PhoneCommand, PhoneReceipt } from "../src/shared/phone.ts"
 import { promptTitle } from "../src/shared/previewText.ts"
 import { chatPermissions, modelTurnSettings } from "../src/shared/runner.ts"
 import { activeRun, isAcpKind, turnPermission } from "../src/shared/runtime.ts"
+import { verifyPhoneAttachment } from "./phoneAttachments.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { ChatDeletionBusy, Conflict } from "./store.ts"
 import type { PhoneContext, PhoneProjection } from "./phoneInbox.ts"
@@ -13,7 +15,8 @@ import type { PhoneContext, PhoneProjection } from "./phoneInbox.ts"
 const key = z.string().regex(/^[\w-]{1,120}$/).refine(id => !Object.hasOwn(Object.prototype, id))
 const chat = { id: key, chatId: key }
 const time = z.number().int().nonnegative()
-const message = { prompt: z.string().max(100_000).refine(value => !!value.trim()), createdAt: time }
+const attachment = z.strictObject({ hash: z.string(), name: z.string(), size: z.number(), mimeType: z.enum(attachmentMimeTypes) })
+const message = { prompt: z.string().max(100_000), createdAt: time, attachments: z.array(attachment).optional() }
 const turnSettings = {
   modelId: z.string().min(1).max(200).optional(),
   mode: z.enum(["plan", "build"]).optional(),
@@ -23,7 +26,7 @@ const turnSettings = {
 }
 const schema = z.discriminatedUnion("kind", [
   z.strictObject({ ...chat, kind: z.literal("send"), ...message, ...turnSettings, computerId: key.optional() }),
-  z.strictObject({ ...chat, kind: z.literal("start"), ...message, projectId: key, computerId: key, ...turnSettings }),
+  z.strictObject({ ...chat, kind: z.literal("start"), ...message, parentId: key.optional(), projectId: key, computerId: key, ...turnSettings }),
   z.strictObject({ ...chat, kind: z.literal("stop"), runId: key }),
   z.strictObject({ ...chat, kind: z.literal("answer"), answer: z.strictObject({ id: z.string().min(1), decision: z.string().optional(),
     answers: z.record(z.string(), z.strictObject({ answers: z.array(z.string()) })).optional() }) }),
@@ -58,6 +61,10 @@ export class PhoneCommands {
     const parsed = schema.safeParse(input)
     if (!parsed.success) throw new Error("Invalid phone command")
     const command = parsed.data
+    if (command.kind === "start" || command.kind === "send") {
+      if (command.attachments !== undefined) validateChatAttachments(command.attachments)
+      if (!command.prompt.trim() && !command.attachments?.length) throw new Error("Enter a prompt or attach a file.")
+    }
     const { id } = command
     const { store } = this.context
     const hash = digest(command)
@@ -98,9 +105,13 @@ export class PhoneCommands {
   private async dispatch(command: PhoneCommand, id: string) {
     const { store, runtime, delegations, mark } = this.context
     const { chatId } = command
+    if (command.kind === "send" || command.kind === "start") {
+      for (const file of command.attachments ?? []) verifyPhoneAttachment(store, file)
+    }
     if (command.kind === "start") return this.start(command, id)
     const family = this.inbox.family(chatId)
     if (!family.has(chatId)) throw new Error("Chat unavailable")
+    if (["pin", "complete", "delete"].includes(command.kind) && !this.inbox.isRoot(chatId)) throw new Error("Manage the parent chat instead.")
     if (runtime.chatMoving(chatId)) throw new AdmissionBusyError("Wait for the chat move to finish.")
     switch (command.kind) {
       case "send": {
@@ -135,7 +146,7 @@ export class PhoneCommands {
 
         if (!busy) {
           await runtime.startInteractive({
-            id, threadId: chatId, prompt: command.prompt,
+            id, threadId: chatId, prompt: command.prompt, attachments: command.attachments,
             participantId: sameAccount && !moved ? last.participantId : undefined,
             computerId: targetComputer, modelId, mode, permission, reasoningEffort,
             serviceTier: sameAccount ? last.request.serviceTier : undefined,
@@ -147,7 +158,7 @@ export class PhoneCommands {
             computerId: targetComputer, projectFolder, modelId, mode, permission, agentMode, reasoningEffort,
             serviceTier: sameAccount ? last.request.serviceTier : undefined,
           } : undefined
-          runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt, settings })
+          runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt, attachments: command.attachments, settings })
         }
         return
       }
@@ -195,13 +206,18 @@ export class PhoneCommands {
 
   private async start(command: Extract<PhoneCommand, { kind: "start" }>, id: string) {
     const { store, runtime } = this.context
-    const { chatId, computerId, projectId, prompt } = command
+    const { chatId, computerId, projectId, prompt, parentId, attachments } = command
     if (!store.registeredProjectId(projectId)) throw new Error("Project unavailable")
     store.projectFolder(projectId, computerId)
     const models = runtime.catalogModels.length ? runtime.catalogModels : (await runtime.catalog()).models
     const project = store.snapshot(false, false).projects.find(p => p.id === projectId && projectVisible(p))
     if (!project) throw new Error("Project unavailable")
-    const projectFolder = store.projectFolder(projectId, computerId)
+    if (parentId && (!this.inbox.isRoot(parentId) || !project.sessions.some(chat => chat.id === parentId))) {
+      throw new Error("Choose a parent chat in this project.")
+    }
+    const parentRun = parentId ? runtime.recordedRuns(parentId).findLast(run => !run.assignmentId) : undefined
+    const projectFolder = store.projectFolder(projectId, computerId,
+      parentRun && (parentRun.hostId ?? "local") === computerId ? parentRun.request.projectFolder : undefined)
     if (computerId !== "local" && runtime.devices!.connection(computerId).status !== "connected") throw new AdmissionBusyError("Computer unavailable")
     const desktop = this.context.desktop()
     const preferred = desktop?.defaultModel
@@ -216,11 +232,11 @@ export class PhoneCommands {
     const agentMode = isAcpKind(model.providerKind) ? command.agentMode : undefined
     const turnModel = modelTurnSettings(model, { reasoningEffort: command.reasoningEffort })
     const settings = { modelId: model.id, mode, permission, ...(agentMode ? { agentMode } : {}), ...(turnModel.reasoningEffort ? { reasoningEffort: turnModel.reasoningEffort } : {}) }
-    const thread: SavedThread = { ...settings, id: chatId, title: promptTitle(prompt, undefined, "New session"), updatedAt: Date.now(), turns: [], files: [] }
+    const thread: SavedThread = { ...settings, id: chatId, parentThreadId: parentId, title: promptTitle(prompt, attachments?.[0]?.name, "New session"), updatedAt: Date.now(), turns: [], files: [] }
     this.editChats(chatId, { projectId, thread })
     try {
       await runtime.startInteractive({ ...settings, ...turnModel, id, threadId: chatId, directory: project.directory,
-        computerId, projectFolder, prompt, visualReplies: desktop?.visualReplies, worktree: project.defaultWorktree || undefined })
+        computerId, projectFolder, prompt, attachments, visualReplies: desktop?.visualReplies, worktree: parentId ? undefined : project.defaultWorktree || undefined })
     } catch (error) {
       if (!runtime.recordedRuns(chatId).length && !runtime.chatWorktree(chatId)) this.editChats(chatId)
       else if (error instanceof AdmissionBusyError) throw new Error(error.message)

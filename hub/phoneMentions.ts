@@ -46,7 +46,7 @@ export type MentionQuery = {
   folder?: string
 }
 
-async function runWorkspace<T>(deps: MentionDeps, root: ProjectFolder, request: Record<string, unknown>): Promise<T> {
+export async function runWorkspace<T>(deps: MentionDeps, root: ProjectFolder, request: Record<string, unknown>): Promise<T> {
   const payload = { ...request, directory: root.directory }
   if (root.hostId !== "local") {
     if (!deps.hosts) throw new Error("Remote host unavailable")

@@ -1,3 +1,4 @@
+import type { ChatAttachment } from "./chatAttachments.ts"
 import type { SavedTurn } from "./hub.ts"
 import type { RunDelta } from "./runDelta.ts"
 import type { ChatPermission, Mode } from "./runner.ts"
@@ -11,12 +12,17 @@ import type { SidebarRowLayout } from "./sidebarLayout.ts"
 //   GET  /mobile/v1/inbox                                -> PhoneInbox
 //   GET  /mobile/v1/chats/:id/turns?before=&limit=       -> PhoneTurnPage
 //   GET  /mobile/v1/chats/:id/changes                    -> PhoneChatChanges
+//   GET  /mobile/v1/chats/:id/files?path=                -> PhoneFolder
+//   GET  /mobile/v1/chats/:id/file?path=                 -> PhoneFile
+//   GET  /mobile/v1/chats/:id/scratchpads                -> PhoneScratchpad[]
+//   GET  /mobile/v1/chats/:id/scratchpads/:pad           -> { name, content }
+//   POST /mobile/v1/attachments?name=                    binary -> ChatAttachment
 //   GET  /mobile/v1/mentions?projectId=&q=...            -> PhoneMentionResult
 //   GET  /mobile/v1/artifacts/:hash                      -> binary artifact
 //   POST /mobile/v1/commands                             PhoneCommand -> PhoneReceipt
 //   WS   /mobile/v1/ws                                   PhoneClientMessage / PhoneServerMessage
 export const PHONE_PATH = "/mobile/v1"
-export const PHONE_PROTOCOL = 1
+export const PHONE_PROTOCOL = 2
 /** The hub sends something at least this often, so a phone can tell a quiet connection from a dead one. */
 export const PHONE_HEARTBEAT_MS = 20_000
 
@@ -52,9 +58,16 @@ export type PhoneProject = { id: string; name: string; computerIds: string[]; fo
 /** `working` means live work only. An open chat whose replies are all read is `idle`. */
 export type PhoneChatStatus = "attention" | "working" | "review" | "idle" | "completed"
 export type PhoneChatAgent = { providerKind: ProviderKind; agentId?: string; label: string }
-/** A top-level chat. Work in its side and delegated chats shows on this row. */
+export type PhoneFolder = { entries: { name: string; path: string; kind: "file" | "folder" }[]; truncated?: boolean }
+export type PhoneFile = { path: string; content: string; truncated?: boolean }
+export type PhoneScratchpad = { id: string; name: string; updatedAt: number }
+
+/** Side rows share the cursor with roots. Only roots appear in the inbox. A delegated chat's row comes with its own frames. */
 export type PhoneChat = {
   id: string; title: string; projectId: string; computerId: string
+  parentId?: string
+  /** Set on a chat another agent started. It keeps its computer and folder. */
+  delegated?: boolean
   /** Name of the folder the chat works in. */
   folder: string
   status: PhoneChatStatus
@@ -62,6 +75,10 @@ export type PhoneChat = {
   action?: string
   pinned: boolean
   updatedAt: number
+  /** Start of the current turn, set while the chat works or needs an answer. */
+  startedAt?: number
+  /** How the latest turn ended, when it did not finish normally. */
+  ended?: "failed" | "stopped"
   preview?: string
   branch?: string
   inWorktree?: boolean
@@ -99,25 +116,31 @@ export type PhoneChatChanges = {
   source: "turn" | "git"
   error?: string
 }
+/** The card for one delegated request. Opening it shows the child as a normal chat. */
 export type PhoneDelegation = {
   id: string
   parentRunId: string
   childChatId: string
+  /** The start of the request, on one line. */
   title: string
-  prompt?: string
   computerId: string
+  /** Set when the task runs on another computer than the turn that started it. */
+  elsewhere?: boolean
   folder: string
   branch?: string
-  worktree: boolean
   providerKind?: ProviderKind
   agentId?: string
   modelId?: string
+  reasoningEffort?: string
+  /** Named only when the task does not run in Auto. */
+  permission?: string
   state: RunState | "queued" | "preparing"
+  /** The child waits for an approval or an answer. */
+  asking?: boolean
   continuation?: "ready" | "held" | "sent" | "discarded" | "stopped"
-  needsAttention?: boolean
-  action?: string
-  result?: string
   error?: string
+  additions?: number
+  deletions?: number
   startedAt?: number
   finishedAt?: number
 }
@@ -151,7 +174,7 @@ export type PhoneServerMessage =
    * The open chat's live state. Frame 1 follows each `chat` message and carries the latest run whole, even when settled.
    * Later frames carry the runs that changed, as deltas readable with RunStream. Approvals and queued are always complete.
    */
-  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[]; delegations?: PhoneDelegation[] }
+  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[]; delegations?: PhoneDelegation[]; chat?: PhoneChat }
   | { type: "pong"; id: number }
   | { type: "heartbeat" }
 
@@ -171,9 +194,9 @@ export type PhoneTurnSettings = {
  */
 export type PhoneCommand = { id: string } & (
   /** Runs on the chat's saved route, or queues behind its current work. */
-  | ({ kind: "send"; chatId: string; prompt: string; createdAt: number } & PhoneTurnSettings)
+  | ({ kind: "send"; chatId: string; prompt: string; attachments?: ChatAttachment[]; createdAt: number } & PhoneTurnSettings)
   /** Creates the chat under the phone's `chatId` with the project's defaults (or selected settings), then sends the prompt. */
-  | ({ kind: "start"; chatId: string; projectId: string; computerId: string; prompt: string; createdAt: number } & Omit<PhoneTurnSettings, "computerId">)
+  | ({ kind: "start"; chatId: string; parentId?: string; projectId: string; computerId: string; prompt: string; attachments?: ChatAttachment[]; createdAt: number } & Omit<PhoneTurnSettings, "computerId">)
   | { kind: "stop"; chatId: string; runId: string }
   | { kind: "answer"; chatId: string; answer: ApprovalAnswer }
   | { kind: "pin"; chatId: string; pinned: boolean }

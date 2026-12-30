@@ -49,7 +49,7 @@ function splitDiffByFile(raw: string): Map<string, { patch: string; additions: n
   return result
 }
 
-export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: string): Promise<PhoneChatChanges> {
+export function phoneCheckout(store: Store, runtime: Runtime, chatId: string) {
   const projects = store.snapshot(false).projects.filter(projectVisible)
   let foundProject: (typeof projects)[number] | undefined
   let foundChat: (typeof projects)[number]["sessions"][number] | undefined
@@ -63,13 +63,18 @@ export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: s
   }
   if (!foundProject || !foundChat) throw new Error("Chat not found")
 
-  const tree = runtime.chatWorktree(chatId)
+  const tree = runtime.chatWorktree(chatId) ?? runtime.delegatedWorkspace(chatId)
   const last = foundChat.summary?.lastTurn
   const run = last ? runtime.recordedRun(last.id) : undefined
   const computerId = tree?.computerId ?? (run ? run.hostId ?? "local" : foundChat.importInfo?.sourceHost ?? foundProject.hostId)
   const directory = tree?.directory ?? run?.executionDirectory ?? run?.request.directory ?? foundChat.importInfo?.sourceDirectory ?? foundProject.directory
+  return { computerId, directory, tree, run, projectId: foundProject.id }
+}
+
+export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: string): Promise<PhoneChatChanges> {
+  const { computerId, directory, tree, run } = phoneCheckout(store, runtime, chatId)
   const folder = basename(directory)
-  let branch = tree?.branch ?? run?.branch
+  let branch = (tree && "branch" in tree ? tree.branch : undefined) ?? run?.branch
   const inWorktree = Boolean(tree)
 
   if (computerId === "local" && directory) {

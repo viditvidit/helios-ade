@@ -8,7 +8,7 @@ import { projectVisible, type SavedProject, type SavedThread } from "../src/shar
 import type { PhoneChat, PhoneChatAgent, PhoneComputer, PhoneCursor, PhoneInbox, PhoneModel, PhoneServerMessage } from "../src/shared/phone.ts"
 import type { PhoneDesktop } from "../src/shared/phoneSettings.ts"
 import { previewText } from "../src/shared/previewText.ts"
-import { activeRun, participantLabel } from "../src/shared/runtime.ts"
+import { activeRun, participantLabel, type QueuedRun } from "../src/shared/runtime.ts"
 import type { Delegations } from "./delegations.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -81,14 +81,43 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
     if (group) group.push(task)
     else tasksByParent.set(task.parentThreadId, [task])
   }
-  const { rows, nextDeadline } = groupActivity<SavedThread, SavedProject>(saved, archived, running, approvals, plans,
+  // Keep the shared Activity rollup for roots. For side rows, detach only the
+  // side from its parent so the same rules include its own delegated work.
+  // Delegated chats are detached the same way, so each opens like any other chat.
+  const parents = new Map<string, string>()
+  const taskByChild = new Map(tasks.map(task => [task.child.id, task]))
+  const detached = saved.flatMap(project => project.sessions.flatMap(chat => {
+    const parent = taskByChild.get(chat.id)?.parentThreadId ?? chat.parentThreadId
+    if (!parent || archived.has(parent) || archived.has(chat.id) || (!children.has(chat.id) && !families.get(parent)?.has(chat.id))) return []
+    parents.set(chat.id, parent)
+    const sessions: SavedThread[] = [{ ...chat, parentThreadId: undefined }]
+    const members = new Set([chat.id])
+    for (const id of members) {
+      for (const task of tasksByParent.get(id) ?? []) {
+        const child = chatById.get(task.child.id)
+        if (!child || members.has(child.id)) continue
+        members.add(child.id)
+        sessions.push(child)
+      }
+    }
+    return [{ project: { ...project, sessions }, members }]
+  }))
+  for (const { project, members } of detached) families.set(project.sessions[0].id, members)
+  const { rows, nextDeadline } = groupActivity<SavedThread, SavedProject>([...saved, ...detached.map(item => item.project)], archived, running, approvals, plans,
     tasks, view.queued ?? [], state, completed, chat => temporary.has(chat.id) ? "Temporary" : pinned.has(chat.id) ? "Pinned" : undefined, Date.now(),
     sessions => sessions, chat => chat.summary!, id => !!id && paused.has(id), false)
-  const chats = rows.map(({ project, chat, status, action, active, updatedAt }): PhoneChat => {
+  // Activity leaves out a chat without a turn, such as a task still waiting to start.
+  const listed = new Set(rows.map(row => row.chat.id))
+  for (const { project } of detached) {
+    const [chat] = project.sessions, task = taskByChild.get(chat.id)
+    if (task && !listed.has(chat.id)) rows.push({ project, chat, source: chat, status: "Working", needsInput: false, canComplete: false, stopped: false,
+      active: delegationWait(task) === "waiting", updatedAt: chat.updatedAt ?? 0 })
+  }
+  const all = rows.map(({ project, chat, status, action, active, updatedAt }): PhoneChat => {
     const tree = trees.get(chat.id)
     const last = chat.summary?.lastTurn
     const run = last && runtime.recordedRun(last.id)
-    const computerId = tree?.computerId ?? (run ? run.hostId ?? "local" : chat.importInfo?.sourceHost ?? project.hostId)
+    const computerId = tree?.computerId ?? (run ? run.hostId ?? "local" : taskByChild.get(chat.id)?.computerId ?? chat.importInfo?.sourceHost ?? project.hostId)
     const modelId = run?.request.modelId ?? last?.modelId ?? chat.modelId
     const catalog = modelId ? modelById.get(modelId) : undefined
     const providerKind = run?.turn.providerKind ?? last?.providerKind ?? catalog?.providerKind ?? (modelId || last ? "codex" : undefined)
@@ -123,10 +152,11 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
       agents.push({ providerKind: memberProvider, ...(memberAgentId ? { agentId: memberAgentId } : {}), label: participantLabel(memberLast?.participantName, memberProvider) })
     }
     const pullRequests = chat.summary?.pullRequests?.length ? chat.summary.pullRequests.slice(0, 6) : undefined
-    return { id: chat.id, title: (!chat.titleRenamed && last?.nativeTitle) || chat.title, projectId: project.id, computerId, pinned: pinned.has(chat.id), updatedAt,
+    return { id: chat.id, parentId: parents.get(chat.id), ...(children.has(chat.id) ? { delegated: true } : {}), title: (!chat.titleRenamed && last?.nativeTitle) || chat.title, projectId: project.id, computerId, pinned: pinned.has(chat.id), updatedAt,
       folder: basename(tree?.directory ?? run?.executionDirectory ?? run?.request.directory ?? chat.importInfo?.sourceDirectory ?? project.directory),
       status: status === "Needs Attention" ? "attention" : status === "Completed" ? "completed" : active ? "working" : status === "Review" ? "review" : "idle",
       ...(status === "Needs Attention" ? { action } : {}),
+      ...(active || status === "Needs Attention" ? last?.startedAt ? { startedAt: last.startedAt } : {} : last?.stopped ? { ended: "stopped" } : last?.error ? { ended: "failed" } : {}),
       ...(preview ? { preview } : {}), ...(branch ? { branch } : {}), ...(tree ? { inWorktree: true } : {}),
       ...(worktrees > 0 ? { worktrees } : {}), ...(agents.length ? { agents } : {}), ...(pullRequests ? { pullRequests } : {}),
       ...(modelId ? { modelId } : {}), ...(mode ? { mode } : {}), ...(permission ? { permission } : {}),
@@ -139,7 +169,20 @@ function projectInbox({ store, runtime, delegations, preferences, desktop }: Pho
     const device = devices.find(item => item.hostId === host.id)
     computers.push({ id: host.id, name: host.name, kind: device?.kind === "laptop" ? "laptop" : "server", available: device?.status === "connected" })
   }
-  return { computers, projects, chats, models, defaultModel: context?.defaultModel, sidebarLayout: context?.sidebarLayout, families, nextDeadline }
+  const delegated = new Map<string, { chat: PhoneChat; queued: QueuedRun[] }>()
+  const chats = all.filter(chat => {
+    if (chat.delegated) delegated.set(chat.id, { chat, queued: [] })
+    return !chat.delegated
+  })
+  // A latest request without a run has no turn to show, so it sits below the transcript like a queued message.
+  for (const task of taskByChild.values()) {
+    const { id, child, prompt, state, waitReason, error, result, compare } = task
+    const waiting = state === "queued" || state === "preparing"
+    if (compare || !prompt || (!waiting && state !== "failed" && state !== "interrupted") || runtime.recordedRun(id)) continue
+    delegated.get(child.id)?.queued.push({ id, threadId: child.id, prompt, state: waiting ? "waiting" : "held",
+      reason: waiting ? waitReason ?? (state === "preparing" ? "Preparing the worktree" : "Waiting to start") : error ?? result })
+  }
+  return { delegated, computers, projects, chats, models, defaultModel: context?.defaultModel, sidebarLayout: context?.sidebarLayout, families, nextDeadline }
 }
 
 // Each live row needs just its last change sequence. Bound deletion history and reset stale cursors.
@@ -186,6 +229,16 @@ export class PhoneProjection {
     }
     const { computers, projects, chats, models, defaultModel, sidebarLayout } = this.latest!
     return { cursor: { stream: this.stream, sequence: this.sequence }, computers, projects, chats, models, ...(defaultModel ? { defaultModel } : {}), ...(sidebarLayout ? { sidebarLayout } : {}) }
+  }
+
+  isRoot(chatId: string) {
+    return this.read().chats.some(chat => chat.id === chatId && !chat.parentId)
+  }
+
+  /** A delegated chat's row and unstarted requests. They stay out of the inbox, which would grow with every task. */
+  delegated(chatId: string) {
+    this.read()
+    return this.latest!.delegated.get(chatId)
   }
 
   family(chatId: string) {

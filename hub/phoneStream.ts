@@ -1,4 +1,5 @@
 import { basename } from "node:path"
+import { delegatedPermissionLabel, delegationWait } from "../src/shared/delegation.ts"
 import { PHONE_HEARTBEAT_MS, PHONE_PROTOCOL, type PhoneClientMessage, type PhoneCursor, type PhoneDelegation, type PhoneServerMessage } from "../src/shared/phone.ts"
 import { hubName, PhoneProjection, type PhoneContext } from "./phoneInbox.ts"
 import { RunDeltas, wireRuntime } from "./runtimeWire.ts"
@@ -94,47 +95,49 @@ export class PhoneStream {
     const view = runtime.view(follow.after, id)
     const runs = family.has(id) ? view.runs.filter(run => !run.assignmentId) : []
     const approvals = view.approvals.filter(item => family.has(item.threadId))
-    const queued = view.queued?.filter(item => family.has(item.threadId)) ?? []
-    const approvalByThread = new Map(approvals.map(item => [item.threadId, item]))
+    const own = this.inbox.delegated(id)
+    const queued = [...own?.queued ?? [], ...view.queued?.filter(item => family.has(item.threadId)) ?? []]
+    const asking = new Set(approvals.map(item => item.threadId))
     const modelById = new Map(runtime.catalogModels.map(item => [item.id, item]))
     const delegations: PhoneDelegation[] = family.has(id)
       ? delegationStore.list(id).filter(task => !task.compare).map(task => {
-          const approval = approvalByThread.get(task.child.id)
-          const modelId = task.child.modelId
+          const run = runtime.recordedRun(task.id)
+          const parentRun = runtime.recordedRun(task.parentRunId)
+          const modelId = run?.request.modelId ?? task.child.modelId
           const catalog = modelId ? modelById.get(modelId) : undefined
-          const last = task.child.summary?.lastTurn
-          const startedAt = last?.startedAt ?? task.child.updatedAt
-          const needsAttention = Boolean(approval || task.state === "uncertain" || task.continuation === "held")
-          const action = approval ? "Needs approval" : task.state === "uncertain" ? "Needs review" : task.continuation === "held" ? "Result held" : undefined
+          const files = run?.turn.fileChanges ?? []
           return {
             id: task.id,
             parentRunId: task.parentRunId,
             childChatId: task.child.id,
-            title: task.child.title,
-            ...(task.prompt ? { prompt: task.prompt } : {}),
+            title: (task.prompt ?? task.child.title).slice(0, 400).replace(/\s+/g, " ").trim().slice(0, 200),
             computerId: task.computerId,
+            ...(!parentRun || (parentRun.hostId ?? "local") !== task.computerId ? { elsewhere: true } : {}),
             folder: basename(task.projectFolder ?? task.directory),
-            ...(task.base ? { branch: task.base } : {}),
-            worktree: task.worktree,
-            ...(catalog?.providerKind ?? last?.providerKind ? { providerKind: catalog?.providerKind ?? last?.providerKind } : {}),
-            ...(catalog?.agentId ?? catalog?.provider ? { agentId: catalog?.agentId ?? catalog?.provider } : {}),
-            ...(modelId ? { modelId } : {}),
+            branch: run?.branch,
+            providerKind: run?.turn.providerKind ?? catalog?.providerKind,
+            agentId: catalog?.agentId ?? catalog?.provider,
+            modelId,
+            reasoningEffort: run?.request.reasoningEffort ?? task.child.reasoningEffort,
+            permission: delegatedPermissionLabel(task.child),
             state: task.state,
-            ...(task.continuation ? { continuation: task.continuation } : {}),
-            ...(needsAttention ? { needsAttention: true } : {}),
-            ...(action ? { action } : {}),
-            ...(task.result ? { result: task.result } : {}),
-            ...(task.error ? { error: task.error } : {}),
-            ...(startedAt ? { startedAt } : {}),
-            ...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
+            ...(asking.has(task.child.id) && delegationWait(task) === "waiting" ? { asking: true } : {}),
+            continuation: task.continuation,
+            error: task.error,
+            ...(files.length ? {
+              additions: files.reduce((sum, file) => sum + (file.additions ?? 0), 0),
+              deletions: files.reduce((sum, file) => sum + (file.deletions ?? 0), 0),
+            } : {}),
+            startedAt: task.child.updatedAt,
+            finishedAt: task.finishedAt,
           }
         })
       : []
-    const rest = JSON.stringify([approvals, queued, delegations])
+    const rest = JSON.stringify([approvals, queued, delegations, own?.chat])
     if (!runs.length && follow.rest === rest) return
     follow.rest = rest
     for (const run of runs) follow.after = Math.max(follow.after, run.sequence)
     const live = wireRuntime({ runs: deltas.frame ? runs : runs.slice(-1), approvals }, () => [], "live")
-    send(peer, { type: "chat", chatId: id, frame: ++deltas.frame, runs: live.runs.map(run => deltas.encode(run)), approvals, queued, delegations })
+    send(peer, { type: "chat", chatId: id, frame: ++deltas.frame, runs: live.runs.map(run => deltas.encode(run)), approvals, queued, delegations, chat: own?.chat })
   }
 }

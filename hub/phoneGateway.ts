@@ -6,10 +6,13 @@ import { networkInterfaces, tmpdir } from "node:os"
 import type { Socket } from "node:net"
 import { basename, isAbsolute, resolve } from "node:path"
 import { pipeline } from "node:stream/promises"
+import { attachmentBytes, textAttachmentBytes } from "../src/shared/chatAttachments.ts"
 import { rasterMimeType } from "../src/shared/chatImages.ts"
 import { containsDirectory } from "../src/shared/projectReference.ts"
 import { phoneNetwork, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
+import { savePhoneAttachment } from "./phoneAttachments.ts"
+import { phoneWorkbench } from "./phoneWorkbench.ts"
 import { phoneChatChanges } from "./phoneChanges.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
@@ -34,14 +37,19 @@ function reply(response: ServerResponse, status: number, value: unknown) {
   response.end(json)
 }
 
-async function body(request: IncomingMessage, limit: number) {
+async function readBytes(request: IncomingMessage, limit: number) {
   const chunks: Buffer[] = []
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     limit -= chunk.length
     if (limit < 0) throw new Error("Request too large")
     chunks.push(chunk)
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString()) }
+  return Buffer.concat(chunks)
+}
+
+async function body(request: IncomingMessage, limit: number) {
+  const bytes = await readBytes(request, limit)
+  try { return JSON.parse(bytes.toString()) }
   catch { throw new Error("Invalid JSON") }
 }
 
@@ -194,7 +202,8 @@ export class PhoneGateway {
     if (!offer || offer.expiresAt <= Date.now()) return reply(response, 400, { error: "Show a new code on your computer." })
     if (offer.attempts <= 0) return reply(response, 429, { error: "Too many attempts. Show a new code on your computer." })
     offer.attempts--
-    if (input?.protocol !== PHONE_PROTOCOL || (input.code !== offer.code && input.code !== offer.manualCode) || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100) {
+    if (input?.protocol !== PHONE_PROTOCOL) return reply(response, 426, { error: "Update Helios on your phone and computer to matching versions." })
+    if ((input.code !== offer.code && input.code !== offer.manualCode) || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100) {
       return reply(response, 400, { error: "Check the pairing code or show a new one on your computer." })
     }
     const credential: PhoneCredential = { hubId: this.store.hubId, hubName, phoneId: randomUUID(), token: randomBytes(32).toString("base64url") }
@@ -217,6 +226,12 @@ export class PhoneGateway {
       const command = await body(request, 1_048_576)
       if (this.authenticate(token) !== phone) return unauthorized()
       return reply(response, 200, await this.commands.run(phone, command))
+    }
+    if (request.method === "POST" && path === PHONE_PATH + "/attachments") {
+      const mimeType = request.headers["content-type"]?.split(";")[0]
+      const bytes = await readBytes(request, mimeType === "text/plain" ? textAttachmentBytes : attachmentBytes)
+      if (this.authenticate(token) !== phone) return unauthorized()
+      return reply(response, 200, savePhoneAttachment(this.store, bytes, url.searchParams.get("name") ?? "", mimeType))
     }
     if (request.method !== "GET") return missing()
     if (path === PHONE_PATH + "/inbox") {
@@ -251,6 +266,12 @@ export class PhoneGateway {
       response.writeHead(200, { "Content-Type": contentType, "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable", Connection: "close" })
       await pipeline(createReadStream(file), response).catch(() => response.destroy())
       return
+    }
+    const workbench = /^\/mobile\/v1\/chats\/([\w-]+)\/(files|file|scratchpads)(?:\/([\w-]+))?$/.exec(path)
+    if (workbench) {
+      const [, chatId, kind, padId] = workbench
+      if (!this.stream.inbox.hasThread(chatId) || (padId && kind !== "scratchpads")) return missing()
+      return reply(response, 200, await phoneWorkbench(this.mentions, chatId, kind, url.searchParams.get("path") ?? "", padId))
     }
     const imageId = /^\/mobile\/v1\/chats\/([\w-]+)\/image$/.exec(path)?.[1]
     if (imageId) {
@@ -298,7 +319,7 @@ export class PhoneGateway {
     }
 
     const forbidden = (file: string) =>
-      file.split("/").some(part => /^(?:\.git|\.ssh|\.env(?:\..*)?)$/i.test(part))
+      file.split("/").some(part => /^(?:\.git$|\.ssh$|\.env)/i.test(part))
 
     const tryLocal = async (candidate: string, allowedRoot: string): Promise<string | undefined> => {
       if (forbidden(candidate)) return undefined
@@ -350,7 +371,7 @@ export class PhoneGateway {
           target = cleaned.slice(prefix.length)
         }
         try {
-          const raw = await hosts.at(root, { directory: root.directory, command: "chat_image", path: target }) as number[]
+          const raw = await hosts.at(root, { directory: root.directory, command: "chat_image", path: target, phone: true }) as number[]
           const bytes = Buffer.from(raw)
           const contentType = rasterMimeType(bytes)
           if (!contentType) continue
