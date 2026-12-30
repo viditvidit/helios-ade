@@ -5,16 +5,20 @@ import { groupActivity, rootChat, type ChatPreferences } from "../src/shared/cha
 import { delegationWait } from "../src/shared/delegation.ts"
 import { projectVisible, type SavedProject, type SavedThread } from "../src/shared/hub.ts"
 import type { PhoneChat, PhoneComputer, PhoneCursor, PhoneInbox, PhoneServerMessage } from "../src/shared/phone.ts"
+import type { PhoneDesktop } from "../src/shared/phoneSettings.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { Delegations } from "./delegations.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 
-export type PhoneContext = { store: Store; runtime: Runtime; delegations: Delegations; preferences: () => ChatPreferences }
+export type PhoneContext = { store: Store; runtime: Runtime; delegations: Delegations; preferences: () => ChatPreferences; desktop: () => PhoneDesktop | undefined }
 export const hubName = hostname()
 const startedAt = Date.now()
 
-function projectInbox({ store, runtime, delegations, preferences }: PhoneContext) {
+function projectInbox({ store, runtime, delegations, preferences, desktop }: PhoneContext) {
+  const context = desktop()
+  const archived = new Set(context?.archivedChats)
+  const temporary = new Set(context?.temporary)
   const saved = store.snapshot(false).projects.filter(projectVisible)
   const tasks = delegations.list()
   const children = new Set(tasks.map(task => task.child.id))
@@ -51,8 +55,8 @@ function projectInbox({ store, runtime, delegations, preferences }: PhoneContext
     return { id: project.id, name: project.name || basename(project.directory),
       computerIds: [...new Set(store.projectRoots(project.id).map(folder => folder.hostId))] }
   })
-  const { rows, nextDeadline } = groupActivity<SavedThread, SavedProject>(saved, new Set(), running, approvals, plans,
-    tasks, view.queued ?? [], state, completed, chat => pinned.has(chat.id) ? "Pinned" : undefined, Date.now(),
+  const { rows, nextDeadline } = groupActivity<SavedThread, SavedProject>(saved, archived, running, approvals, plans,
+    tasks, view.queued ?? [], state, completed, chat => temporary.has(chat.id) ? "Temporary" : pinned.has(chat.id) ? "Pinned" : undefined, Date.now(),
     sessions => sessions, chat => chat.summary!, id => !!id && paused.has(id), false)
   const chats = rows.map(({ project, chat, status, action, active, updatedAt }): PhoneChat => {
     const tree = trees.get(chat.id)

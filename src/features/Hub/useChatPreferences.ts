@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { usePublishNotices } from "@/shared/ChatNotices"
 import type { ChatPreferenceChange, ChatPreferences } from "@/shared/chatActivity"
 import { usePreference, useReadPreferences } from "@/shared/PreferencesProvider"
+import type { PhoneDesktop } from "@/shared/phoneSettings"
 import type { HubClient } from "./client"
 
 function changes(next: ChatPreferences, prior?: ChatPreferences) {
@@ -27,6 +28,11 @@ export function useChatPreferences(client?: HubClient) {
   const pins = usePreference(state => state.preferences.pinnedChats)
   const lifecycle = usePreference(state => state.preferences.chatLifecycle)
   const replies = usePreference(state => state.preferences.readReplies)
+  const archived = usePreference(state => state.preferences.archivedChats)
+  const temporary = usePreference(state => state.preferences.expiresAt)
+  const mode = usePreference(state => state.preferences.defaultMode)
+  const model = usePreference(state => state.preferences.defaultModel)
+  const visual = usePreference(state => state.preferences.visualReplies)
   const sync = useRef<() => void>(undefined)
   const [error, setError] = useState("")
   usePublishNotices("chat-preferences", error ? [{ id: "chat-preferences", tone: "warning", text: error,
@@ -36,23 +42,24 @@ export function useChatPreferences(client?: HubClient) {
     if (!client) return
     let local: ChatPreferences = read()
     const seed = { seed: true, reviewStartedAt: local.reviewStartedAt, changes: changes(local) }
+    let desktop: PhoneDesktop | undefined
     let initial = true
     let busy = false
-    let refresh = false
     let closed = false
     const pending: ChatPreferenceChange[] = []
     async function flush() {
       if (busy || closed) return
       busy = true
       try {
-        while (!closed && (initial || pending.length || refresh)) {
+        while (!closed && (initial || pending.length || desktop)) {
           const count = initial ? 0 : pending.length
-          refresh = false
-          const body = initial ? seed : count ? { changes: pending.slice() } : undefined
+          const context = desktop
+          const body = initial ? { ...seed, desktop } : { changes: pending.slice(), desktop }
           const saved = await client!.api<ChatPreferences>("/chat-preferences", body)
+          if (desktop === context) desktop = undefined
           initial = false
           pending.splice(0, count)
-          if (closed || pending.length || refresh) continue
+          if (closed || pending.length || desktop) continue
           setError("")
           // Keep an edit made while the request was in flight. Its patch goes out on the next render.
           const current = read()
@@ -72,10 +79,15 @@ export function useChatPreferences(client?: HubClient) {
       local = next
       void flush()
     }
-    client.preferencesChanged = () => { refresh = true; void flush() }
-    void flush()
+    const sendContext = () => {
+      const { archivedChats, expiresAt, defaultMode, defaultModel, visualReplies } = read()
+      desktop = { archivedChats, temporary: Object.keys(expiresAt), defaultMode, defaultModel, visualReplies }
+      void flush()
+    }
+    client.preferencesChanged = sendContext
     return () => { closed = true; client.preferencesChanged = undefined; sync.current = undefined }
   }, [client, read, update])
 
+  useEffect(() => { client?.preferencesChanged?.() }, [client, archived, temporary, mode, model, visual])
   useEffect(() => { sync.current?.() }, [pins, replies, lifecycle])
 }

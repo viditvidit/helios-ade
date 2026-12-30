@@ -15,3 +15,12 @@ export type PhoneWorkspace = {
   added: { projectId: string; chat: import("./hub.ts").SavedThread }[]
   removed: string[]
 }
+
+/** Desktop-owned inputs for Activity and inherited project defaults, never returned to phones. */
+export type PhoneDesktop = {
+  archivedChats: string[]
+  temporary: string[]
+  defaultMode: import("./runner.ts").Mode
+  defaultModel?: string
+  visualReplies: import("./runtime.ts").VisualReplies
+}

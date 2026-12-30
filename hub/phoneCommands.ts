@@ -5,7 +5,7 @@ import { projectVisible, type SavedThread, type WorkspaceProject } from "../src/
 import type { PhoneCommand, PhoneReceipt } from "../src/shared/phone.ts"
 import { promptTitle } from "../src/shared/previewText.ts"
 import { modelTurnSettings } from "../src/shared/runner.ts"
-import { activeRun, turnPermission } from "../src/shared/runtime.ts"
+import { activeRun, isAcpKind, turnPermission } from "../src/shared/runtime.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { ChatDeletionBusy, Conflict } from "./store.ts"
 import type { PhoneContext, PhoneProjection } from "./phoneInbox.ts"
@@ -149,23 +149,28 @@ export class PhoneCommands {
   private async start(command: Extract<PhoneCommand, { kind: "start" }>, id: string) {
     const { store, runtime } = this.context
     const { chatId, computerId, projectId, prompt } = command
+    if (!store.registeredProjectId(projectId)) throw new Error("Project unavailable")
+    store.projectFolder(projectId, computerId)
     const models = runtime.catalogModels.length ? runtime.catalogModels : (await runtime.catalog()).models
     const project = store.snapshot(false, false).projects.find(p => p.id === projectId && projectVisible(p))
     if (!project) throw new Error("Project unavailable")
     const projectFolder = store.projectFolder(projectId, computerId)
     if (computerId !== "local" && runtime.devices!.connection(computerId).status !== "connected") throw new AdmissionBusyError("Computer unavailable")
-    const selected = project.agentDefaults?.[computerId]
+    const desktop = this.context.desktop()
+    const preferred = desktop?.defaultModel
+    const selected = project.agentDefaults?.[computerId] ?? (preferred && models.some(model =>
+      model.id === preferred && modelRunsOn(model.id, computerId)) ? preferred : undefined)
     const model = models.find(model => modelRunsOn(model.id, computerId) && (!selected || model.id === selected))
     if (!model) throw new Error("Choose an available default model for this computer in Project settings.")
     if (store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(chatId) || runtime.recordedRuns(chatId).length ||
         runtime.chatWorktree(chatId) || store.retainChild(chatId) || /^delegate-/.test(chatId)) throw new Error("Chat ID already used")
-    const mode = project.defaultMode ?? (model.capabilities?.readOnlyPlan ? "plan" : "build")
+    const mode = isAcpKind(model.providerKind) ? "build" : project.defaultMode ?? desktop?.defaultMode ?? "plan"
     const settings = { modelId: model.id, mode, permission: mode === "build" ? turnPermission(model) : undefined }
     const thread: SavedThread = { ...settings, id: chatId, title: promptTitle(prompt, undefined, "New session"), updatedAt: Date.now(), turns: [], files: [] }
     this.editChats(chatId, { projectId, thread })
     try {
       await runtime.startInteractive({ ...settings, ...modelTurnSettings(model, {}), id, threadId: chatId, directory: project.directory,
-        computerId, projectFolder, prompt, worktree: project.defaultWorktree || undefined })
+        computerId, projectFolder, prompt, visualReplies: desktop?.visualReplies, worktree: project.defaultWorktree || undefined })
     } catch (error) {
       if (!runtime.recordedRuns(chatId).length && !runtime.chatWorktree(chatId)) this.editChats(chatId)
       else if (error instanceof AdmissionBusyError) throw new Error(error.message)

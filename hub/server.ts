@@ -159,7 +159,7 @@ const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new ChatPreferenceStore(store, () => { phones?.stream.notify(); push.desktopChanged("preferences") })
 const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations,
-  preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
+  desktop: () => chatPreferences.context, preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = streaming => { push.notify(); phones?.stream.notify(streaming) }
 store.onSaved = phoneRevision => {
@@ -413,6 +413,7 @@ const server = createServer(async (request, response) => {
           case "/chat-preferences":
             if (!chatPreferences) throw new Error("Chat preferences require the coordinating hub.")
             result = chatPreferences.desktop(input)
+            if (input.desktop) phones?.stream.notify()
             break
           case "/project/folder": {
             if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { ChatPreferences, ChatPreferenceChange } from "../src/shared/chatActivity.ts"
+import type { PhoneDesktop } from "../src/shared/phoneSettings.ts"
 import type { MarkCommand } from "./phoneCommands.ts"
 import type { Store } from "./store.ts"
 
@@ -7,12 +8,15 @@ const time = z.number().int().nonnegative()
 const lifecycle = z.object({ state: z.enum(["completed", "reopened"]), at: time, manual: z.boolean().optional(),
   mergedHead: z.string().optional(), branchHead: z.string().optional() })
 const change = z.object({ id: z.string().min(1), pinned: z.boolean().optional(), readAt: time.optional(), lifecycle: lifecycle.nullable().optional() })
-const request = z.object({ seed: z.boolean().optional(), reviewStartedAt: time.optional(), changes: z.array(change) })
+const desktop = z.object({ archivedChats: z.array(z.string()), temporary: z.array(z.string()), defaultMode: z.enum(["plan", "build"]),
+  defaultModel: z.string().optional(), visualReplies: z.enum(["off", "auto", "prefer"]) })
+const request = z.object({ desktop: desktop.optional(), seed: z.boolean().optional(), reviewStartedAt: time.optional(), changes: z.array(change) })
 
 export class ChatPreferenceStore {
   private store: Store
   private changed: () => void
   private cached?: ChatPreferences
+  context?: PhoneDesktop
 
   constructor(store: Store, changed: () => void) {
     this.store = store
@@ -34,9 +38,10 @@ export class ChatPreferenceStore {
   }
 
   desktop(input: unknown) {
-    const { changes, seed, reviewStartedAt } = request.parse(input)
+    const { desktop, changes, seed, reviewStartedAt } = request.parse(input)
     if (seed && reviewStartedAt === undefined) throw new Error("Missing read baseline")
-    this.write(changes, seed ? reviewStartedAt : undefined)
+    if (desktop) this.context = desktop
+    if (seed || changes.length) this.write(changes, seed ? reviewStartedAt : undefined)
     return this.read()
   }
 
