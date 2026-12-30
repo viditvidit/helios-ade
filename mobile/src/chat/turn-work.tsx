@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import type { ToolAction, ToolPart, TranscriptPart } from "@helios/shared/runner"
-import { useEffect, useState } from "react"
+import { memo, useEffect, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
@@ -115,15 +115,18 @@ function truncateOutput(output: string): string {
 }
 
 type TurnWorkProps = {
+  turnId: string
   work: TranscriptPart[]
   elapsedMs?: number
   live: boolean
   waitingForApproval?: boolean
 }
 
-export function TurnWork({ work, elapsedMs, live, waitingForApproval }: TurnWorkProps) {
+export const TurnWork = memo(function TurnWork({ turnId, work, elapsedMs, live, waitingForApproval }: TurnWorkProps) {
   const theme = useTheme()
-  const [expanded, setExpanded] = useState(false)
+  // Tie expansion to turnId so FlashList cell recycling never leaks open steps to another turn.
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const expanded = expandedId === turnId
   if (!work.length) return null
 
   const summary = live
@@ -142,7 +145,7 @@ export function TurnWork({ work, elapsedMs, live, waitingForApproval }: TurnWork
         accessibilityLabel={a11yLabel}
         accessibilityState={{ expanded }}
         accessibilityHint={expanded ? "Collapses work steps" : "Expands work steps"}
-        onPress={() => setExpanded(value => !value)}
+        onPress={() => setExpandedId(current => current === turnId ? null : turnId)}
         style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
       >
         {live && !waitingForApproval && (
@@ -209,7 +212,7 @@ export function TurnWork({ work, elapsedMs, live, waitingForApproval }: TurnWork
       )}
     </View>
   )
-}
+})
 
 const styles = StyleSheet.create({
   container: { gap: 4 },

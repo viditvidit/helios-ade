@@ -1,29 +1,43 @@
 import { AlertCircleIcon, CancelCircleIcon, File01Icon } from "@hugeicons/core-free-icons"
 import type { TurnFileChange } from "@helios/shared/runner"
-import { participantDisplayLabel, type ApprovalAnswer } from "@helios/shared/runtime"
+import { participantDisplayLabel, type Approval, type ApprovalAnswer } from "@helios/shared/runtime"
+import { FlashList, type FlashListRef, type ListRenderItemInfo } from "@shopify/flash-list"
 import { useHeaderHeight } from "expo-router/react-navigation"
-import { type ComponentRef, useEffect, useMemo, useRef } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef } from "react"
 import {
   ActivityIndicator,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import type { ChatDetail, ChatTurn } from "@/hub"
+import type { ChatDetail, ChatTurn, OutboxMessage, QueuedMessage } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { Markdown, monoFont } from "./markdown"
+import { useReducedMotion } from "@/ui/use-reduced-motion"
+import { ApprovalCard } from "./approval-card"
+import { Markdown } from "./markdown"
 import { formatDuration, splitTurnParts, TurnWork, useElapsedMs } from "./turn-work"
 
-export type TranscriptProps = { detail: ChatDetail; onAnswer: (answer: ApprovalAnswer) => void }
+export type TranscriptProps = {
+  detail: ChatDetail
+  live: boolean
+  onAnswer: (answer: ApprovalAnswer) => Promise<void>
+  onLoadEarlier: () => void
+  onRetryOutbox: (messageId: string) => void
+  onEditOutbox: (messageId: string) => void
+}
+
+type TranscriptItem =
+  | { kind: "turn"; id: string; turn: ChatTurn; waitingForApproval: boolean }
+  | { kind: "approval"; id: string; approval: Approval }
+  | { kind: "queued"; id: string; message: QueuedMessage }
+  | { kind: "outbox"; id: string; message: OutboxMessage }
 
 const bottomFollowThreshold = 48
-const declinePattern = /\b(decline|deny|reject|cancel)\b/i
 
 function fileParts(path: string) {
   const segments = path.split(/[/\\]/).filter(Boolean)
@@ -32,7 +46,7 @@ function fileParts(path: string) {
   return { name, dir }
 }
 
-function ChangedFilesCard({ files }: { files: TurnFileChange[] }) {
+const ChangedFilesCard = memo(function ChangedFilesCard({ files }: { files: TurnFileChange[] }) {
   const theme = useTheme()
   const duplicateNames = useMemo(() => {
     const counts = new Map<string, number>()
@@ -83,58 +97,16 @@ function ChangedFilesCard({ files }: { files: TurnFileChange[] }) {
       </View>
     </View>
   )
-}
+})
 
-function ApprovalCard({ approval, onAnswer }: { approval: NonNullable<ChatDetail["approval"]>; onAnswer: (answer: ApprovalAnswer) => void }) {
-  const theme = useTheme()
-  const primaryId = approval.options?.find(option => !declinePattern.test(`${option.id} ${option.label}`))?.id
-
-  return (
-    <View style={[styles.card, styles.approvalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-      <View style={styles.approvalHeader}>
-        <Icon icon={AlertCircleIcon} size={18} color="attention" />
-        <Text style={[styles.approvalTitle, { color: theme.foreground }]}>{approval.method}</Text>
-      </View>
-      {approval.details.trim().length > 0 && (
-        <View style={[styles.commandWell, { backgroundColor: theme.secondary }]}>
-          <Text selectable style={[styles.commandText, { color: theme.foreground }]}>
-            {approval.details}
-          </Text>
-        </View>
-      )}
-      <View style={styles.approvalOptions}>
-        {approval.options?.map(option => {
-          const primary = option.id === primaryId
-          return (
-            <Pressable
-              key={option.id}
-              accessibilityRole="button"
-              accessibilityLabel={option.label}
-              onPress={() => onAnswer({ id: approval.id, decision: option.id })}
-              style={({ pressed }) => [
-                styles.optionButton,
-                { backgroundColor: primary ? theme.foreground : theme.secondary },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.optionLabel, { color: primary ? theme.background : theme.foreground }]}>
-                {option.label}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
-    </View>
-  )
-}
-
-function TurnStatus({ state }: { state: ChatTurn["state"] }) {
+function TurnStatus({ state, error }: { state: ChatTurn["state"]; error?: string }) {
   const theme = useTheme()
   if (state === "failed") {
+    const label = error?.trim() || "Response failed"
     return (
-      <View accessible accessibilityLabel="Response failed" style={styles.statusRow}>
+      <View accessible accessibilityLabel={label} style={styles.statusRow}>
         <Icon icon={AlertCircleIcon} size={16} color="destructive" />
-        <Text style={[styles.statusText, styles.statusStrong, { color: theme.destructive }]}>Response failed</Text>
+        <Text style={[styles.statusText, styles.statusStrong, { color: theme.destructive }]}>{label}</Text>
       </View>
     )
   }
@@ -157,7 +129,7 @@ function TurnStatus({ state }: { state: ChatTurn["state"] }) {
   return null
 }
 
-function TurnItem({ turn, waitingForApproval }: { turn: ChatTurn; waitingForApproval: boolean }) {
+const TurnItem = memo(function TurnItem({ turn, waitingForApproval }: { turn: ChatTurn; waitingForApproval: boolean }) {
   const theme = useTheme()
   const live = turn.state === "starting" || turn.state === "running"
   const elapsedMs = useElapsedMs(turn.startedAt, turn.finishedAt, live)
@@ -182,7 +154,7 @@ function TurnItem({ turn, waitingForApproval }: { turn: ChatTurn; waitingForAppr
           <Text style={[styles.meta, { color: theme.muted }]}>{meta}</Text>
         )}
 
-        <TurnWork work={work} elapsedMs={elapsedMs} live={live} waitingForApproval={waitingForApproval} />
+        <TurnWork turnId={turn.id} work={work} elapsedMs={elapsedMs} live={live} waitingForApproval={waitingForApproval} />
 
         {live && !waitingForApproval && work.length === 0 && !reply && (
           <View style={styles.startingRow}>
@@ -191,83 +163,274 @@ function TurnItem({ turn, waitingForApproval }: { turn: ChatTurn; waitingForAppr
           </View>
         )}
 
-        {reply.length > 0 && <Markdown text={reply} />}
+        {reply.length > 0 && <Markdown text={reply} settled={!live} />}
         {turn.files.length > 0 && <ChangedFilesCard files={turn.files} />}
-        <TurnStatus state={turn.state} />
+        <TurnStatus state={turn.state} error={turn.error} />
       </View>
     </View>
   )
-}
+})
 
-export function Transcript({ detail, onAnswer }: TranscriptProps) {
-  const turns = detail.turns ?? []
+const QueuedItem = memo(function QueuedItem({ message }: { message: QueuedMessage }) {
   const theme = useTheme()
+  const label = message.held
+    ? (message.reason ? `Held · ${message.reason}` : "Held — waiting for earlier work")
+    : "Waiting behind current work"
+
+  return (
+    <View style={styles.pendingBlock}>
+      <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
+        <Text selectable style={[styles.promptText, { color: theme.foreground }]}>
+          {message.prompt}
+        </Text>
+      </View>
+      <Text style={[styles.pendingStatus, { color: message.held ? theme.attention : theme.muted }]}>
+        {label}
+      </Text>
+    </View>
+  )
+})
+
+const OutboxItem = memo(function OutboxItem({
+  message,
+  onRetry,
+  onEdit,
+}: {
+  message: OutboxMessage
+  onRetry: (id: string) => void
+  onEdit: (id: string) => void
+}) {
+  const theme = useTheme()
+  const failed = message.state === "failed"
+  const sending = message.state === "sending"
+  const statusLabel = failed
+    ? (message.reason?.trim() || "Couldn’t send")
+    : sending
+      ? "Sending…"
+      : "Waiting for connection"
+
+  return (
+    <View style={styles.pendingBlock}>
+      <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
+        <Text selectable style={[styles.promptText, { color: theme.foreground }]}>
+          {message.prompt}
+        </Text>
+      </View>
+      <View style={styles.outboxMetaRow}>
+        {sending && <ActivityIndicator size="small" color={theme.muted} style={styles.inlineSpinner} />}
+        <Text
+          accessibilityRole={failed ? "alert" : "text"}
+          style={[styles.pendingStatus, { color: failed ? theme.destructive : theme.muted }]}
+        >
+          {statusLabel}
+        </Text>
+        {failed && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry sending message"
+            hitSlop={10}
+            onPress={() => onRetry(message.id)}
+            style={({ pressed }) => [styles.inlineAction, pressed && styles.pressed]}
+          >
+            <Text style={[styles.inlineActionLabel, { color: theme.foreground }]}>Retry</Text>
+          </Pressable>
+        )}
+        {!sending && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Edit unsent message"
+            hitSlop={10}
+            onPress={() => onEdit(message.id)}
+            style={({ pressed }) => [styles.inlineAction, pressed && styles.pressed]}
+          >
+            <Text style={[styles.inlineActionLabel, { color: theme.foreground }]}>Edit</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  )
+})
+
+export function Transcript({ detail, live, onAnswer, onLoadEarlier, onRetryOutbox, onEditOutbox }: TranscriptProps) {
+  const theme = useTheme()
+  const reducedMotion = useReducedMotion()
   const insets = useSafeAreaInsets()
   // Padding for the transparent iOS header. An automatic inset arrives after the first layout and leaves the opening scroll short.
   const headerHeight = useHeaderHeight()
   const topPadding = process.env.EXPO_OS === "ios" ? headerHeight + 12 : 12
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null)
+  const bottomPadding = Math.max(insets.bottom, 12) + 88
+
+  const listRef = useRef<FlashListRef<TranscriptItem>>(null)
   const pinnedToBottomRef = useRef(true)
   const userScrollingRef = useRef(false)
   const initialScrolledRef = useRef(false)
-  const layoutHeightRef = useRef(0)
-  const contentHeightRef = useRef(0)
-  const prevTurnCountRef = useRef(turns.length)
+  const prependingRef = useRef(false)
+  const prevFirstTurnIdRef = useRef<string | undefined>(undefined)
+  const prevLastItemIdRef = useRef<string | undefined>(undefined)
 
-  function flushInitialScroll() {
-    if (initialScrolledRef.current || layoutHeightRef.current <= 0 || contentHeightRef.current <= 0) return
-    initialScrolledRef.current = true
-    requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: false }))
-  }
+  const items = useMemo<TranscriptItem[]>(() => {
+    if (!detail.turns) return []
+    const rows: TranscriptItem[] = detail.turns.map((turn, index) => ({
+      kind: "turn",
+      id: `turn:${turn.id}`,
+      turn,
+      waitingForApproval: Boolean(detail.approval) && index === detail.turns!.length - 1,
+    }))
+    if (detail.approval) {
+      rows.push({ kind: "approval", id: `approval:${detail.approval.id}`, approval: detail.approval })
+    }
+    for (const message of detail.queued) {
+      rows.push({ kind: "queued", id: `queued:${message.id}`, message })
+    }
+    for (const message of detail.outbox) {
+      rows.push({ kind: "outbox", id: `outbox:${message.id}`, message })
+    }
+    return rows
+  }, [detail.approval, detail.outbox, detail.queued, detail.turns])
+
+  const firstTurnId = detail.turns?.[0]?.id
+  const lastItemId = items.at(-1)?.id
 
   useEffect(() => {
     pinnedToBottomRef.current = true
+    userScrollingRef.current = false
     initialScrolledRef.current = false
-    prevTurnCountRef.current = turns.length
-    flushInitialScroll()
+    prependingRef.current = false
+    prevFirstTurnIdRef.current = undefined
+    prevLastItemIdRef.current = undefined
   }, [detail.chat.id])
 
   useEffect(() => {
-    if (turns.length > prevTurnCountRef.current) {
-      pinnedToBottomRef.current = true
-      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }))
-    }
-    prevTurnCountRef.current = turns.length
-  }, [turns.length])
+    const prevFirst = prevFirstTurnIdRef.current
+    const prevLast = prevLastItemIdRef.current
+    prevFirstTurnIdRef.current = firstTurnId
+    prevLastItemIdRef.current = lastItemId
 
-  function updatePinned(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (prevFirst && firstTurnId && firstTurnId !== prevFirst && lastItemId === prevLast) {
+      // Older turns were prepended at the top; FlashList's maintainVisibleContentPosition holds the reading position.
+      prependingRef.current = true
+      const frame = requestAnimationFrame(() => { prependingRef.current = false })
+      return () => cancelAnimationFrame(frame)
+    }
+
+    if (prevLast && lastItemId && lastItemId !== prevLast && initialScrolledRef.current) {
+      pinnedToBottomRef.current = true
+      const frame = requestAnimationFrame(() => {
+        listRef.current?.scrollToEnd({ animated: !reducedMotion })
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [firstTurnId, lastItemId, reducedMotion])
+
+  const updatePinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height)
     pinnedToBottomRef.current = distanceFromBottom <= bottomFollowThreshold
-  }
+  }, [])
 
-  function handleContentSizeChange(_width: number, height: number) {
-    contentHeightRef.current = height
+  const handleLoad = useCallback(() => {
+    if (initialScrolledRef.current) return
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated: false })
+      initialScrolledRef.current = true
+    })
+  }, [])
+
+  const handleContentSizeChange = useCallback(() => {
     if (!initialScrolledRef.current) {
-      flushInitialScroll()
+      listRef.current?.scrollToEnd({ animated: false })
       return
     }
-    if (pinnedToBottomRef.current && !userScrollingRef.current) {
-      scrollRef.current?.scrollToEnd({ animated: false })
+    if (pinnedToBottomRef.current && !userScrollingRef.current && !prependingRef.current && !detail.loadingEarlier) {
+      listRef.current?.scrollToEnd({ animated: false })
     }
+  }, [detail.loadingEarlier])
+
+  useEffect(() => {
+    if (!detail.loadingEarlier && prependingRef.current) {
+      const frame = requestAnimationFrame(() => { prependingRef.current = false })
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [detail.loadingEarlier])
+
+  const handleStartReached = useCallback(() => {
+    if (!initialScrolledRef.current || !detail.hasEarlier || detail.loadingEarlier) return
+    onLoadEarlier()
+  }, [detail.hasEarlier, detail.loadingEarlier, onLoadEarlier])
+
+  const renderItem = useCallback(({ item }: ListRenderItemInfo<TranscriptItem>) => {
+    switch (item.kind) {
+      case "turn":
+        return <TurnItem turn={item.turn} waitingForApproval={item.waitingForApproval} />
+      case "approval":
+        return (
+          <View style={styles.itemSpacing}>
+            <ApprovalCard approval={item.approval} live={live} onAnswer={onAnswer} />
+          </View>
+        )
+      case "queued":
+        return <QueuedItem message={item.message} />
+      case "outbox":
+        return <OutboxItem message={item.message} onRetry={onRetryOutbox} onEdit={onEditOutbox} />
+    }
+  }, [live, onAnswer, onEditOutbox, onRetryOutbox])
+
+  const listHeader = useMemo(() => {
+    if (detail.loadingEarlier) {
+      return (
+        <View style={styles.earlierHeader}>
+          <ActivityIndicator accessibilityLabel="Loading earlier messages" size="small" color={theme.muted} />
+        </View>
+      )
+    }
+    if (detail.hasEarlier) {
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Load earlier messages"
+          onPress={onLoadEarlier}
+          style={({ pressed }) => [styles.earlierHeader, pressed && styles.pressed]}
+        >
+          <Text style={[styles.earlierLabel, { color: theme.muted }]}>Load earlier</Text>
+        </Pressable>
+      )
+    }
+    return null
+  }, [detail.hasEarlier, detail.loadingEarlier, onLoadEarlier, theme.muted])
+
+  if (detail.turns === undefined) {
+    return (
+      <View style={[styles.loadingScreen, { backgroundColor: theme.background, paddingTop: topPadding }]}>
+        <ActivityIndicator accessibilityLabel="Loading conversation" color={theme.muted} />
+      </View>
+    )
   }
 
-  const bottomPadding = Math.max(insets.bottom, 12) + 88
-
   return (
-    <ScrollView
-      ref={scrollRef}
+    <FlashList
+      key={detail.chat.id}
+      ref={listRef}
+      data={items}
+      keyExtractor={item => item.id}
+      getItemType={item => item.kind}
+      renderItem={renderItem}
+      extraData={live}
+      initialScrollIndex={items.length > 0 ? items.length - 1 : undefined}
+      maintainVisibleContentPosition={{
+        autoscrollToBottomThreshold: 0.15,
+        animateAutoScrollToBottom: !reducedMotion,
+      }}
       style={[styles.scroll, { backgroundColor: theme.background }]}
-      contentContainerStyle={[styles.content, { paddingTop: topPadding, paddingBottom: bottomPadding }]}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: topPadding, paddingBottom: bottomPadding }}
       contentInsetAdjustmentBehavior="never"
       scrollIndicatorInsets={{ top: topPadding, bottom: bottomPadding }}
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
       scrollEventThrottle={16}
-      onLayout={event => {
-        layoutHeightRef.current = event.nativeEvent.layout.height
-        flushInitialScroll()
-      }}
+      ListHeaderComponent={listHeader}
+      onLoad={handleLoad}
+      onStartReached={handleStartReached}
+      onStartReachedThreshold={0.25}
       onContentSizeChange={handleContentSizeChange}
       onScrollBeginDrag={() => { userScrollingRef.current = true }}
       onMomentumScrollBegin={() => { userScrollingRef.current = true }}
@@ -281,27 +444,22 @@ export function Transcript({ detail, onAnswer }: TranscriptProps) {
         updatePinned(event)
         userScrollingRef.current = false
       }}
-    >
-      {turns.map((turn, index) => (
-        <TurnItem
-          key={turn.id}
-          turn={turn}
-          waitingForApproval={Boolean(detail.approval) && index === turns.length - 1}
-        />
-      ))}
-      {detail.approval && <ApprovalCard approval={detail.approval} onAnswer={onAnswer} />}
-    </ScrollView>
+    />
   )
 }
 
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, gap: 24 },
-  turn: { gap: 14 },
+  loadingScreen: { flex: 1, alignItems: "center", justifyContent: "center" },
+  earlierHeader: { minHeight: 44, alignItems: "center", justifyContent: "center", paddingBottom: 12 },
+  earlierLabel: { fontSize: 14, lineHeight: 20 },
+  turn: { gap: 14, paddingBottom: 24 },
+  itemSpacing: { paddingBottom: 20 },
   promptBubble: {
     alignSelf: "flex-end",
     maxWidth: "84%",
     borderRadius: 18,
+    borderCurve: "continuous",
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
@@ -310,8 +468,10 @@ const styles = StyleSheet.create({
   meta: { fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },
   startingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   spinner: { transform: [{ scale: 0.78 }] },
+  inlineSpinner: { transform: [{ scale: 0.68 }], marginHorizontal: -3 },
   card: {
     borderRadius: 14,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -325,23 +485,20 @@ const styles = StyleSheet.create({
   fileDir: { fontSize: 12, lineHeight: 18, flexShrink: 2 },
   diffCounts: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
   diffText: { fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"], fontWeight: "500" },
-  approvalCard: { borderRadius: 16, padding: 16, gap: 12 },
-  approvalHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  approvalTitle: { flex: 1, fontSize: 15, lineHeight: 21, fontWeight: "600" },
-  commandWell: { borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
-  commandText: { fontFamily: monoFont, fontSize: 13.5, lineHeight: 20 },
-  approvalOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  optionButton: {
-    minHeight: 44,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  optionLabel: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 },
-  statusText: { fontSize: 14, lineHeight: 20 },
+  statusText: { fontSize: 14, lineHeight: 20, flexShrink: 1 },
   statusStrong: { fontWeight: "500" },
-  pressed: { opacity: 0.72 },
+  pendingBlock: { gap: 6, alignItems: "flex-end", paddingBottom: 18 },
+  pendingStatus: { fontSize: 13, lineHeight: 18, textAlign: "right", flexShrink: 1 },
+  outboxMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    flexWrap: "wrap",
+    gap: 10,
+    maxWidth: "88%",
+  },
+  inlineAction: { paddingVertical: 2 },
+  inlineActionLabel: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
+  pressed: { opacity: 0.6 },
 })
