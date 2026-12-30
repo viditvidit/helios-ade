@@ -483,7 +483,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves", "simulators"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }

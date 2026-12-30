@@ -65,6 +65,11 @@ function clamp01(value: unknown, label: string): number {
   return Math.max(0, Math.min(1, num))
 }
 
+// adb shell joins its arguments into a command on the emulator.
+function quoteAdbArgument(value: string) {
+  return "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
 function validateDeviceId(deviceId: unknown): string {
   if (typeof deviceId !== "string" || !deviceId || deviceId.length > 160 || !/^[A-Za-z0-9._:-]+$/.test(deviceId)) {
     throw new Error("Choose a valid simulator or emulator ID.")
@@ -391,7 +396,10 @@ export class SimulatorManager {
     const id = validateDeviceId(deviceId)
     if (computerId !== "local") {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
-      return this.devices.call<SimulatorDevice>(computerId, "/device/simulator/boot", { deviceId: id, platform })
+      const host = this.hosts?.hosts().find(host => host.id === computerId)
+      if (!host) throw new Error("Simulator computer is unavailable.")
+      const device = await this.devices.call<SimulatorDevice>(computerId, "/device/simulator/boot", { deviceId: id, platform })
+      return { ...device, computerId, computerName: host.name }
     }
     if (!this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
     if (platform === "ios") {
@@ -682,8 +690,7 @@ export class SimulatorManager {
       return
     }
     if (action.kind === "type") {
-      // adb shell input text expects spaces escaped as %s and shell metacharacters quoted.
-      const escaped = action.text.replace(/ /g, "%s").replace(/([\\'"&|;()<>$`*?[\]#~=%])/g, "\\$1")
+      const escaped = quoteAdbArgument(action.text.replace(/ /g, "%s"))
       await execute(adb, ["-s", id, "shell", "input", "text", escaped], { timeout: 10_000 })
       return
     }
@@ -738,6 +745,7 @@ export class SimulatorManager {
     if (!binding || !binding.agentControlAllowed) {
       throw new Error("Agent control is off for this chat. Ask the user to enable \"Allow agent control\" in the Simulator tab before driving the device.")
     }
+    if (binding.computerId !== callerHost) throw new Error("Select a simulator on the computer running this turn.")
     return binding
   }
 
@@ -823,6 +831,52 @@ export class SimulatorManager {
     }
   }
 
+  async localAction(deviceId: string, platform: SimulatorPlatform, action: SimulatorActionKind, value?: string) {
+    validateDeviceId(deviceId)
+    if (!this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
+    if (action === "snapshot") {
+      const out = await this.runAgentDevice(["--device", deviceId, "snapshot", "--json"]).catch(() => undefined)
+      if (out !== undefined) {
+        return { snapshot: out.slice(0, 32_000) }
+      } else if (platform === "android") {
+        const sdk = await resolveAndroidSdk()
+        if (!sdk.adb) throw new Error("Android adb not found.")
+        await execute(sdk.adb, ["-s", deviceId, "shell", "uiautomator", "dump", "/sdcard/helios-window.xml"], { timeout: 15_000 })
+        const { stdout } = await execute(sdk.adb, ["-s", deviceId, "shell", "cat", "/sdcard/helios-window.xml"], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 })
+        return { snapshot: stdout.slice(0, 32_000) }
+      } else {
+        throw new Error("Install agent-device in Settings → Updates for iOS accessibility snapshots, or use helios_device_screenshot.")
+      }
+    } else if (action === "tap") {
+      if (typeof value !== "string" || !value.trim()) throw new Error("Provide a label to tap.")
+      const out = await this.runAgentDevice(["--device", deviceId, "tap", "--label", value])
+      if (out === undefined) throw new Error("Install agent-device in Settings → Updates to tap by label, or pass normalized x and y coordinates.")
+    } else if (action === "launch") {
+      const appId = typeof value === "string" ? value.trim() : ""
+      if (!appId || !/^[A-Za-z0-9._-]+$/.test(appId)) throw new Error("Provide a valid bundle ID or package name in appId.")
+      if (platform === "ios") {
+        await execute("xcrun", ["simctl", "launch", deviceId, appId], { timeout: 20_000 })
+      } else {
+        const sdk = await resolveAndroidSdk()
+        if (!sdk.adb) throw new Error("Android adb not found.")
+        await execute(sdk.adb, ["-s", deviceId, "shell", "monkey", "-p", appId, "-c", "android.intent.category.LAUNCHER", "1"], { timeout: 20_000 })
+      }
+    } else if (action === "open_url") {
+      const url = typeof value === "string" ? value.trim() : ""
+      if (!url || !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) throw new Error("Provide a valid URL with scheme.")
+      if (platform === "ios") {
+        await execute("xcrun", ["simctl", "openurl", deviceId, url], { timeout: 15_000 })
+      } else {
+        const sdk = await resolveAndroidSdk()
+        if (!sdk.adb) throw new Error("Android adb not found.")
+        await execute(sdk.adb, ["-s", deviceId, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quoteAdbArgument(url)], { timeout: 15_000 })
+      }
+    } else {
+      throw new Error("Unsupported simulator action.")
+    }
+    return { ok: true }
+  }
+
   async agentAct(caller: StoredRun, args: Record<string, unknown> = {}) {
     const computerId = typeof args.computerId === "string" ? args.computerId : undefined
     const binding = this.assertAgentControl(caller, computerId)
@@ -850,29 +904,20 @@ export class SimulatorManager {
     let markerEndY: number | undefined
     let markerLabel: string | undefined
 
-    if (action === "snapshot") {
-      const out = await this.runAgentDevice(["--device", deviceId, "snapshot", "--json"]).catch(() => undefined)
-      if (out !== undefined) {
-        detail = { snapshot: out.slice(0, 32_000) }
-      } else if (platform === "android") {
-        const sdk = await resolveAndroidSdk()
-        if (!sdk.adb) throw new Error("Android adb not found.")
-        await execute(sdk.adb, ["-s", deviceId, "shell", "uiautomator", "dump", "/sdcard/helios-window.xml"], { timeout: 15_000 })
-        const { stdout } = await execute(sdk.adb, ["-s", deviceId, "shell", "cat", "/sdcard/helios-window.xml"], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 })
-        detail = { snapshot: stdout.slice(0, 32_000) }
+    if (action === "snapshot" || action === "launch" || action === "open_url" ||
+        (action === "tap" && typeof args.label === "string" && args.label.trim())) {
+      const value = action === "launch" ? args.appId : action === "open_url" ? args.url : action === "tap" ? args.label : undefined
+      markerLabel = typeof value === "string" ? value.trim() : undefined
+      if (targetComputer === "local") {
+        detail = await this.localAction(deviceId, platform, action, markerLabel)
       } else {
-        throw new Error("Install agent-device in Settings → Updates for iOS accessibility snapshots, or use helios_device_screenshot.")
+        if (!this.devices) throw new Error("Remote devices are unavailable.")
+        detail = await this.devices.call(targetComputer, "/device/simulator/action", { deviceId, platform, action, value: markerLabel })
       }
     } else if (action === "tap") {
-      if (typeof args.label === "string" && args.label.trim()) {
-        markerLabel = args.label.trim()
-        const out = await this.runAgentDevice(["--device", deviceId, "tap", "--label", markerLabel])
-        if (out === undefined) throw new Error("Install agent-device in Settings → Updates to tap by label, or pass normalized x and y coordinates.")
-      } else {
-        markerX = clamp01(args.x, "x")
-        markerY = clamp01(args.y, "y")
-        await this.sendInput(targetComputer, deviceId, platform, { kind: "tap", x: markerX, y: markerY })
-      }
+      markerX = clamp01(args.x, "x")
+      markerY = clamp01(args.y, "y")
+      await this.sendInput(targetComputer, deviceId, platform, { kind: "tap", x: markerX, y: markerY })
     } else if (action === "swipe") {
       markerX = clamp01(args.x, "x")
       markerY = clamp01(args.y, "y")
@@ -907,28 +952,6 @@ export class SimulatorManager {
       if (!["portrait", "landscape-left", "landscape-right"].includes(orientation)) throw new Error("Unsupported orientation.")
       markerLabel = orientation
       await this.sendInput(targetComputer, deviceId, platform, { kind: "rotate", orientation })
-    } else if (action === "launch") {
-      const appId = typeof args.appId === "string" ? args.appId.trim() : ""
-      if (!appId || !/^[A-Za-z0-9._-]+$/.test(appId)) throw new Error("Provide a valid bundle ID or package name in appId.")
-      markerLabel = appId
-      if (platform === "ios") {
-        await execute("xcrun", ["simctl", "launch", deviceId, appId], { timeout: 20_000 })
-      } else {
-        const sdk = await resolveAndroidSdk()
-        if (!sdk.adb) throw new Error("Android adb not found.")
-        await execute(sdk.adb, ["-s", deviceId, "shell", "monkey", "-p", appId, "-c", "android.intent.category.LAUNCHER", "1"], { timeout: 20_000 })
-      }
-    } else if (action === "open_url") {
-      const url = typeof args.url === "string" ? args.url.trim() : ""
-      if (!url || !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) throw new Error("Provide a valid URL with scheme.")
-      markerLabel = url
-      if (platform === "ios") {
-        await execute("xcrun", ["simctl", "openurl", deviceId, url], { timeout: 15_000 })
-      } else {
-        const sdk = await resolveAndroidSdk()
-        if (!sdk.adb) throw new Error("Android adb not found.")
-        await execute(sdk.adb, ["-s", deviceId, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url], { timeout: 15_000 })
-      }
     } else {
       throw new Error(`Unsupported simulator action "${action}".`)
     }

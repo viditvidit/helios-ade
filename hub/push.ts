@@ -102,7 +102,7 @@ export class Push {
       // An initially empty workspace still needs a whole turn if its first run settles between pushes.
       const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.rest === undefined ? subscription.after : "live")
       const version = delegations.version()
-      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups])
+      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups, view.simulators])
       const listChanged = version !== subscription.delegations
       if (!view.runs.length && rest === subscription.rest && !listChanged) return
       subscription.after = Math.max(subscription.after, ...view.runs.map(run => run.sequence))
