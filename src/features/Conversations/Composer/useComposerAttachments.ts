@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { downsampleImage, imageUrlCache, thumbnailMaxSide } from "../Attachments/imagePreview"
 import { attachmentBytes, attachmentLimit, validateChatAttachments } from "@/shared/chatAttachments"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { rasterImageMimeType, rasterMimeType, sanitizeAttachmentName } from "@/shared/chatImages"
@@ -51,7 +52,13 @@ export function useFileAttachments(
       }
       const added = await Promise.all(prepared.map(({ file, name, mimeType }) => upload(file, name, mimeType)))
       validateChatAttachments(added)
+      // Warm thumbnail URLs from the local files so newly pasted images paint immediately without a Loading flash.
+      const warmed = await Promise.all(added.map((item, index) => item.mimeType === "text/plain" ? undefined : (() => {
+        const handle = imageUrlCache.acquire(`att:${item.hash}:${thumbnailMaxSide}`, () => downsampleImage(prepared[index].file, thumbnailMaxSide))
+        return handle.promise.catch(() => {}).then(() => handle)
+      })()))
       update(current => [...current, ...added])
+      window.setTimeout(() => { for (const handle of warmed) handle?.release() }, 500)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       setError(message)
