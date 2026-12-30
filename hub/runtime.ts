@@ -204,6 +204,7 @@ export class Runtime {
     const runs = threadId === undefined ? this.runs.values() : this.runsByThread.get(threadId) ?? []
     return [...runs]
   }
+  awaitingAnswer(runId: string) { return [...this.approvals.values()].some(approval => approval.runId === runId) }
   hasApproval(id: string, runId: string) { return this.approvals.get(id)?.runId === runId }
   hasQueuedFollowUps(threadId: string) { return this.followUps.hasThread(threadId) }
   recordedTurns(threadId: string) { return this.recordedRuns(threadId).filter(run => !run.assignmentId).map(run => run.turn) }

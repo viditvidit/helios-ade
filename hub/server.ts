@@ -38,6 +38,8 @@ import { WorktreeSetup } from "./worktreeSetup.ts"
 import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
 import { ChatMoves } from "./chatMoves.ts"
+import { moveRunning } from "../src/shared/chatMove.ts"
+import { KeepAwake } from "./keepAwake.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
@@ -86,7 +88,8 @@ function startupBlocked(code: "port_in_use" | "upgrade_blocked", message: string
 }
 
 mkdirSync(directory, { recursive: true, mode: 0o700 })
-try { acquireHubLock(directory, startedAt) }
+// Devices have their own service manager, and their database already refuses a second runtime.
+try { if (process.env.HELIOS_DEVICE !== "1") acquireHubLock(directory, startedAt) }
 catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exit(1)
@@ -200,8 +203,11 @@ function stopBlockers(runs = activeHubRuns()) {
   const openTerminals = deviceTerminals.openTerminals()
   const terminals = openTerminals.length
   if (terminals) blockers.push(`Close ${terminals} open Helios terminal${terminals === 1 ? "" : "s"} on this device.`)
-  const protectedWork = deviceService.busy() || projectCommandRunner.busy()
-  if (protectedWork) blockers.push("Finish or reconcile pending workspace operations.")
+  // A restart would leave a chat move or a worktree's setup command with an unknown outcome.
+  const preparing = runtime.chatMoves().some(move => moveRunning(move.state)) || setup.view().some(job => job.state === "checking" || job.state === "running")
+  if (preparing) blockers.push("Wait for chat moves and worktree setup to finish.")
+  const protectedWork = preparing || deviceService.busy() || projectCommandRunner.busy()
+  if (deviceService.busy() || projectCommandRunner.busy()) blockers.push("Finish or reconcile pending workspace operations.")
   if (runtime.signingIn) blockers.push("Finish agent sign-in or installation.")
   if (runs.length) blockers.push("Finish or reconcile active agent runs.")
   return { blockers, openTerminals, canStopForUpdate: !protectedWork && !runtime.signingIn && !runs.some(run => run.state === "uncertain") }
@@ -714,10 +720,17 @@ server.listen(port, "127.0.0.1", () => {
   if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling()
   deviceRuns.reconcile()
 })
+const keepAwake = launchd ? new KeepAwake(directory) : undefined
+// A run on a device or one waiting for an answer needs nothing from this Mac until the desktop is open.
+const holdAwake = () => keepAwake?.update(setup.view().some(job => job.computerId === "local" && job.state === "running") ||
+  runtime.recordedRuns().some(run => (run.state === "starting" || run.state === "running") && !run.runtimeHostId && !runtime.awaitingAnswer(run.id)))
+const awakeTimer = keepAwake && setInterval(holdAwake, 10_000)
 let closing = false
 async function shutdown() {
   if (closing) return
   closing = true
+  clearInterval(awakeTimer)
+  keepAwake?.update(false)
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()

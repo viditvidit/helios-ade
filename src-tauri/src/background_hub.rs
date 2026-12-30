@@ -58,6 +58,14 @@ impl Bundle {
         fs::rename(tmp, self.data.join("background.json"))
     }
 
+    /// Kept apart from the settings so saving it never waits for a hub that is starting.
+    pub fn save_keep_awake(&self, enabled: bool) -> std::io::Result<()> {
+        fs::create_dir_all(&self.data)?;
+        let tmp = self.data.join("keep-awake.json.tmp");
+        fs::write(&tmp, json!({ "enabled": enabled }).to_string())?;
+        fs::rename(tmp, self.data.join("keep-awake.json"))
+    }
+
     fn cli(&self, action: &str, login: bool) -> Result<Value, String> {
         let node = std::env::current_exe()
             .map_err(|e| e.to_string())?

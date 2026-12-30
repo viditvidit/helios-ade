@@ -36,7 +36,17 @@ async fn set_high_refresh_rate(webview: tauri::Webview, enabled: bool) -> Result
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_keep_awake(enabled: bool) -> Result<(), &'static str> {
+fn set_keep_awake(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    hold_awake(enabled)?;
+    // The background hub follows the same preference after the desktop quits.
+    match background_hub::Bundle::new(&app) {
+        Ok(bundle) => bundle.save_keep_awake(enabled).map_err(|error| error.to_string()),
+        Err(_) => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hold_awake(enabled: bool) -> Result<(), &'static str> {
     extern "C" {
         fn helios_set_keep_awake(enabled: bool) -> bool;
     }
@@ -157,7 +167,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
-                let _ = set_keep_awake(false);
+                let _ = hold_awake(false);
                 app.state::<terminal::Terminals>().shutdown();
                 // Ends only a hub this desktop started. A background hub keeps running.
                 app.state::<managed_hub::ManagedHub>().stop();
