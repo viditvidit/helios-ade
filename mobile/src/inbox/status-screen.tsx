@@ -28,7 +28,7 @@ export function StatusScreen({ status, computerId }: { status: TileStatus; compu
   }, [refreshing])
 
   const renderItem = useCallback(({ item, index }: ListRenderItemInfo<InboxChat>) => (
-    <ChatRow chat={item} computer={computers.get(item.computerId)} last={index === chats.length - 1} live={live} />
+    <ChatRow chat={item} computer={computers.get(item.computerId)} showProject last={index === chats.length - 1} live={live} />
   ), [chats.length, computers, live])
 
   return (

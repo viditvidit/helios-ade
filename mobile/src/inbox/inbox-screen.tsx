@@ -97,8 +97,8 @@ export function InboxScreen() {
         />
       )
     }
-    return <ChatRow chat={item.chat} computer={computers.get(item.chat.computerId)} last={item.last} live={live} />
-  }, [computers, live, toggleProject])
+    return <ChatRow chat={item.chat} computer={computers.get(item.chat.computerId)} showProject={!byProject} last={item.last} live={live} />
+  }, [byProject, computers, live, toggleProject])
 
   const hasAnyChats = inbox.chats.length > 0
   const showComputers = inbox.loaded && inbox.computers.length > 1
@@ -138,7 +138,7 @@ export function InboxScreen() {
         keyExtractor={item => item.id}
         getItemType={item => item.kind}
         renderItem={renderItem}
-        extraData={live}
+        extraData={useMemo(() => ({ live, sidebarLayout: inbox.sidebarLayout, models: inbox.models }), [inbox.models, inbox.sidebarLayout, live])}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -162,6 +162,11 @@ export function InboxScreen() {
           <Stack.Toolbar.Menu inline title="Group by">
             <Stack.Toolbar.MenuAction isOn={!byProject} onPress={() => setGrouping("activity")}>Activity</Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction isOn={byProject} onPress={() => setGrouping("projects")}>Projects</Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+          <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction icon="gearshape" onPress={() => router.push("/settings")}>
+              Settings
+            </Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
           {connection.state !== "unpaired" && (
             <Stack.Toolbar.Menu inline>

@@ -1,15 +1,29 @@
-import { ArrowTurnBackwardIcon, Delete02Icon, Folder01Icon, PinIcon, PinOffIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import {
+  ArrowTurnBackwardIcon,
+  Delete02Icon,
+  GitPullRequestIcon,
+  HelpCircleIcon,
+  PinIcon,
+  PinOffIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons"
 import type { IconSvgElement } from "@hugeicons/react-native"
+import { modelNameWithoutReasoning } from "@helios/shared/recordedModel"
+import { activeSidebarLayout, defaultSidebarLayout, sidebarRows, type SidebarElement } from "@helios/shared/sidebarLayout"
 import * as Haptics from "expo-haptics"
 import { useRouter } from "expo-router"
-import { memo, useRef, useState } from "react"
+import { Fragment, memo, type ReactNode, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable"
-import { hub, type Computer, type InboxChat } from "@/hub"
+import { formatModelName, resolveModel } from "@/chat/model-names"
+import { formatPlainTitle } from "@/chat/prompt-text"
+import { hub, useInbox, type Computer, type InboxChat } from "@/hub"
 import { errorMessage } from "@/pairing/pair-link"
+import { AgentIcon } from "@/ui/agent-icon"
 import { HeliosMark } from "@/ui/helios-mark"
-import { Icon } from "@/ui/icon"
-import { useTheme, type Theme } from "@/ui/theme"
+import { Icon, type ThemeColor } from "@/ui/icon"
+import { useTheme } from "@/ui/theme"
+import { ChatDetailsSheet } from "./chat-details-sheet"
 import { computerIcon } from "./computer-tabs"
 import { confirmDelete } from "./confirm-delete"
 import { age } from "./groups"
@@ -24,25 +38,39 @@ export function closeOpenRow() {
 type ChatRowProps = {
   chat: InboxChat
   computer?: Computer
-  showFolder?: boolean
+  showProject?: boolean
   last?: boolean
   live?: boolean
 }
 
-export const ChatRow = memo(function ChatRow({ chat, computer, showFolder = true, last, live = true }: ChatRowProps) {
+export const ChatRow = memo(function ChatRow({ chat, computer, showProject = true, live = true }: ChatRowProps) {
   const theme = useTheme()
   const router = useRouter()
+  const { models, projects, computers, chats, sidebarLayout } = useInbox()
   const swipe = useRef<SwipeableMethods>(null)
   // Key transient state by chat.id so FlashList cell recycling never leaks state across rows.
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [errorState, setErrorState] = useState<{ chatId: string; message: string } | null>(null)
+  const [detailsId, setDetailsId] = useState<string | null>(null)
   const deletingRef = useRef(false)
 
   const deleting = deletingId === chat.id
   const deleteError = errorState?.chatId === chat.id ? errorState.message : undefined
+  const detailsOpen = detailsId === chat.id
   const working = chat.status === "working"
   const completed = chat.status === "completed"
+  const attention = chat.status === "attention"
   const canDelete = live && !deleting
+
+  const layout = useMemo(
+    () => activeSidebarLayout(sidebarLayout ?? defaultSidebarLayout),
+    [sidebarLayout],
+  )
+  const project = useMemo(() => projects.find(item => item.id === chat.projectId), [chat.projectId, projects])
+  const chatModel = useMemo(
+    () => resolveModel(models, chat.modelId),
+    [chat.modelId, models],
+  )
 
   const act = (run: () => void) => () => {
     swipe.current?.close()
@@ -69,80 +97,194 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showFolder = true
   const pinLabel = chat.pinned ? "Unpin" : "Pin"
   const completeLabel = completed ? "Reopen" : "Complete"
 
+  const isRemote = chat.computerId !== "local"
+  const showDevice = layout.device === "always" || isRemote
+  const provider = chat.providerKind ?? chatModel?.providerKind ?? (chat.modelId ? "codex" : undefined)
+  const rawModel = formatModelName(chat.modelId, chatModel)
+  const modelText = modelNameWithoutReasoning(rawModel)
+  const preview = attention ? (chat.action ?? chat.preview) : chat.preview
+  const hasPr = Boolean(chat.pullRequests?.length)
+
+  const elementNode = (element: SidebarElement): ReactNode => {
+    switch (element) {
+      case "title":
+        return (
+          <Text numberOfLines={1} style={[styles.title, { color: completed ? theme.muted : theme.foreground }]}>
+            {formatPlainTitle(chat.title, computers, chats, models)}
+          </Text>
+        )
+      case "project":
+        if (!(showProject || chat.pinned) || !project?.name) return null
+        return <Text numberOfLines={1} style={[styles.metaText, { color: theme.muted }]}>{project.name}</Text>
+      case "preview":
+        if (!preview) return null
+        return (
+          <Text numberOfLines={1} style={[styles.metaText, styles.flexShrink1, { color: attention ? theme.attention : theme.muted }]}>
+            {preview}
+          </Text>
+        )
+      case "agentIcon":
+        if (!provider) return null
+        return <AgentIcon agent={provider} identity={chat.agentId ?? chatModel?.agentId ?? chatModel?.provider} size={14} />
+      case "model":
+        if (!modelText) return null
+        return <Text numberOfLines={1} style={[styles.metaText, { color: theme.muted }]}>{modelText}</Text>
+      case "device":
+        if (!showDevice || !computer) return null
+        return (
+          <View style={styles.inlinePair}>
+            <Icon icon={computerIcon(computer)} size={13.5} color="muted" />
+            {layout.deviceLabel === "name" && (
+              <Text numberOfLines={1} style={[styles.metaText, { color: theme.muted }]}>{computer.name}</Text>
+            )}
+          </View>
+        )
+      case "branch":
+        if (!chat.branch) return null
+        return <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.metaText, { color: theme.muted }]}>{chat.branch}</Text>
+      case "prStatus":
+        if (!hasPr) return null
+        return <Icon icon={GitPullRequestIcon} size={14} color="success" />
+      case "diffCounts":
+        return null
+      case "timestamp":
+        if (deleting) return <ActivityIndicator size="small" color={theme.muted} />
+        if (attention) return <Icon icon={HelpCircleIcon} size={16} color="attention" />
+        if (working) return <HeliosMark size={16} />
+        return <Text style={[styles.timeText, { color: theme.muted }]}>{age(chat.updatedAt)}</Text>
+    }
+  }
+
+  const rows = sidebarRows
+    .map(slot => layout[slot].map(element => ({ element, node: elementNode(element) })).filter(item => item.node !== null))
+    .filter(items => items.length > 0)
+
+  const trailingItems = layout.trailing
+    .map(element => ({ element, node: elementNode(element) }))
+    .filter(item => item.node !== null)
+
   return (
-    <Swipeable ref={swipe} friction={1.6} overshootLeft={false} overshootRight={false} enabled={!deleting}
-      onSwipeableWillOpen={() => {
-        if (openRow !== swipe.current) closeOpenRow()
-        openRow = swipe.current
-      }}
-      onSwipeableClose={() => { if (openRow === swipe.current) openRow = null }}
-      renderLeftActions={() => <SwipeAction label={pinLabel} icon={chat.pinned ? PinOffIcon : PinIcon} color="foreground" onPress={pin} />}
-      renderRightActions={() => (
-        <View style={{ flexDirection: "row" }}>
-          {!working && <SwipeAction label={completeLabel} icon={completed ? ArrowTurnBackwardIcon : Tick02Icon} color="success" onPress={complete} />}
-          <SwipeAction label="Delete" icon={Delete02Icon} color="destructive" disabled={!canDelete} onPress={remove} />
-        </View>
-      )}>
-      <Pressable
-        disabled={deleting}
-        onPress={() => {
-          closeOpenRow()
-          if (deleteError) setErrorState(null)
-          router.push(`/chat/${chat.id}`)
+    <>
+      <Swipeable
+        ref={swipe}
+        friction={1.6}
+        overshootLeft={false}
+        overshootRight={false}
+        enabled={!deleting}
+        onSwipeableWillOpen={() => {
+          if (openRow !== swipe.current) closeOpenRow()
+          openRow = swipe.current
         }}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: deleting, busy: deleting }}
-        accessibilityLabel={[chat.title, chat.action ?? (working ? "Working" : undefined), computer?.name, chat.folder].filter(Boolean).join(", ")}
-        accessibilityActions={[
-          { name: "pin", label: pinLabel },
-          ...(working ? [] : [{ name: "complete", label: completeLabel }]),
-          ...(canDelete ? [{ name: "delete", label: "Delete" }] : []),
-        ]}
-        onAccessibilityAction={({ nativeEvent }) => ({ pin, complete, delete: remove } as Record<string, () => void>)[nativeEvent.actionName]?.()}
-        style={({ pressed }) => ({
-          paddingHorizontal: 20,
-          backgroundColor: pressed ? theme.card : theme.background,
-          opacity: deleting ? 0.55 : 1,
-        })}>
-        <View style={{ gap: 5, paddingVertical: 13 }}>
-          {/* One pixel inside the row. At its edge, the next row covers the line when heights round. */}
-          {!last && <View style={{ position: "absolute", left: 0, right: 0, bottom: StyleSheet.hairlineWidth, height: StyleSheet.hairlineWidth, backgroundColor: theme.border }} />}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, color: completed ? theme.muted : theme.foreground }}>{chat.title}</Text>
-            {deleting ? <ActivityIndicator size="small" color={theme.muted} />
-              : working ? <HeliosMark size={16} />
-              : <Text style={{ fontSize: 14, color: chat.action ? theme.attention : theme.muted, fontVariant: ["tabular-nums"] }}>
-                  {chat.action ? "Needs you" : age(chat.updatedAt)}
-                </Text>}
+        onSwipeableClose={() => { if (openRow === swipe.current) openRow = null }}
+        renderLeftActions={() => (
+          <View style={styles.swipeTrayLeft}>
+            <CircularSwipeAction
+              label={pinLabel}
+              icon={chat.pinned ? PinOffIcon : PinIcon}
+              iconColor="foreground"
+              bg={theme.secondary}
+              onPress={pin}
+            />
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon icon={computerIcon(computer)} size={15} color="muted" />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.muted }}>{computer?.name ?? "Unknown computer"}</Text>
-            {showFolder && Boolean(chat.folder) && <>
-              <View style={{ width: 4 }} />
-              <Icon icon={Folder01Icon} size={15} color="muted" />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.muted }}>{chat.folder}</Text>
-            </>}
+        )}
+        renderRightActions={() => (
+          <View style={styles.swipeTrayRight}>
+            {!working && (
+              <CircularSwipeAction
+                label={completeLabel}
+                icon={completed ? ArrowTurnBackwardIcon : Tick02Icon}
+                iconColor="success"
+                bg={theme.successBackground}
+                onPress={complete}
+              />
+            )}
+            <CircularSwipeAction
+              label="Delete"
+              icon={Delete02Icon}
+              iconColor="destructive"
+              bg={theme.destructiveBackground}
+              disabled={!canDelete}
+              onPress={remove}
+            />
           </View>
-          {deleteError && (
-            <Text accessibilityRole="alert" style={{ fontSize: 13, lineHeight: 18, color: theme.destructive, paddingTop: 2 }}>
-              {deleteError}
-            </Text>
-          )}
-        </View>
-      </Pressable>
-    </Swipeable>
+        )}
+      >
+        <Pressable
+          disabled={deleting}
+          onPress={() => {
+            closeOpenRow()
+            if (deleteError) setErrorState(null)
+            router.push(`/chat/${chat.id}`)
+          }}
+          onLongPress={() => {
+            closeOpenRow()
+            if (process.env.EXPO_OS === "ios") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {})
+            setDetailsId(chat.id)
+          }}
+          delayLongPress={320}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: deleting, busy: deleting }}
+          accessibilityLabel={[chat.title, chat.action ?? (working ? "Working" : undefined), computer?.name, project?.name].filter(Boolean).join(", ")}
+          accessibilityActions={[
+            { name: "pin", label: pinLabel },
+            ...(working ? [] : [{ name: "complete", label: completeLabel }]),
+            ...(canDelete ? [{ name: "delete", label: "Delete" }] : []),
+          ]}
+          onAccessibilityAction={({ nativeEvent }) => ({ pin, complete, delete: remove } as Record<string, () => void>)[nativeEvent.actionName]?.()}
+          style={({ pressed }) => [
+            styles.rowButton,
+            { backgroundColor: pressed ? theme.card : theme.background, opacity: deleting ? 0.55 : 1 },
+          ]}
+        >
+          <View style={styles.rowInner}>
+            <View style={styles.rowLeft}>
+              {rows.map((items, rowIndex) => (
+                <View key={rowIndex} style={styles.line}>
+                  {items.map((item, itemIndex) => (
+                    <Fragment key={item.element}>
+                      {item.node}
+                      {item.element === "project" && itemIndex < items.length - 1 && (
+                        <Text style={[styles.dot, { color: theme.muted }]}>·</Text>
+                      )}
+                    </Fragment>
+                  ))}
+                </View>
+              ))}
+              {deleteError && (
+                <Text accessibilityRole="alert" style={[styles.deleteError, { color: theme.destructive }]}>
+                  {deleteError}
+                </Text>
+              )}
+            </View>
+            {trailingItems.length > 0 && (
+              <View style={styles.trailing}>
+                {trailingItems.map(item => <Fragment key={item.element}>{item.node}</Fragment>)}
+              </View>
+            )}
+          </View>
+        </Pressable>
+      </Swipeable>
+
+      <ChatDetailsSheet
+        visible={detailsOpen}
+        onClose={() => setDetailsId(null)}
+        chat={chat}
+        computer={computer}
+        project={project}
+        model={chatModel}
+      />
+    </>
   )
 })
 
-function SwipeAction({ label, icon, color, disabled, onPress }: {
+function CircularSwipeAction({ label, icon, iconColor, bg, disabled, onPress }: {
   label: string
   icon: IconSvgElement
-  color: keyof Theme
+  iconColor: ThemeColor
+  bg: string
   disabled?: boolean
   onPress: () => void
 }) {
-  const theme = useTheme()
   return (
     <Pressable
       disabled={disabled}
@@ -151,16 +293,47 @@ function SwipeAction({ label, icon, color, disabled, onPress }: {
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       accessibilityHint={disabled ? "Requires a live connection" : undefined}
-      style={({ pressed }) => ({
-        width: 82,
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 5,
-        backgroundColor: theme.secondary,
-        opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
-      })}>
-      <Icon icon={icon} size={20} color={color} />
-      <Text style={{ fontSize: 12, color: theme[color] }}>{label}</Text>
+      style={({ pressed }) => [
+        styles.circleAction,
+        { backgroundColor: bg, opacity: disabled ? 0.35 : pressed ? 0.7 : 1 },
+      ]}
+    >
+      <Icon icon={icon} size={20} color={iconColor} />
     </Pressable>
   )
 }
+
+const styles = StyleSheet.create({
+  rowButton: { paddingHorizontal: 20 },
+  rowInner: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
+  rowLeft: { flex: 1, minWidth: 0, gap: 4 },
+  line: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 19 },
+  title: { fontSize: 16.5, lineHeight: 21, fontWeight: "500", flexShrink: 1 },
+  metaText: { fontSize: 13.5, lineHeight: 18, flexShrink: 1 },
+  flexShrink1: { flexShrink: 1 },
+  inlinePair: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  dot: { fontSize: 13.5, lineHeight: 18 },
+  trailing: { alignItems: "flex-end", justifyContent: "center", gap: 4, flexShrink: 0 },
+  timeText: { fontSize: 13.5, lineHeight: 18, fontVariant: ["tabular-nums"] },
+  deleteError: { fontSize: 13, lineHeight: 18, paddingTop: 2 },
+  swipeTrayLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 18,
+    paddingRight: 8,
+  },
+  swipeTrayRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingLeft: 8,
+    paddingRight: 18,
+  },
+  circleAction: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+})
