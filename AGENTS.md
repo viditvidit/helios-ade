@@ -36,6 +36,10 @@ Show sustained **Low on memory**, **Disk almost full** and **Overloaded** warnin
 
 **Project settings → Agents → Environment** sets values per repository and computer, shared by its worktrees. Keep them in that computer’s credential store, or a private file on a Linux device without one, and show names only. Supply them to new agent sessions, terminals, scripts and worktree setup. Never copy them between computers.
 
+### Phone gateway
+
+Keep **Settings → Devices → Phones** off by default and available only on the coordinating hub. Bind the separate mobile listener to one chosen private address, prefer `100.64.0.0/10`, and warn that LAN traffic is unencrypted. Keep management and the hub token on loopback. Pair once with a short-lived, rate-limited link, store only per-phone token hashes and disconnect revoked phones. Preserve bounded cursor recovery, one followed chat per phone and durable command receipts across retries and restarts. Use the shared Activity rules and hub-backed pins, read positions and completion. Keep worktree deletion on the desktop.
+
 ### Bring subscriptions on either computer
 
 Choose an account on the computer that will run the turn. The **hub computer** is the machine running the coordinating Helios hub; a **device** is a connected remote machine. The current modes are:
