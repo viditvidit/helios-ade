@@ -30,6 +30,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
   item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)).digest("hex")
 
 export type MarkCommand = Extract<PhoneCommand, { kind: "pin" | "complete" | "read" }>
+class UnconfirmedAnswer extends Error {}
 type Context = PhoneContext & { mark: (command: MarkCommand, family: Set<string>) => void }
 
 export class PhoneCommands {
@@ -41,7 +42,9 @@ export class PhoneCommands {
     this.context = context
     this.inbox = inbox
     context.store.db.exec(`CREATE TABLE IF NOT EXISTS phone_commands (
-      phone TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT, PRIMARY KEY(phone,id))`)
+      phone TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT, PRIMARY KEY(phone,id));
+      UPDATE phone_commands SET receipt=json_object('id',id,'state','uncertain',
+        'reason','The hub stopped before confirming this command.') WHERE receipt IS NULL`)
   }
 
   async run(phone: string, input: unknown): Promise<PhoneReceipt> {
@@ -56,7 +59,6 @@ export class PhoneCommands {
     if (prior) {
       if (prior.digest !== hash) throw new Conflict("Command ID reused with different content")
       if (prior.receipt) return JSON.parse(String(prior.receipt))
-      // Only a live caller can still settle an intent. Never redispatch one left by an earlier hub.
       return this.pending.get(runId) ?? { id, state: "uncertain", reason: "The hub stopped before confirming this command." }
     }
     store.db.prepare("INSERT INTO phone_commands VALUES (?,?,?,NULL)").run(phone, id, hash)
@@ -78,7 +80,7 @@ export class PhoneCommands {
         store.db.prepare("DELETE FROM phone_commands WHERE phone=? AND id=?").run(phone, id)
         throw error
       }
-      const uncertain = dispatched || (command.kind === "stop" && runtime.recordedRun(command.runId)?.stopRequested) ||
+      const uncertain = dispatched || (command.kind === "answer" && error instanceof UnconfirmedAnswer) || (command.kind === "stop" && runtime.recordedRun(command.runId)?.stopRequested) ||
         (command.kind === "start" && runtime.chatWorktree(command.chatId)?.state === "uncertain")
       receipt = { id, state: uncertain ? "uncertain" : "rejected", reason: error instanceof Error ? error.message : "Command failed" }
     }
@@ -108,19 +110,32 @@ export class PhoneCommands {
           await runtime.startInteractive({ id, threadId: chatId, prompt: command.prompt, modelId, directory: last.request.directory,
             mode: thread.mode, computerId: tree.computerId, projectFolder: tree.checkout,
             permission: thread.mode === "build" ? turnPermission(runtime.catalogModels.find(m => m.id === modelId), thread.permission) : undefined })
+        } else if ((last.state === "interrupted" || last.state === "failed") && !runtime.hasQueuedFollowUps(chatId)) {
+          // A new prompt after a stop is independent. A queued successor would be held for Resume.
+          const { modelId, mode, permission, reasoningEffort, serviceTier, agentMode, projectFolder, directory, visualReplies } = last.request
+          await runtime.startInteractive({ id, threadId: chatId, prompt: command.prompt, participantId: last.participantId,
+            computerId: last.hostId ?? "local", modelId, mode, permission, reasoningEffort, serviceTier,
+            agentMode, projectFolder, directory, visualReplies })
         } else runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt })
         return
       }
       case "stop": {
         const run = runtime.recordedRun(command.runId)
         if (!run || !family.has(run.threadId) || !activeRun(run.state)) throw new Error("This run is no longer active.")
+        if (run.state === "uncertain") throw new Error("Reconcile this run on the desktop first.")
         await Promise.all([delegations.stopChildren(run.threadId), runtime.stop(run.threadId, run.id)])
         return
       }
       case "answer": {
         const approval = runtime.view(Number.MAX_SAFE_INTEGER).approvals.find(item => item.id === command.answer.id)
         if (!approval || !family.has(approval.threadId)) throw new Error("This request is no longer pending.")
-        await runtime.answer(command.answer)
+        try { await runtime.answer(command.answer) }
+        catch (error) {
+          if (runtime.recordedRun(approval.runId)?.runtimeHostId || !runtime.hasApproval(approval.id, approval.runId)) {
+            throw new UnconfirmedAnswer("Check the original request on the desktop. Its outcome is unconfirmed.")
+          }
+          throw error
+        }
         return
       }
       case "delete": {
