@@ -41,9 +41,12 @@ type ChatRowProps = {
   showProject?: boolean
   last?: boolean
   live?: boolean
+  /** The chat shown beside the list. */
+  selected?: boolean
+  onOpen?: (chatId: string) => void
 }
 
-export const ChatRow = memo(function ChatRow({ chat, computer, showProject = true, live = true }: ChatRowProps) {
+export const ChatRow = memo(function ChatRow({ chat, computer, showProject = true, live = true, selected, onOpen }: ChatRowProps) {
   const theme = useTheme()
   const router = useRouter()
   const { models, projects, computers, chats, sidebarLayout } = useInbox()
@@ -214,7 +217,8 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showProject = tru
           onPress={() => {
             closeOpenRow()
             if (deleteError) setErrorState(null)
-            router.push(`/chat/${chat.id}`)
+            if (onOpen) onOpen(chat.id)
+            else router.push(`/chat/${chat.id}`)
           }}
           onLongPress={() => {
             closeOpenRow()
@@ -223,7 +227,7 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showProject = tru
           }}
           delayLongPress={320}
           accessibilityRole="button"
-          accessibilityState={{ disabled: deleting, busy: deleting }}
+          accessibilityState={{ disabled: deleting, busy: deleting, selected }}
           accessibilityLabel={[chat.title, chat.action ?? (working ? "Working" : undefined), computer?.name, project?.name].filter(Boolean).join(", ")}
           accessibilityActions={[
             { name: "pin", label: pinLabel },
@@ -233,7 +237,7 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showProject = tru
           onAccessibilityAction={({ nativeEvent }) => ({ pin, complete, delete: remove } as Record<string, () => void>)[nativeEvent.actionName]?.()}
           style={({ pressed }) => [
             styles.rowButton,
-            { backgroundColor: pressed ? theme.card : theme.background, opacity: deleting ? 0.55 : 1 },
+            { backgroundColor: selected ? theme.secondary : pressed ? theme.card : theme.background, opacity: deleting ? 0.55 : 1 },
           ]}
         >
           <View style={styles.rowInner}>

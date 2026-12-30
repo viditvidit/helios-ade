@@ -24,6 +24,16 @@ export function activitySections(chats: InboxChat[]): InboxSection[] {
   ].filter(section => section.data.length).map(section => ({ ...section, count: section.data.length }))
 }
 
+/** The desktop's Activity groups. Open chats without live work count as Working there too. */
+export function statusSections(chats: InboxChat[]): InboxSection[] {
+  const group = (chat: InboxChat): string => chat.status === "attention" || chat.status === "completed" ? chat.status
+    : chat.pinned ? "pinned" : chat.status === "review" ? "review" : "working"
+  return ["pinned", "attention", "review", "working", "completed"].map(id => {
+    const data = chats.filter(chat => group(chat) === id)
+    return { id, title: id === "pinned" ? "Pinned" : statusLabels[id as TileStatus], count: data.length, data }
+  }).filter(section => section.count)
+}
+
 /** Projects by latest activity. Pinned chats lead each project and completed ones end it. */
 export function projectSections({ projects }: Inbox, chats: InboxChat[], open: (projectId: string) => boolean): InboxSection[] {
   const rank = (chat: InboxChat) => chat.status === "completed" ? 2 : chat.pinned ? 0 : 1

@@ -17,6 +17,7 @@ import {
 } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { HeliosMark } from "@/ui/helios-mark"
+import { useConnection } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
 import { errorMessage, isPairingLink, manualPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
@@ -24,6 +25,8 @@ import { errorMessage, isPairingLink, manualPairingLink, pairWithLink, useIncomi
 type Mode = "welcome" | "scan" | "manual"
 
 export function PairingScreen() {
+  // As the first screen it sits inside the app's own side insets. As a sheet over saved chats it does not.
+  const edges = useConnection().state === "unpaired" ? ["top", "bottom"] as const : undefined
   const theme = useTheme()
   const incoming = useIncomingPairState()
   const [permission, requestPermission] = useCameraPermissions()
@@ -86,7 +89,7 @@ export function PairingScreen() {
     if (!granted) {
       const canAsk = permission?.canAskAgain !== false
       return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+        <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
           <View style={styles.topBar}>
             <Pressable
               accessibilityRole="button"
@@ -207,7 +210,7 @@ export function PairingScreen() {
     }
     const inputStyle = [styles.input, { color: theme.foreground, backgroundColor: theme.secondary, borderColor: theme.border }]
     return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+      <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View style={styles.topBar}>
             <Pressable
@@ -284,7 +287,7 @@ export function PairingScreen() {
   }
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+    <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.centeredScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.centerBlock}>
           <HeliosMark size={48} />
@@ -358,7 +361,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
-  actions: { paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8 },
+  actions: { width: "100%", maxWidth: 480, alignSelf: "center", paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8 },
   primaryButton: {
     minHeight: 52,
     borderRadius: 16,
