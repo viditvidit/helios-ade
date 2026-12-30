@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { seedDevHub } from "./scripts/seedDevHub.ts"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { defineConfig, loadEnv } from "vite"
 import type { Plugin } from "vite"
 import { viteStaticCopy } from "vite-plugin-static-copy"
 
@@ -16,11 +16,13 @@ function tauriDevHub(): Plugin {
   const token = randomBytes(32).toString("hex")
   return {
     name: "helios-dev-hub",
-    async configureServer() {
+    async configureServer(server) {
       // Separate from the packaged app's ~/.helios/hub so both can run at once.
       const directory = join(homedir(), ".helios", "hub-dev")
       await seedDevHub(join(homedir(), ".helios", "hub"), directory)
+      const { HELIOS_DEV_HUB_NODE } = loadEnv(server.config.mode, server.config.envDir, "HELIOS_DEV_HUB_NODE")
       const child = fork(fileURLToPath(new URL("./hub/server.ts", import.meta.url)), ["--data-dir", directory], {
+        execPath: HELIOS_DEV_HUB_NODE || process.execPath,
         env: { ...process.env, HELIOS_HUB_TOKEN: token, HELIOS_HUB_PORT: "1421" },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
       })
