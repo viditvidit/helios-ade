@@ -111,7 +111,9 @@ export class DeviceService {
   }
   async context(runId: string, path: 'read' | 'team', input: unknown) {
     if (path === "team" && (input as { tool?: string })?.tool === "helios_delegate_task") this.runtime.deviceQueue?.waitForResults(runId)
-    const id = randomUUID(), expires = Date.now() + 25_000
+    const tool = path === "team" ? (input as { tool?: string })?.tool : undefined
+    const timeout = tool === "helios_device_open" ? 200_000 : typeof tool === "string" && tool.startsWith("helios_device_") ? 90_000 : 25_000
+    const id = randomUUID(), expires = Date.now() + timeout
     this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
     // The coordinating hub is told at once and answers through reply(), which settles this wait.
     const answered = new Promise<{ result?: unknown; error?: string } | undefined>(resolve => {

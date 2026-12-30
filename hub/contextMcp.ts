@@ -30,7 +30,7 @@ createInterface({ input: process.stdin }).on("line", line => {
       const waitingForTask = name === delegationStatusTool.name && typeof (args as { waitForTaskId?: unknown } | undefined)?.waitForTaskId === "string"
       const call = () => fetch(reader ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(reader ? args ?? {} : { tool: name, args: args ?? {} }), signal: AbortSignal.timeout(30_000) })
+        body: JSON.stringify(reader ? args ?? {} : { tool: name, args: args ?? {} }), signal: AbortSignal.timeout(name === deviceOpenTool.name ? 210_000 : name?.startsWith("helios_device_") ? 95_000 : 30_000) })
       const deadline = Date.now() + (waitingForTask ? 195_000 : 180_000)
       while (true) {
         const started = Date.now()
@@ -40,6 +40,11 @@ createInterface({ input: process.stdin }).on("line", line => {
         const receipt = name === projectExecTool.name || name === appsExecuteTool.name || name === attachTool.name
         const waiting = waitingForTask ? result?.waitForResult === true : receipt && ["approval", "running"].includes(result?.state)
         if (!waiting || !response.ok || Date.now() >= deadline) {
+          if (response.ok && name === deviceScreenshotTool.name && typeof result?.data === "string") {
+            const { data, ...metadata } = result
+            send({ result: { content: [{ type: "image", mimeType: "image/png", data }, { type: "text", text: JSON.stringify(metadata) }] } })
+            break
+          }
           const commandFailed = receipt && (result?.state === "cancelled" ||
             (name === projectExecTool.name && result?.state === "completed" && result.exitCode !== 0))
           send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || commandFailed || ["failed", "uncertain"].includes(result?.state) } })
@@ -51,6 +56,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     } catch { send({ result: { content: [{ type: "text", text: [projectExecTool.name, appsExecuteTool.name].includes(String(request.params?.name)) ?
       "The operation status is unavailable. Use the same operation ID and inputs to check the receipt. Do not launch a replacement." :
       request.params?.name === attachTool.name ? "The attachment status is unavailable. Repeat the same call; files are not duplicated." :
+      request.params?.name?.startsWith("helios_device_") ? "Simulator result unavailable. Check the device state before repeating any action." :
       "Context unavailable. Retry the read; do not assume missing evidence." }], isError: true } }) }
   })()
 })

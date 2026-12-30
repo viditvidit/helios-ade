@@ -57,7 +57,7 @@ import { ScratchpadsStore } from "./scratchpads.ts"
 import { ReplyMediaFiles } from "./replyMedia.ts"
 import { attachTool, deviceActTool, deviceCloseTool, deviceListTool, deviceOpenTool, deviceScreenshotTool, discardDelegationTool } from "./coordinationTools.ts"
 import { SimulatorManager } from "./simulatorManager.ts"
-import { proxyDeviceHubHttp, proxyDeviceHubWebSocket } from "./simulatorProxy.ts"
+import { proxyVideo } from "./simulatorProxy.ts"
 import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
@@ -280,7 +280,7 @@ const server = createServer(async (request, response) => {
   }
   const requestPath = (request.url ?? "/").split("?", 1)[0]
   const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
-  const simulatorTicketRequest = request.method === "GET" && (requestPath === "/simulator/frame" || requestPath.startsWith("/simulator/proxy/"))
+  const simulatorTicketRequest = request.method === "GET" && (requestPath === "/simulator/frame" || requestPath === "/simulator/video")
   if (!contextRequest && !simulatorTicketRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
@@ -320,12 +320,12 @@ const server = createServer(async (request, response) => {
       response.end(png)
       return
     }
-    else if (request.method === "GET" && url.pathname.startsWith("/simulator/proxy/")) {
+    else if (request.method === "GET" && url.pathname === "/simulator/video") {
       const ticket = simulators.tickets.get(url.searchParams.get("ticket"))
       if (!ticket) { response.writeHead(401); response.end(); return }
       const endpoint = simulators.endpoint()
       if (!endpoint || ticket.computerId !== "local") { response.writeHead(503, { "Content-Type": "application/json" }); response.end(JSON.stringify({ error: "Simulator stream helper is not running" })); return }
-      proxyDeviceHubHttp(endpoint, url.pathname.slice("/simulator/proxy".length), "read", request, response)
+      proxyVideo(endpoint, ticket, response)
       return
     }
     else if (request.method === "GET" && url.pathname === "/simulator/list") result = await simulators.list(url.searchParams.get("computerId") ?? undefined)
@@ -696,7 +696,7 @@ const server = createServer(async (request, response) => {
             break
           }
           case "/simulator/stream/close":
-            simulators.closeStream(String(input.computerId ?? "local"), input.deviceId, typeof input.threadId === "string" ? input.threadId : undefined)
+            simulators.tickets.revoke(input.ticketId)
             result = {}
             break
           case "/simulator/input":
@@ -760,13 +760,6 @@ server.on("upgrade", (request, socket, head) => {
   const origin = request.headers.origin
   const upgradeUrl = new URL(request.url ?? "/", "http://localhost")
   if (origin && !origins.has(origin)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
-  if (upgradeUrl.pathname.startsWith("/simulator/proxy/")) {
-    const ticket = simulators.tickets.get(upgradeUrl.searchParams.get("ticket"))
-    const endpoint = simulators.endpoint()
-    if (!ticket || !endpoint || ticket.computerId !== "local") { socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n"); return }
-    proxyDeviceHubWebSocket(endpoint, upgradeUrl.pathname.slice("/simulator/proxy".length), request, socket, head)
-    return
-  }
   if (upgradeUrl.pathname !== "/ws") { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
   const peer = acceptWebSocket(request, socket)
   if (peer) { push.attach(peer); if (head.length) socket.unshift(head) }

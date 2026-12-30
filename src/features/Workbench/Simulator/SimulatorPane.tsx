@@ -103,16 +103,16 @@ export function SimulatorPane({
   const inputBlocked = Boolean(sim.stream?.inputBlocked || sim.selectedDevice?.inputBlocked)
   const showHelperBanner = Boolean(
     host &&
-    host.online &&
+    host.computerId === "local" && host.online &&
     host.enabled &&
     !host.tools.deviceHub.installed && !inputBlocked && sim.streamPhase === "ready" &&
     !dismissedHelperHosts[host.computerId],
   )
   const installingHelper = Boolean(host && (sim.installingHostId === host.computerId || host.tools.deviceHub.installing))
   const agentDriving = Boolean(bindingForDevice?.agentDriving)
-  const agentControlAllowed = Boolean(sim.effectiveBinding?.agentControlAllowed)
+  const agentControlAllowed = Boolean(bindingForDevice?.agentControlAllowed)
   const controlsDisabled = sim.streamPhase !== "ready" || sim.shuttingDown
-  const needsInputHelper = selection.platform === "ios" && !host?.tools.deviceHub.installed && !host?.tools.agentDevice.installed
+  const needsInputHelper = selection.platform === "ios" && !sim.stream?.helperRunning
   const inputDisabled = Boolean(controlsDisabled || inputBlocked || needsInputHelper)
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -174,8 +174,8 @@ export function SimulatorPane({
         shuttingDown={sim.shuttingDown}
         controlsDisabled={controlsDisabled}
         inputDisabled={inputDisabled}
-        onBackToDevices={() => onSelect(undefined)}
-        onSelectDevice={onSelect}
+        onBackToDevices={() => void sim.selectDevice()}
+        onSelectDevice={device => void sim.selectDevice(device)}
         onAction={action => void sim.sendInput(action)}
         onRotate={() => void sim.rotate()}
         onAttachScreenshot={handleAttachScreenshot}
@@ -263,11 +263,11 @@ export function SimulatorPane({
           </div>
         )}
 
-        {sim.actionError && (
+        {(sim.actionError || sim.stream?.helperError) && (
           <Alert variant="destructive" className="py-2">
             <Icon icon={Alert02Icon} size={15} />
             <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
-              <AlertDescription>{sim.actionError}</AlertDescription>
+              <AlertDescription>{sim.actionError || sim.stream?.helperError}</AlertDescription>
               <Button type="button" variant="ghost" size="xs" onClick={sim.clearActionError}>
                 Dismiss
               </Button>

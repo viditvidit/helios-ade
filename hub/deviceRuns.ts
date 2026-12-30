@@ -19,6 +19,7 @@ export class DeviceRuns {
   private runtime: Runtime
   private cursors = new Map<string, Cursor>()
   private links = new Map<string, { socket?: WebSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }>()
+  private opening = new Set<string>()
   private replies = new Map<string, { id: string; result?: unknown; error?: string }>()
   private pending = new Map<string, Promise<void>>()
   handle: (hostId: string, runId: string, path: 'read' | 'team', input: unknown) => Promise<unknown> = async () => { throw new Error('Shared context unavailable') }
@@ -98,16 +99,28 @@ export class DeviceRuns {
     for (const request of result.requests) {
       if (!Number.isFinite(request.remainingMs) || Date.now() - received >= request.remainingMs) continue
       const key = `${hostId}:${request.id}`
-      let reply = this.replies.get(key)
-      if (!reply) {
-        try { reply = { id: request.id, result: await this.handle(hostId, request.runId, request.path, request.input) } }
-        catch (error) { reply = { id: request.id, error: error instanceof Error ? error.message : String(error) } }
-        this.replies.set(key, reply)
+      // A cold simulator boot must not hold the ordered stream of run updates.
+      if (request.path === "team" && (request.input as { tool?: string })?.tool === "helios_device_open") {
+        if (this.opening.has(key)) continue
+        this.opening.add(key)
+        void this.respond(hostId, key, request).catch(() => this.links.get(hostId)?.socket?.close())
+          .finally(() => this.opening.delete(key))
+        continue
       }
-      await this.devices.call(hostId, '/device/reply', reply)
+      await this.respond(hostId, key, request)
     }
     const pending = new Set(result.requests.map(r => `${hostId}:${r.id}`))
     for (const id of this.replies.keys()) if (id.startsWith(`${hostId}:`) && !pending.has(id)) this.replies.delete(id)
+  }
+
+  private async respond(hostId: string, key: string, request: DevicePoll["requests"][number]) {
+    let reply = this.replies.get(key)
+    if (!reply) {
+      try { reply = { id: request.id, result: await this.handle(hostId, request.runId, request.path, request.input) } }
+      catch (error) { reply = { id: request.id, error: error instanceof Error ? error.message : String(error) } }
+      this.replies.set(key, reply)
+    }
+    await this.devices.call(hostId, '/device/reply', reply)
   }
   close() { for (const link of this.links.values()) { link.closed = true; clearTimeout(link.timer); link.socket?.close() } this.links.clear() }
 }

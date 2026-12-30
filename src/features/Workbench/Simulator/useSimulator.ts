@@ -138,7 +138,7 @@ export function useSimulator({
 
   // Open stream when a device is selected (booting first if needed), and close it on unmount/switch without powering off.
   useEffect(() => {
-    if (!client || !selection || hostOffline || !visible) {
+    if (!client || !selection || hostOffline || !visible || documentHidden) {
       setStream(undefined)
       setStreamPhase("idle")
       setStreamError(undefined)
@@ -148,6 +148,8 @@ export function useSimulator({
     }
 
     let cancelled = false
+    let ticketId: string | undefined
+    let renew: number | undefined
     const { computerId, deviceId, platform } = selection
     setStream(undefined)
     setStreamError(undefined)
@@ -179,9 +181,12 @@ export function useSimulator({
       try {
         const opened = await client.openStream(computerId, deviceId, platform, threadId)
         if (cancelled) {
-          void client.closeStream(computerId, deviceId, threadId).catch(() => {})
+          void client.closeStream(opened.ticketId).catch(() => {})
           return
         }
+        ticketId = opened.ticketId
+        // Continuous video makes no further HTTP requests to refresh the ticket.
+        renew = window.setTimeout(() => setStreamRetry(count => count + 1), 25 * 60_000)
         setStream(opened)
         setStreamPhase("ready")
       } catch (error) {
@@ -194,9 +199,10 @@ export function useSimulator({
     void start()
     return () => {
       cancelled = true
-      void client.closeStream(computerId, deviceId, threadId).catch(() => {})
+      window.clearTimeout(renew)
+      if (ticketId) void client.closeStream(ticketId).catch(() => {})
     }
-  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, hostOffline, visible])
+  }, [client, selection?.computerId, selection?.deviceId, selection?.platform, threadId, streamRetry, hostOffline, visible, documentHidden])
 
   const useMjpeg = Boolean(stream?.helperRunning && stream.mjpegUrl && !mjpegFailed)
   const shouldPollFrames = Boolean(visible && !documentHidden && stream?.frameUrl && !useMjpeg && streamPhase === "ready")
@@ -268,6 +274,18 @@ export function useSimulator({
     }
   }, [client, selection?.computerId])
 
+  const selectDevice = useCallback(async (next?: SimulatorSelection) => {
+    if (!client) return
+    try {
+      if (next) await client.setAgentControl(threadId, false, next)
+      else if (effectiveBinding) await client.takeControl(threadId)
+      setLocalBinding(undefined)
+      onSelect(next)
+    } catch (error) {
+      setActionError(errorMessage(error, "Could not change simulator."))
+    }
+  }, [client, effectiveBinding, threadId, onSelect])
+
   const bootAndOpen = useCallback(async (device: SimulatorDevice) => {
     if (!client) return
     const key = `${device.computerId}:${device.id}`
@@ -278,13 +296,14 @@ export function useSimulator({
         ? device
         : await client.boot(device.computerId, device.id, device.platform)
       setHosts(current => patchDevice(current, device.computerId, device.id, () => booted))
+      await client.setAgentControl(threadId, false, selectionFor(booted))
       onSelect(selectionFor(booted))
     } catch (error) {
       setHostsError(errorMessage(error, `Could not boot ${device.name}.`))
     } finally {
       setBootingDeviceKey(undefined)
     }
-  }, [client, onSelect])
+  }, [client, onSelect, threadId])
 
   const shutdown = useCallback(async () => {
     if (!client || !selection) return
@@ -409,6 +428,7 @@ export function useSimulator({
     enableHost,
     installDeviceHub,
     bootAndOpen,
+    selectDevice,
     shutdown,
     sendInput,
     rotate,
@@ -417,6 +437,9 @@ export function useSimulator({
     takeControl,
     captureScreenshot,
     retryStream,
-    clearActionError: () => setActionError(undefined),
+    clearActionError: () => {
+      setActionError(undefined)
+      setStream(current => current && ({ ...current, helperError: undefined }))
+    },
   }
 }

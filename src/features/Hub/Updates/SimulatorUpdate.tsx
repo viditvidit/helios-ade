@@ -51,7 +51,7 @@ export function SimulatorUpdate({ client, hostId, revision, disabled }: {
   }
 
   const tools = [
-    { title: "Simulator stream helper", status: host.tools.deviceHub },
+    ...(hostId === "local" ? [{ title: "Simulator stream helper", status: host.tools.deviceHub }] : []),
     { title: "Simulator agent tools", status: host.tools.agentDevice },
   ]
 

@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import { join } from "node:path"
@@ -17,7 +17,7 @@ import type {
 import type { Devices } from "./devices.ts"
 import type { Hosts } from "./hosts.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
-import { StreamTicketStore, type DeviceHubEndpoint } from "./simulatorProxy.ts"
+import { iosInput, startIosPreview, StreamTicketStore, type DeviceHubEndpoint } from "./simulatorProxy.ts"
 import {
   detectLocalCapabilities,
   ensureSimulatorTool,
@@ -25,7 +25,6 @@ import {
   isToolInstalled,
   repairIosInputServices,
   resolveAndroidSdk,
-  simulatorRuntimeDir,
   toolPaths,
   toolSpecs,
   type SimulatorToolName,
@@ -36,10 +35,7 @@ import { projectWritesAllowed } from "./workspaceApproval.ts"
 const execute = promisify(execFile)
 const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024
 const HUB_READY_TIMEOUT_MS = 20_000
-const HUB_TOKEN_PATTERN = /\btoken=([\w.~-]+)/
-const HUB_PORT_PATTERN = /https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/
-
-type SavedHubState = { pid: number; port: number; startedAt: number }
+const HUB_TOKEN_PATTERN = /\btoken=([\w.~-]+)\s/
 
 type ChatBindingRecord = SimulatorChatBinding & {
   epoch: number
@@ -85,8 +81,6 @@ export class SimulatorManager {
   private hubStarting?: Promise<DeviceHubEndpoint | undefined>
   private installing = new Set<SimulatorToolName>()
   private bindings = new Map<string, ChatBindingRecord>()
-  private activeStreams = new Map<string, Set<string>>()
-  private statePath: string
   private readonly store: Store
   private readonly dataDirectory: string
   private readonly hosts?: Hosts
@@ -103,22 +97,11 @@ export class SimulatorManager {
     this.dataDirectory = dataDirectory
     this.hosts = hosts
     this.devices = devices
-    this.statePath = join(simulatorRuntimeDir(dataDirectory), "device-hub.json")
-    void this.cleanupOrphanedHub()
+    this.enabled = store.db.prepare("SELECT value FROM metadata WHERE key='simulators_enabled'").get()?.value !== "0"
   }
 
   private notify() {
     this.onChange?.()
-  }
-
-  private async cleanupOrphanedHub() {
-    try {
-      const raw = JSON.parse(await readFile(this.statePath, "utf8")) as SavedHubState
-      if (Number.isInteger(raw?.pid) && raw.pid > 1) {
-        try { process.kill(raw.pid, "SIGTERM") } catch { /* already gone */ }
-      }
-      await rm(this.statePath, { force: true })
-    } catch { /* no state file */ }
   }
 
   isEnabled() {
@@ -147,6 +130,15 @@ export class SimulatorManager {
   ): ChatBindingRecord {
     const existing = this.bindings.get(threadId)
     if (existing) {
+      if (existing.computerId !== device.computerId || existing.deviceId !== device.deviceId || existing.platform !== device.platform) {
+        existing.epoch++
+        existing.agentControlAllowed = false
+        existing.agentDriving = false
+        existing.activeRunId = undefined
+        existing.deviceName = undefined
+        existing.lastAction = undefined
+        existing.openedByAgentAt = undefined
+      }
       existing.computerId = device.computerId
       existing.platform = device.platform
       existing.deviceId = device.deviceId
@@ -214,8 +206,14 @@ export class SimulatorManager {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
       return this.devices.call<SimulatorHostCapabilities>(computerId, "/device/simulator/enabled", { enabled })
     }
+    this.store.db.prepare("INSERT OR REPLACE INTO metadata (key,value) VALUES ('simulators_enabled',?)").run(enabled ? "1" : "0")
     this.enabled = enabled
-    if (!enabled) await this.stopDeviceHub()
+    if (!enabled) {
+      for (const binding of this.bindings.values()) {
+        if (binding.computerId === "local") this.takeControl(binding.threadId)
+      }
+      await this.stopDeviceHub()
+    }
     this.notify()
     return this.localCapabilities()
   }
@@ -257,6 +255,7 @@ export class SimulatorManager {
           } satisfies SimulatorHostCapabilities
         }
         try {
+          if (!this.devices!.connection(host.id).catalog?.simulators) throw new Error("Update the device runtime in Settings → Updates to use simulators.")
           const remote = await this.devices!.call<SimulatorHostCapabilities>(host.id, "/device/simulator/capabilities")
           return {
             ...remote,
@@ -292,7 +291,7 @@ export class SimulatorManager {
   async installTools(computerId = "local", tool?: SimulatorToolName): Promise<SimulatorHostCapabilities> {
     if (computerId !== "local") {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
-      return this.devices.call<SimulatorHostCapabilities>(computerId, "/device/simulator/install", { tool })
+      return this.devices.call<SimulatorHostCapabilities>(computerId, "/device/simulator/install", { tool }, 660_000)
     }
     const targets: SimulatorToolName[] = tool ? [tool] : ["expo-device-hub", "agent-device"]
     for (const target of targets) this.installing.add(target)
@@ -311,11 +310,9 @@ export class SimulatorManager {
     if (this.hubEndpoint) return this.hubEndpoint
     if (this.hubStarting) return this.hubStarting
 
-    const specs = await toolSpecs()
-    const installed = await isToolInstalled(this.dataDirectory, specs["expo-device-hub"])
-    if (!installed) return undefined
-
     this.hubStarting = (async () => {
+      const specs = await toolSpecs()
+      if (!(await isToolInstalled(this.dataDirectory, specs["expo-device-hub"]))) return undefined
       const paths = toolPaths(this.dataDirectory, specs["expo-device-hub"])
       const port = await allocateLoopbackPort()
       const sdk = await resolveAndroidSdk()
@@ -324,46 +321,40 @@ export class SimulatorManager {
         ...(sdk.sdkDir ? { ANDROID_HOME: sdk.sdkDir, ANDROID_SDK_ROOT: sdk.sdkDir } : {}),
         ...(process.platform === "darwin" ? { EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS ?? "-gpu host" } : {}),
       }
-      const args = [paths.entryPath, "--port", String(port), "--host", "127.0.0.1", "--no-open"]
+      if (!this.enabled) return undefined
+      const args = [paths.entryPath, "--port", String(port), "--host", "127.0.0.1", "--require-token"]
       const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"] })
       this.hubProcess = child
 
-      let detectedPort = port
-      let detectedToken: string | undefined
-      let settled = false
-
-      const ready = await new Promise<DeviceHubEndpoint | undefined>(resolve => {
-        const timer = setTimeout(() => {
-          if (!settled) { settled = true; resolve({ port: detectedPort, token: detectedToken }) }
-        }, HUB_READY_TIMEOUT_MS)
-
+      const endpoint = await new Promise<DeviceHubEndpoint | undefined>(resolve => {
+        const timer = setTimeout(() => { child.kill(); resolve(undefined) }, HUB_READY_TIMEOUT_MS)
+        let log = ""
         const inspect = (chunk: Buffer) => {
-          const text = chunk.toString("utf8")
-          const tokenMatch = HUB_TOKEN_PATTERN.exec(text)
-          if (tokenMatch) detectedToken = tokenMatch[1]
-          const portMatch = HUB_PORT_PATTERN.exec(text)
-          if (portMatch) detectedPort = Number(portMatch[1])
-          if (!settled && (portMatch || /listening|ready|started/i.test(text))) {
-            settled = true
+          log = (log + chunk.toString()).slice(-4096)
+          const token = HUB_TOKEN_PATTERN.exec(log)?.[1]
+          if (token) {
             clearTimeout(timer)
-            resolve({ port: detectedPort, token: detectedToken })
+            child.stdout.off("data", inspect)
+            child.stdout.resume()
+            resolve({ port, token })
           }
         }
-        child.stdout?.on("data", inspect)
-        child.stderr?.on("data", inspect)
-        child.once("exit", () => {
-          this.hubProcess = undefined
-          this.hubEndpoint = undefined
-          if (!settled) { settled = true; clearTimeout(timer); resolve(undefined) }
-        })
+        child.stdout.on("data", inspect)
+        child.stderr.resume()
+        const exited = () => {
+          clearTimeout(timer)
+          if (this.hubProcess === child) {
+            this.hubProcess = undefined
+            this.hubEndpoint = undefined
+          }
+          resolve(undefined)
+        }
+        child.once("error", exited)
+        child.once("exit", exited)
       })
-
-      if (ready && child.pid) {
-        this.hubEndpoint = ready
-        await mkdir(simulatorRuntimeDir(this.dataDirectory), { recursive: true, mode: 0o700 })
-        await writeFile(this.statePath, JSON.stringify({ pid: child.pid, port: ready.port, startedAt: Date.now() }), "utf8").catch(() => {})
-      }
-      return ready
+      if (!endpoint || this.hubProcess !== child) throw new Error("The simulator helper failed to start. Check Settings → Updates.")
+      this.hubEndpoint = endpoint
+      return endpoint
     })()
 
     try {
@@ -375,7 +366,7 @@ export class SimulatorManager {
 
   async stopDeviceHub() {
     this.tickets.clear()
-    this.activeStreams.clear()
+    await this.hubStarting?.catch(() => {})
     const child = this.hubProcess
     this.hubProcess = undefined
     this.hubEndpoint = undefined
@@ -389,7 +380,6 @@ export class SimulatorManager {
         child.once("exit", () => { clearTimeout(timer); resolve() })
       })
     }
-    await rm(this.statePath, { force: true }).catch(() => {})
   }
 
   async boot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<SimulatorDevice> {
@@ -398,7 +388,7 @@ export class SimulatorManager {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
       const host = this.hosts?.hosts().find(host => host.id === computerId)
       if (!host) throw new Error("Simulator computer is unavailable.")
-      const device = await this.devices.call<SimulatorDevice>(computerId, "/device/simulator/boot", { deviceId: id, platform })
+      const device = await this.devices.call<SimulatorDevice>(computerId, "/device/simulator/boot", { deviceId: id, platform }, 150_000)
       return { ...device, computerId, computerName: host.name }
     }
     if (!this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
@@ -409,7 +399,7 @@ export class SimulatorManager {
         const msg = error instanceof Error ? error.message : String(error)
         if (!/Unable to boot device in current state: Booted/i.test(msg)) throw error
       }
-      await execute("xcrun", ["simctl", "bootstatus", id, "-b"], { timeout: 60_000 }).catch(() => {})
+      await execute("xcrun", ["simctl", "bootstatus", id, "-b"], { timeout: 60_000 })
       const caps = await this.localCapabilities()
       const found = caps.devices.find(device => device.id === id)
       return found ?? { id, name: id, platform: "ios", state: "booted", computerId: "local", computerName: "This computer" }
@@ -423,29 +413,34 @@ export class SimulatorManager {
       const avdName = id.slice(4)
       const args = ["-avd", avdName, "-no-window", "-no-boot-anim", ...(process.platform === "darwin" ? ["-gpu", "host"] : [])]
       const child = spawn(sdk.emulator, args, { detached: true, stdio: "ignore" })
+      await new Promise<void>((resolve, reject) => {
+        child.once("error", reject)
+        child.once("spawn", resolve)
+      })
       child.unref()
-      const deadline = Date.now() + 60_000
-      while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 1500))
-        const caps = await this.localCapabilities()
-        const booted = caps.devices.find(device => device.platform === "android" && device.state === "booted" &&
-          (device.name === avdName || device.name.replace(/\s+/g, "_") === avdName))
-        if (booted) return booted
-      }
-      throw new Error(`Timed out waiting for Android emulator ${avdName} to boot.`)
     }
-    const caps = await this.localCapabilities()
-    return caps.devices.find(device => device.id === id) ?? { id, name: id, platform: "android", state: "booted", computerId: "local", computerName: "This computer" }
+    const deadline = Date.now() + 75_000
+    do {
+      const caps = await this.localCapabilities()
+      const booted = caps.devices.find(device => device.platform === "android" && device.state === "booted" &&
+        (id.startsWith("avd:") ? device.name === id.slice(4) : device.id === id))
+      if (booted) return booted
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    } while (Date.now() < deadline)
+    throw new Error(`Timed out waiting for Android emulator ${id} to boot.`)
   }
 
   async shutdown(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<void> {
     const id = validateDeviceId(deviceId)
+    this.tickets.revokeForDevice(computerId, id)
+    for (const binding of this.bindings.values()) {
+      if (binding.computerId === computerId && binding.deviceId === id) this.takeControl(binding.threadId)
+    }
     if (computerId !== "local") {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
       await this.devices.call(computerId, "/device/simulator/shutdown", { deviceId: id, platform })
       return
     }
-    this.tickets.revokeForDevice(computerId, id)
     if (platform === "ios") {
       await execute("xcrun", ["simctl", "shutdown", id], { timeout: 20_000 }).catch(error => {
         if (!/current state: Shutdown/i.test(String(error))) throw error
@@ -468,48 +463,42 @@ export class SimulatorManager {
   ): Promise<SimulatorStreamInfo> {
     const id = validateDeviceId(deviceId)
     if (!this.enabled && computerId === "local") throw new Error("Simulators are turned off in Settings → Devices.")
-    const endpoint = computerId === "local" ? await this.startDeviceHubIfInstalled() : undefined
+    if (threadId) {
+      const binding = this.bindings.get(threadId)
+      if (binding?.computerId !== computerId || binding.deviceId !== id || binding.platform !== platform) {
+        this.ensureBinding(threadId, { computerId, deviceId: id, platform })
+        this.notify()
+      }
+    }
+    let endpoint: DeviceHubEndpoint | undefined
+    let helperError: string | undefined
+    if (computerId === "local") {
+      try {
+        endpoint = await this.startDeviceHubIfInstalled()
+        if (endpoint && platform === "ios") await startIosPreview(endpoint, id)
+      } catch (error) {
+        helperError = error instanceof Error ? error.message : "Could not start simulator preview."
+        endpoint = undefined
+      }
+    }
+    if (!this.enabled && computerId === "local") throw new Error("Simulators are turned off in Settings → Devices.")
     const ticket = this.tickets.issue({ computerId, deviceId: id, platform, threadId })
-    const key = `${computerId}:${id}`
-    const watchers = this.activeStreams.get(key) ?? new Set<string>()
-    watchers.add(threadId ?? ticket.id)
-    this.activeStreams.set(key, watchers)
-
     const inputBlocked = computerId === "local" && platform === "ios"
       ? await isIosInputBlockedByDeviceHub(id)
       : false
 
     const base = hubOrigin.replace(/\/$/, "")
     const frameUrl = `${base}/simulator/frame?ticket=${encodeURIComponent(ticket.id)}`
-    const mjpegUrl = endpoint
-      ? `${base}/simulator/proxy/api/devices/${encodeURIComponent(id)}/stream?ticket=${encodeURIComponent(ticket.id)}`
-      : undefined
-    const wsUrl = endpoint
-      ? `${base.replace(/^http/, "ws")}/simulator/proxy/api/devices/${encodeURIComponent(id)}/ws?ticket=${encodeURIComponent(ticket.id)}`
-      : undefined
-
     return {
       computerId,
       deviceId: id,
       platform,
-      mjpegUrl,
-      wsUrl,
+      ticketId: ticket.id,
+      mjpegUrl: endpoint ? `${base}/simulator/video?ticket=${ticket.id}` : undefined,
       frameUrl,
       helperRunning: Boolean(endpoint),
+      helperError,
       inputBlocked,
-    }
-  }
-
-  closeStream(computerId: string, deviceId: string, threadId?: string) {
-    const id = validateDeviceId(deviceId)
-    this.tickets.revokeForDevice(computerId, id, threadId)
-    const key = `${computerId}:${id}`
-    const watchers = this.activeStreams.get(key)
-    if (watchers && threadId) {
-      watchers.delete(threadId)
-      if (!watchers.size) this.activeStreams.delete(key)
-    } else {
-      this.activeStreams.delete(key)
     }
   }
 
@@ -520,6 +509,7 @@ export class SimulatorManager {
       const encoded = await this.devices.call<{ base64: string }>(computerId, "/device/simulator/screenshot", { deviceId: id, platform })
       return Buffer.from(encoded.base64, "base64")
     }
+    if (!this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
     if (platform === "ios") {
       // Xcode 27 can treat "-" as a literal filename and return empty stdout.
       const directory = await mkdtemp(join(tmpdir(), "helios-simulator-"))
@@ -549,16 +539,14 @@ export class SimulatorManager {
     await repairIosInputServices(id)
   }
 
-  private async androidScreenSize(adb: string, serial: string): Promise<{ width: number; height: number }> {
-    try {
-      const { stdout } = await execute(adb, ["-s", serial, "shell", "wm", "size"], { timeout: 5000 })
-      const match = /(\d+)x(\d+)/.exec(stdout)
-      if (match) return { width: Number(match[1]), height: Number(match[2]) }
-    } catch { /* fallback */ }
-    return { width: 1080, height: 2400 }
+  private async androidScreenSize(serial: string): Promise<{ width: number; height: number }> {
+    // The captured frame includes rotation and any display size override.
+    const png = await this.captureScreenshot("local", serial, "android")
+    if (png.length < 24 || png.toString("ascii", 12, 16) !== "IHDR") throw new Error("Invalid Android screen capture.")
+    return { width: png.readUInt32BE(16) - 1, height: png.readUInt32BE(20) - 1 }
   }
 
-  private async runAgentDevice(args: string[]): Promise<string | undefined> {
+  private async runAgentDevice(platform: SimulatorPlatform, id: string, args: string[]): Promise<string | undefined> {
     const specs = await toolSpecs()
     if (!(await isToolInstalled(this.dataDirectory, specs["agent-device"]))) return undefined
     const paths = toolPaths(this.dataDirectory, specs["agent-device"])
@@ -567,31 +555,16 @@ export class SimulatorManager {
       ...process.env,
       ...(sdk.sdkDir ? { ANDROID_HOME: sdk.sdkDir, ANDROID_SDK_ROOT: sdk.sdkDir } : {}),
     }
-    const { stdout } = await execute(process.execPath, [paths.entryPath, ...args], {
+    const target = ["--platform", platform, platform === "ios" ? "--udid" : "--serial", id, "--session", "helios-" + id]
+    const run = (command: string[]) => execute(process.execPath, [paths.entryPath, ...command, ...target], {
       env,
       timeout: 30_000,
       maxBuffer: 8 * 1024 * 1024,
     })
-    return stdout
-  }
-
-  private async postDeviceHub(path: string, body: Record<string, unknown>): Promise<boolean> {
-    if (!this.hubEndpoint) return false
-    const query = this.hubEndpoint.token ? `?token=${encodeURIComponent(this.hubEndpoint.token)}` : ""
-    try {
-      const response = await fetch(`http://127.0.0.1:${this.hubEndpoint.port}${path}${query}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(this.hubEndpoint.token ? { Authorization: `Bearer ${this.hubEndpoint.token}` } : {}),
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10_000),
-      })
-      return response.ok
-    } catch {
-      return false
-    }
+    // Android needs a session. An iOS snapshot attaches to the foreground app.
+    if (platform === "android") await run(["open", "--no-snapshot"])
+    else if (args[0] === "press") await run(["snapshot", "--json"])
+    return (await run(args)).stdout
   }
 
   async sendInput(
@@ -612,60 +585,13 @@ export class SimulatorManager {
       if (await isIosInputBlockedByDeviceHub(id)) {
         throw new Error("Apple Device Hub has shadowed simulator input. Click Repair input in the Simulator tab.")
       }
-      if (action.kind === "tap") {
-        const x = clamp01(action.x, "x")
-        const y = clamp01(action.y, "y")
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/tap`, { x, y, normalized: true })) return
-        const ran = await this.runAgentDevice(["--device", id, "tap", String(x), String(y)]).catch(() => undefined)
-        if (ran !== undefined) return
-        throw new Error("Install the simulator helper (expo-device-hub or agent-device) in Settings → Updates to send iOS taps.")
-      }
-      if (action.kind === "swipe") {
-        const x = clamp01(action.x, "x")
-        const y = clamp01(action.y, "y")
-        const endX = clamp01(action.endX, "endX")
-        const endY = clamp01(action.endY, "endY")
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/swipe`, { x, y, endX, endY, durationMs: action.durationMs ?? 250, normalized: true })) return
-        const ran = await this.runAgentDevice(["--device", id, "swipe", String(x), String(y), String(endX), String(endY)]).catch(() => undefined)
-        if (ran !== undefined) return
-        throw new Error("Install the simulator helper to send iOS swipes.")
-      }
-      if (action.kind === "type") {
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/type`, { text: action.text })) return
-        const ran = await this.runAgentDevice(["--device", id, "type", action.text]).catch(() => undefined)
-        if (ran !== undefined) return
-        // Copy to simulator pasteboard as a fallback when no helper is installed.
-        await new Promise<void>((resolve, reject) => {
-          const proc = spawn("xcrun", ["simctl", "pbcopy", id], { stdio: ["pipe", "ignore", "pipe"] })
-          proc.stdin.end(action.text)
-          proc.once("exit", code => code === 0 ? resolve() : reject(new Error("Could not copy text to iOS Simulator.")))
-          proc.once("error", reject)
-        })
+      if (action.kind === "button" && action.button === "shake") {
+        await execute("xcrun", ["simctl", "spawn", id, "notifyutil", "-p", "com.apple.UIKit.SimulatorShake"], { timeout: 10_000 })
         return
       }
-      if (action.kind === "key") {
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/key`, { key: action.key })) return
-        const ran = await this.runAgentDevice(["--device", id, "press", action.key]).catch(() => undefined)
-        if (ran !== undefined) return
-        throw new Error("Install the simulator helper to send iOS hardware keys.")
-      }
-      if (action.kind === "button") {
-        if (action.button === "shake") {
-          await execute("xcrun", ["simctl", "spawn", id, "notifyutil", "-p", "com.apple.UIKit.SimulatorShake"], { timeout: 10_000 })
-          return
-        }
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/button`, { button: action.button })) return
-        const ran = await this.runAgentDevice(["--device", id, action.button === "home" ? "home" : "button", action.button]).catch(() => undefined)
-        if (ran !== undefined) return
-        throw new Error(`Install the simulator helper to press ${action.button} on iOS Simulator.`)
-      }
-      if (action.kind === "rotate") {
-        if (await this.postDeviceHub(`/api/devices/${encodeURIComponent(id)}/rotate`, { orientation: action.orientation })) return
-        const ran = await this.runAgentDevice(["--device", id, "rotate", action.orientation]).catch(() => undefined)
-        if (ran !== undefined) return
-        throw new Error("Install the simulator helper to rotate iOS Simulator.")
-      }
-      return
+      const endpoint = await this.startDeviceHubIfInstalled()
+      if (!endpoint) throw new Error("Install the iOS stream helper in Settings → Updates, then reconnect the simulator.")
+      return iosInput(endpoint, id, action)
     }
 
     // Android input via adb shell input (works out of the box even without expo-device-hub)
@@ -673,14 +599,14 @@ export class SimulatorManager {
     if (!sdk.adb) throw new Error("Android SDK Platform-Tools (adb) not found.")
     const adb = sdk.adb
     if (action.kind === "tap") {
-      const { width, height } = await this.androidScreenSize(adb, id)
+      const { width, height } = await this.androidScreenSize(id)
       const px = Math.round(clamp01(action.x, "x") * width)
       const py = Math.round(clamp01(action.y, "y") * height)
       await execute(adb, ["-s", id, "shell", "input", "tap", String(px), String(py)], { timeout: 10_000 })
       return
     }
     if (action.kind === "swipe") {
-      const { width, height } = await this.androidScreenSize(adb, id)
+      const { width, height } = await this.androidScreenSize(id)
       const x1 = Math.round(clamp01(action.x, "x") * width)
       const y1 = Math.round(clamp01(action.y, "y") * height)
       const x2 = Math.round(clamp01(action.endX, "endX") * width)
@@ -766,36 +692,26 @@ export class SimulatorManager {
     const deviceId = validateDeviceId(args.deviceId)
     const callerHost = this.callerComputer(caller)
     const computerId = typeof args.computerId === "string" ? args.computerId : callerHost
-    if (computerId !== callerHost) {
-      throw new Error(`This turn runs on "${callerHost}", not "${computerId}". Choose a simulator on "${callerHost}".`)
+    const existing = this.assertAgentControl(caller, computerId)
+    const epoch = existing.epoch
+    const check = () => {
+      if (caller.state !== "running" || caller.stopRequested || existing.epoch !== epoch || !existing.agentControlAllowed || existing.activeRunId !== caller.id ||
+          this.bindings.get(caller.threadId) !== existing) throw new Error("Simulator control ended while opening the device.")
     }
-    const existing = this.bindings.get(caller.threadId)
-    if (!existing?.agentControlAllowed) {
-      // Still bind the requested simulator so the Simulator tab opens on it and the user can toggle Allow agent control.
-      const hosts = await this.list(computerId)
-      const device = hosts.flatMap(host => host.devices).find(item => item.id === deviceId)
-      if (!device) throw new Error(`Simulator "${deviceId}" was not found on "${computerId}". Call helios_device_list first.`)
-      const binding = this.ensureBinding(caller.threadId, {
-        computerId,
-        platform: device.platform,
-        deviceId: device.id,
-        deviceName: device.name,
-      })
-      binding.openedByAgentAt = Date.now()
-      this.notify()
-      throw new Error(`Opened "${device.name}" in the Simulator tab, but agent control is off by default. Ask the user to turn on "Allow agent control" in the Simulator tab, then retry.`)
-    }
-
+    existing.activeRunId = caller.id
     const hosts = await this.list(computerId)
+    check()
     const device = hosts.flatMap(host => host.devices).find(item => item.id === deviceId)
     if (!device) throw new Error(`Simulator "${deviceId}" was not found on "${computerId}". Call helios_device_list first.`)
     const booted = device.state === "booted" ? device : await this.boot(computerId, device.id, device.platform)
+    check()
     const binding = this.ensureBinding(caller.threadId, {
       computerId,
       platform: booted.platform,
       deviceId: booted.id,
       deviceName: booted.name,
     })
+    binding.agentControlAllowed = true
     binding.agentDriving = true
     binding.activeRunId = caller.id
     binding.openedByAgentAt = Date.now()
@@ -812,7 +728,7 @@ export class SimulatorManager {
     const computerId = typeof args.computerId === "string" ? args.computerId : binding?.computerId ?? this.callerComputer(caller)
     const deviceId = typeof args.deviceId === "string" ? validateDeviceId(args.deviceId) : binding?.deviceId
     if (!deviceId) throw new Error("Specify deviceId or open a simulator first with helios_device_open.")
-    let platform: SimulatorPlatform | undefined = binding?.deviceId === deviceId ? binding.platform : undefined
+    let platform: SimulatorPlatform | undefined = binding?.computerId === computerId && binding.deviceId === deviceId ? binding.platform : undefined
     if (!platform) {
       const hosts = await this.list(computerId)
       platform = hosts.flatMap(host => host.devices).find(item => item.id === deviceId)?.platform
@@ -820,8 +736,10 @@ export class SimulatorManager {
     if (!platform) throw new Error(`Simulator "${deviceId}" was not found on "${computerId}".`)
 
     const png = await this.captureScreenshot(computerId, deviceId, platform)
+    if (png.byteLength > 20 * 1024 * 1024) throw new Error("Screenshot exceeds the 20 MiB agent image limit.")
     const hash = this.store.putArtifact(png)
     return {
+      data: png.toString("base64"),
       artifactHash: hash,
       mimeType: "image/png",
       bytes: png.byteLength,
@@ -835,7 +753,7 @@ export class SimulatorManager {
     validateDeviceId(deviceId)
     if (!this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
     if (action === "snapshot") {
-      const out = await this.runAgentDevice(["--device", deviceId, "snapshot", "--json"]).catch(() => undefined)
+      const out = await this.runAgentDevice(platform, deviceId, ["snapshot", "--json"])
       if (out !== undefined) {
         return { snapshot: out.slice(0, 32_000) }
       } else if (platform === "android") {
@@ -849,7 +767,7 @@ export class SimulatorManager {
       }
     } else if (action === "tap") {
       if (typeof value !== "string" || !value.trim()) throw new Error("Provide a label to tap.")
-      const out = await this.runAgentDevice(["--device", deviceId, "tap", "--label", value])
+      const out = await this.runAgentDevice(platform, deviceId, ["press", "label=" + JSON.stringify(value)])
       if (out === undefined) throw new Error("Install agent-device in Settings → Updates to tap by label, or pass normalized x and y coordinates.")
     } else if (action === "launch") {
       const appId = typeof value === "string" ? value.trim() : ""
@@ -883,6 +801,7 @@ export class SimulatorManager {
     const epoch = binding.epoch
     const action = String(args.action ?? "") as SimulatorActionKind
     const deviceId = typeof args.deviceId === "string" ? validateDeviceId(args.deviceId) : binding.deviceId
+    if (deviceId !== binding.deviceId) throw new Error("Select this simulator in the chat before controlling it.")
     const platform = binding.platform
     const targetComputer = binding.computerId
 
@@ -978,9 +897,7 @@ export class SimulatorManager {
     const binding = this.bindings.get(caller.threadId)
     if (!binding) return { closed: false }
     if (args.shutdown === true) {
-      if (!binding.agentControlAllowed) {
-        throw new Error("Agent control is off for this chat. Ask the user before shutting down the simulator.")
-      }
+      this.assertAgentControl(caller, binding.computerId)
       await this.shutdown(binding.computerId, binding.deviceId, binding.platform)
     }
     binding.agentDriving = false

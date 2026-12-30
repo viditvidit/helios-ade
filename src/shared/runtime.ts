@@ -84,7 +84,7 @@ export type LoginStatus = { state: "pending" | "connected" | "ended" }
 export type AcpAuthMethod = { id: string; name: string; type: "agent" | "terminal" | "env_var"; description?: string; envVarNames?: string[]; link?: string }
 export type AccountView = { acpArgs?: string[]; registryId?: string; registryVersion?: string; acpAuthMethods?: AcpAuthMethod[]; providerKind?: ProviderKind; capabilities?: ProviderCapabilities; binary?: string; authMethod?: string; cloudProject?: string; cloudLocation?: string; keySaved?: boolean; hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; usageAccountKey?: string; authRequired?: boolean; plan?: string; error?: string }
 export const CATALOG_VERSION = 19
-export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
+export type Catalog = { simulators?: boolean; deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
 // Runtime updates replace the array. Share its admission-order index across the desktop and sidebar.
 const threadIndexes = new WeakMap<RunView[], Map<string, RunView[]>>()
 export function runsByThread(runs: RunView[]): ReadonlyMap<string, readonly RunView[]> {

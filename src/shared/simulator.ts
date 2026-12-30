@@ -91,11 +91,11 @@ export type SimulatorStreamInfo = {
   platform: SimulatorPlatform
   /** Live MJPEG URL served through the hub allowlist proxy using a short-lived stream ticket, when helper is running. */
   mjpegUrl?: string
-  /** WebSocket stream URL served through the hub allowlist proxy using a short-lived stream ticket, when available. */
-  wsUrl?: string
+  ticketId: string
   /** Single-frame PNG endpoint using the stream ticket, always available as a WebKit-safe fallback. */
   frameUrl: string
   helperRunning: boolean
+  helperError?: string
   inputBlocked?: boolean
   width?: number
   height?: number
@@ -116,7 +116,7 @@ export interface SimulatorClient {
   boot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<SimulatorDevice>
   shutdown(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<void>
   openStream(computerId: string, deviceId: string, platform: SimulatorPlatform, threadId?: string): Promise<SimulatorStreamInfo>
-  closeStream(computerId: string, deviceId: string, threadId?: string): Promise<void>
+  closeStream(ticketId: string): Promise<void>
   sendInput(computerId: string, deviceId: string, platform: SimulatorPlatform, action: SimulatorInputAction): Promise<void>
   screenshot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<Blob>
   repairIosInput(computerId: string, deviceId: string): Promise<void>

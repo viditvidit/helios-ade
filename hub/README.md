@@ -238,7 +238,7 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
 
 ## Simulator previews
 
-[SimulatorManager](simulatorManager.ts) lists devices by computer and issues short-lived stream tickets for the workbench. For iOS frames and chat screenshots, it runs the simulator capture command in its own temporary directory and removes the image after reading it. Android captures use the running emulator serial. Closing a stream revokes its tickets and leaves the device running.
+[SimulatorManager](simulatorManager.ts) lists devices by computer and issues short-lived stream tickets for the workbench. For iOS frames and chat screenshots, it runs the simulator capture command in its own temporary directory and removes the image after reading it. Android captures use the running emulator serial. Each preview renews its own ticket before expiry. Closing a stream revokes that ticket and leaves the device running. The local helper serves iOS MJPEG and accepts input over its authenticated socket. Helios combines Android JPEG captures into a multipart stream. Remote previews and previews without a helper use PNG frames. A paired runtime advertises simulator support in its catalog.
 
 ## Project preview tunnels
 

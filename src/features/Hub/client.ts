@@ -331,15 +331,24 @@ export class HubClient implements WorkspaceRunner {
   }
   simulatorBinding: NonNullable<WorkspaceRunner["simulatorBinding"]> = threadId =>
     this.runtime.simulators?.find(binding => binding.threadId === threadId)
+  private readonly simulatorInputs = new Map<string, Promise<void>>()
   simulator: import("@/shared/simulator").SimulatorClient = {
     list: computerId => this.api(computerId ? `/simulator/list?computerId=${encodeURIComponent(computerId)}` : "/simulator/list", undefined, AbortSignal.timeout(30_000)),
     setEnabled: (enabled, computerId) => this.api("/simulator/enabled", { enabled, computerId }, AbortSignal.timeout(30_000)),
-    installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(620_000)),
-    boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(90_000)),
+    installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(680_000)),
+    boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(160_000)),
     shutdown: async (computerId, deviceId, platform) => { await this.api("/simulator/shutdown", { computerId, deviceId, platform }, AbortSignal.timeout(30_000)) },
-    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(30_000)),
-    closeStream: async (computerId, deviceId, threadId) => { await this.api("/simulator/stream/close", { computerId, deviceId, threadId }, AbortSignal.timeout(15_000)) },
-    sendInput: async (computerId, deviceId, platform, action) => { await this.api("/simulator/input", { computerId, deviceId, platform, action }, AbortSignal.timeout(20_000)) },
+    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(45_000)),
+    closeStream: async ticketId => { await this.api("/simulator/stream/close", { ticketId }, AbortSignal.timeout(15_000)) },
+    sendInput: async (computerId, deviceId, platform, action) => {
+      const key = JSON.stringify([computerId, platform, deviceId])
+      const previous = this.simulatorInputs.get(key) ?? Promise.resolve()
+      const pending = previous.catch(() => {}).then(() =>
+        this.api<void>("/simulator/input", { computerId, deviceId, platform, action }, AbortSignal.timeout(45_000)))
+      this.simulatorInputs.set(key, pending)
+      try { await pending }
+      finally { if (this.simulatorInputs.get(key) === pending) this.simulatorInputs.delete(key) }
+    },
     screenshot: async (computerId, deviceId, platform) => {
       const { base64, mimeType } = await this.api<{ base64: string; mimeType: string }>("/simulator/screenshot", { computerId, deviceId, platform }, AbortSignal.timeout(25_000))
       const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))

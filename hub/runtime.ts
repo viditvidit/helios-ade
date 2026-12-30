@@ -1161,7 +1161,7 @@ export class Runtime {
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
-    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
+    return { deviceKind, simulators: true, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       // Keep the catalog field for CATALOG_VERSION compatibility.
       removedAccounts: [] }
   }

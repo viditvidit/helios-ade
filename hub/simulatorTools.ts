@@ -409,6 +409,11 @@ export async function detectLocalCapabilities(
       } catch { /* ignore */ }
     }))
     const androidDevices = parseAndroidDevices(adbOut, avdOut, runningAvdNames, computerId, computerName)
+    await Promise.all(androidDevices.map(async device => {
+      if (device.state !== "booted") return
+      const ready = await execute(sdk.adb!, ["-s", device.id, "shell", "getprop", "sys.boot_completed"], { timeout: 3000 }).catch(() => undefined)
+      if (ready?.stdout.trim() !== "1") device.state = "booting"
+    }))
     devices.push(...androidDevices)
 
     if (!sdk.emulator && androidDevices.length === 0) {

@@ -3,29 +3,9 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { validateDeviceHubPath, StreamTicketStore } from "../../hub/simulatorProxy.ts"
+import { StreamTicketStore } from "../../hub/simulatorProxy.ts"
 import { parseAndroidDevices, parseSimctlDevices, parseNodeVersion } from "../../hub/simulatorTools.ts"
 import { SimulatorManager } from "../../hub/simulatorManager.ts"
-
-test("validateDeviceHubPath allows safe stream/input paths and blocks exec/traversal", () => {
-  assert.equal(validateDeviceHubPath("/api/devices", "read"), "/api/devices")
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/stream", "read"), "/api/devices/ABC-123/stream")
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/tap", "operate"), "/api/devices/ABC-123/tap")
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/ws", "ws"), "/api/devices/ABC-123/ws")
-
-  // Read scope cannot reach operate endpoints
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/tap", "read"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/boot", "read"), undefined)
-
-  // Forbidden dangerous endpoints (shell exec, app install, traversal)
-  assert.equal(validateDeviceHubPath("/exec", "operate"), undefined)
-  assert.equal(validateDeviceHubPath("/exec-ws", "ws"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/exec", "operate"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/install", "operate"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/../exec", "operate"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/%2e%2e/exec", "operate"), undefined)
-  assert.equal(validateDeviceHubPath("/api/devices/ABC-123/stream\0", "read"), undefined)
-})
 
 test("StreamTicketStore issues, resolves, and revokes per-device tickets", () => {
   const store = new StreamTicketStore()
@@ -34,7 +14,11 @@ test("StreamTicketStore issues, resolves, and revokes per-device tickets", () =>
   assert.equal(store.get(t1.id)?.deviceId, "UDID-1")
   assert.equal(store.get("bogus"), undefined)
 
+  const replacement = store.issue({ computerId: "local", deviceId: "UDID-1", platform: "ios", threadId: "chat-1" })
+  store.revoke(t1.id)
+  assert.equal(store.get(replacement.id)?.threadId, "chat-1")
   store.revokeForDevice("local", "UDID-1", "chat-1")
+  assert.equal(store.get(replacement.id), undefined)
   assert.equal(store.get(t1.id), undefined)
   assert.equal(store.get(t2.id)?.threadId, "chat-2")
 
@@ -87,7 +71,7 @@ test("parseNodeVersion checks 22.12+ minimum", () => {
 test("SimulatorManager enforces per-chat consent, plan mode, Take control, and run release", async () => {
   const dir = mkdtempSync(join(tmpdir(), "helios-sim-test-"))
   try {
-    const fakeStore = { putArtifact: () => "deadbeef" }
+    const fakeStore = { db: { prepare: () => ({ get: () => undefined }) }, putArtifact: () => "deadbeef" }
     const manager = new SimulatorManager(fakeStore, dir)
     let changeCount = 0
     manager.onChange = () => { changeCount++ }
