@@ -5,6 +5,11 @@ import { validProjectScriptCommand } from "../../shared/hub.ts"
 /** A runnable command a project declares in one of its manifests, such as `dev` in package.json. */
 export type ProjectScript = { name: string; command: string; source: string }
 
+export function scriptLabel(script: ProjectScript) {
+  const subfolder = script.source.slice(0, Math.max(0, script.source.lastIndexOf("/")))
+  return subfolder ? `${subfolder}/${script.name}` : script.name
+}
+
 type Listing = { truncated: boolean; entries: { name: string; directory: boolean }[] }
 type Preview = { text: string | null; truncated: boolean }
 

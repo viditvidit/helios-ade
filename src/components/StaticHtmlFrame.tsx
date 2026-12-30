@@ -2,12 +2,8 @@ import DOMPurify from "dompurify"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { staticPreviewCsp } from "@/shared/staticPreview"
-
-const tokenNames = [
-  "--background", "--foreground", "--card", "--card-foreground",
-  "--muted", "--muted-foreground", "--border", "--accent", "--accent-foreground",
-  "--primary", "--primary-foreground", "--radius", "--destructive", "--success",
-] as const
+import { drawMockupIcons } from "./staticPreviewIcons"
+import { mockupKitCss, staticPreviewTokenNames } from "./staticPreviewKit"
 
 /** Keep local SVG references and inline images. The frame policy also blocks remote CSS and fonts. */
 export function sanitizeStaticHtml(markup: string, kind: "html" | "svg") {
@@ -29,32 +25,36 @@ export function sanitizeStaticHtml(markup: string, kind: "html" | "svg") {
   return body.innerHTML
 }
 
-function staticFrameDocument(html: string, { dark, kind = "html", extraCss, fillHeight }: {
-  dark: boolean; kind?: "html" | "svg"; extraCss?: string; fillHeight?: boolean
+function staticFrameDocument(html: string, { dark, kind = "html", extraCss, fillHeight, mockupKit }: {
+  dark: boolean; kind?: "html" | "svg"; extraCss?: string; fillHeight?: boolean; mockupKit?: boolean
 }) {
   const style = getComputedStyle(document.body)
   const token = (name: string) => style.getPropertyValue(name).trim()
-  const vars = tokenNames.map(name => {
+  const vars = staticPreviewTokenNames.map(name => {
     const value = token(name)
     return value ? `${name}:${value}` : ""
   }).filter(Boolean).join(";")
   const layoutCss = extraCss ?? (kind === "svg"
     ? `body{padding:12px;display:grid;place-items:center${fillHeight ? ";min-height:100vh" : ""}}svg{display:block}`
     : "body{padding:12px;display:flow-root}")
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${staticPreviewCsp}"><style>
+  const kitCss = mockupKit ? mockupKitCss : ""
+  const markup = mockupKit ? drawMockupIcons(html, dark) : html
+  const htmlClass = mockupKit && dark ? ' class="dark"' : ""
+  return `<!doctype html><html${htmlClass}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${staticPreviewCsp}"><style>
 :root{color-scheme:${dark ? "dark" : "light"};${vars}}
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;height:auto;background:transparent;color:${token("--foreground")};font:13px/1.5 ${style.fontFamily}}
 img,svg{max-width:100%;height:auto}
 ${layoutCss}
-</style></head><body>${html}</body></html>`
+${kitCss}
+</style></head><body>${markup}</body></html>`
 }
 
 /**
  * Static, script-free, theme-aware sandboxed iframe.
  * Inline mode mounts near the viewport and measures content height; `fillHeight` uses `sandbox=""`.
  */
-export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, minHeight = 64, fillHeight = false, sanitize = true, extraCss, scroller, className }: {
+export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, minHeight = 64, fillHeight = false, sanitize = true, extraCss, mockupKit = false, scroller, className }: {
   html: string
   title: string
   kind?: "html" | "svg"
@@ -63,6 +63,7 @@ export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, m
   fillHeight?: boolean
   sanitize?: boolean
   extraCss?: string
+  mockupKit?: boolean
   scroller?: RefObject<HTMLElement | null>
   className?: string
 }) {
@@ -119,8 +120,8 @@ export function StaticHtmlFrame({ html, title, kind = "html", maxHeight = 420, m
     if (!near || !frame.current) return
     // Read theme tokens after PreferencesProvider applies them to document.body.
     const safeHtml = sanitize ? sanitizeStaticHtml(html, kind) : html
-    frame.current.srcdoc = staticFrameDocument(safeHtml, { dark, kind, extraCss, fillHeight })
-  }, [html, dark, kind, sanitize, extraCss, fillHeight, near, colorThemeId, preferences.uiFont])
+    frame.current.srcdoc = staticFrameDocument(safeHtml, { dark, kind, extraCss, fillHeight, mockupKit })
+  }, [html, dark, kind, sanitize, extraCss, fillHeight, mockupKit, near, colorThemeId, preferences.uiFont])
 
   if (fillHeight) {
     return <iframe ref={frame} title={title} sandbox="" className={className ?? "block h-full w-full border-0 bg-background"} />

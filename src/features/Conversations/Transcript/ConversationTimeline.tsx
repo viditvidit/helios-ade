@@ -1,6 +1,7 @@
 import type { TurnReview } from "@/features/Sessions"
 import { useLiveTurns } from "./liveTurns"
 import { pendingTool, ToolActivity } from "./ToolActivity"
+import { ReplyReview } from "../GenerativeUi/replyTargets"
 import { PreviewLinkRun } from "@/shared/previewLinks"
 import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
@@ -301,8 +302,10 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
           {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
         </span></div>
         <StreamingReply.Provider value={active}>
+        <ReplyReview.Provider value={reviewChanges && !active && !delegationStatus ? { segments, open: reviewChanges } : undefined}>
         <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
+        </ReplyReview.Provider>
         </StreamingReply.Provider>
         {!delegationStatus && !active && <ReplyMediaList files={media} read={readAttachment} />}
         {!delegationStatus && !active && <TurnFiles segments={segments} reviewChanges={reviewChanges} />}
