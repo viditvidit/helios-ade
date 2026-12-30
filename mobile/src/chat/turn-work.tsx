@@ -151,7 +151,7 @@ export const TurnWork = memo(function TurnWork({ turnId, work, elapsedMs, live, 
         {live && !waitingForApproval && (
           <ActivityIndicator size="small" color={theme.muted} style={styles.spinner} />
         )}
-        <Text numberOfLines={1} style={[styles.triggerText, { color: theme.muted }]}>
+        <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.triggerText, { color: theme.muted }]}>
           {summary}
         </Text>
         <Icon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={15} color="muted" />
