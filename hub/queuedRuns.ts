@@ -72,6 +72,12 @@ export class QueuedRuns {
     return !!this.store.db.prepare("SELECT 1 FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') LIMIT 1").get(threadId)
   }
 
+  /** Whether the scheduler has a follow-up to move along. A held one waits for the user, unless its device still has it. */
+  pending(): boolean {
+    return !!this.store.db.prepare(`SELECT 1 FROM orchestration_queue q LEFT JOIN queue_transfers t ON t.id=q.id
+      WHERE q.state IN ('waiting','ready') OR (q.state='held' AND t.phase<>'mac') LIMIT 1`).get()
+  }
+
   view(runs?: Iterable<StoredRun>): QueuedRun[] {
     const rows = this.rows()
     const active = new Map<string, StoredRun>()

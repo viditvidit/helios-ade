@@ -27,9 +27,12 @@ export class Push {
   private scheduled = false
   private cooling = false
   private dirty = false
-  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
-  /** `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
+  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void; watched?: () => void }
+  /** `watched` runs when the first subscriber arrives. `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
   constructor(options: Push["options"]) { this.options = options }
+
+  /** Whether a desktop, or a coordinating hub on a device, is following this hub. */
+  get watching() { for (const peer of this.peers) if (peer.subscription) return true; return false }
 
   attach(socket: WebSocketPeer) {
     const peer: Peer = { socket, authed: false }
@@ -45,12 +48,14 @@ export class Push {
       }
       if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
           (message.channel !== "runtime" && !(message.channel === "device" && this.options.device))) { socket.close(); return }
+      const first = !this.watching
       peer.subscription = {
         channel: message.channel, after: message.after as number,
         deltas: message.deltas === true ? new RunDeltas() : undefined,
         delegations: typeof message.delegations === "string" ? message.delegations : undefined,
       }
       this.send(peer)
+      if (first) this.options.watched?.()
     }
     socket.onClose = () => {
       clearTimeout(deadline)

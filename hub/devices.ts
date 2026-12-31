@@ -21,9 +21,20 @@ import { CodexUpdates } from './codexUpdates.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
 
-function packageDevice() {
-  const files = hubServiceFiles()
-  return { files, release: createHash('sha256').update(JSON.stringify(files)).digest('hex') }
+// Matches sha256(JSON.stringify(files)) without materializing one multi-megabyte JSON string.
+function hashServiceFiles(files: Record<string, string>) {
+  const hash = createHash('sha256')
+  hash.update('{')
+  let first = true
+  for (const [path, content] of Object.entries(files)) {
+    if (!first) hash.update(',')
+    first = false
+    hash.update(JSON.stringify(path))
+    hash.update(':')
+    hash.update(JSON.stringify(content))
+  }
+  hash.update('}')
+  return hash.digest('hex')
 }
 
 export class DeviceRequestRejected extends Error {}
@@ -38,7 +49,7 @@ export class Devices {
   private healthTimer?: ReturnType<typeof setInterval>
   private pollingHealth = false
   private nextProbe = new Map<string, number>()
-  private bundle?: ReturnType<typeof packageDevice>
+  private release?: string
   resolveRunThread?: (runId: string) => string | undefined
   constructor(store: Store, hosts: Hosts) {
     this.store = store; this.hosts = hosts
@@ -118,23 +129,24 @@ export class Devices {
     const receivedAt = Date.now()
     this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), receivedAt))
   }
-  startHealthPolling() {
+  /** Reads device health while `wanted`, since only an open desktop shows it. */
+  startHealthPolling(wanted: () => boolean) {
     if (this.healthTimer) return
-    const poll = async () => {
-      if (this.pollingHealth) return
-      this.pollingHealth = true
-      try {
-        const known = new Set(this.hosts.hosts().filter(host => !host.attention).map(host => host.id))
-        const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
-        await Promise.all(targets.map(async ({ hostId }) => {
-          if (Date.now() < (this.nextProbe.get(hostId) ?? 0)) return
-          try { await this.probeHealth(hostId); this.nextProbe.delete(hostId) }
-          catch { this.nextProbe.set(hostId, Date.now() + 2 * DEVICE_HEALTH_POLL_MS) }
-        }))
-      } finally { this.pollingHealth = false }
-    }
-    this.healthTimer = setInterval(() => void poll(), DEVICE_HEALTH_POLL_MS)
+    this.healthTimer = setInterval(() => { if (wanted()) void this.pollHealth() }, DEVICE_HEALTH_POLL_MS)
     this.healthTimer.unref()
+  }
+  async pollHealth() {
+    if (this.pollingHealth) return
+    this.pollingHealth = true
+    try {
+      const known = new Set(this.hosts.hosts().filter(host => !host.attention).map(host => host.id))
+      const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
+      await Promise.all(targets.map(async ({ hostId }) => {
+        if (Date.now() < (this.nextProbe.get(hostId) ?? 0)) return
+        try { await this.probeHealth(hostId); this.nextProbe.delete(hostId) }
+        catch { this.nextProbe.set(hostId, Date.now() + 2 * DEVICE_HEALTH_POLL_MS) }
+      }))
+    } finally { this.pollingHealth = false }
   }
   stopHealthPolling() {
     clearInterval(this.healthTimer)
@@ -258,12 +270,12 @@ export class Devices {
   }
   private async recordHealth(hostId: string, health: DeviceHealth, binary?: string) {
     const host = this.hosts.host(hostId)
-    const bundle = this.bundle ??= packageDevice()
+    const release = this.release ??= hashServiceFiles(hubServiceFiles())
     let openTerminals = health.openTerminals
     // Older runtimes report only a terminal count.
     if (!openTerminals && health.release && /^[a-f0-9]{64}$/.test(health.release) && health.blockers?.some(isTerminalUpdateBlocker)) {
       const root = `"$HOME"/${quote(`.helios/devices/${this.store.hubId}`)}`
-      const script = ['hub/terminal_processes.py', 'hub/stop_device_terminals.py'].map(path => bundle.files[path]).join('\n')
+      const script = ['./terminal_processes.py', './stop_device_terminals.py'].map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n')
       const command = `python3 -c ${quote(script)} ${root}/releases/${health.release} ${root}/data --list`
       try {
         const ssh = this.hosts.ssh(host)
@@ -275,7 +287,7 @@ export class Devices {
     this.nextProbe.delete(hostId)
     const version = health.catalogVersion ?? device.catalog?.version
     const runtimeUpdate = version !== undefined && version > CATALOG_VERSION ? 'newer'
-      : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
+      : version !== CATALOG_VERSION || health.release !== release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
     this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), Date.now()))
@@ -286,7 +298,8 @@ export class Devices {
     const host = this.hosts.host(hostId)
     const old = this.findConnection(hostId)
     if (!detectOnly && (old?.catalog?.version ?? 0) > CATALOG_VERSION) throw new Error('Update the desktop build to match the newer device runtime.')
-    const { files, release } = this.bundle ??= packageDevice()
+    const files = hubServiceFiles()
+    const release = this.release = hashServiceFiles(files)
     const ssh = this.hosts.ssh(host)
     const command = remoteRuntime(host.node, ['--input-type=module', '-e', readFileSync(new URL('./deviceInstall.mjs', import.meta.url), 'utf8')])
     const output = await new Promise<string>((resolve, reject) => {

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path"
 
 const LOGO_LIMIT = 64 * 1024
+const MEMORY_LIMIT = 64
 const CONCURRENCY = 6
 const RETRY_AFTER = 86_400_000
 const slugPattern = /^[a-z0-9_-]{1,80}$/i
@@ -23,23 +24,45 @@ export class AppLogos {
 
   private file(slug: string) { return join(this.directory, createHash("sha256").update(slug).digest("hex").slice(0, 32)) }
 
+  private remember(slug: string, entry: { value: string | null; expires?: number }) {
+    this.memory.delete(slug)
+    this.memory.set(slug, entry)
+    if (this.memory.size > MEMORY_LIMIT) this.memory.delete(this.memory.keys().next().value!)
+  }
+
+  /** Whether the logo is already cached on disk (or awaiting its failure retry), without reading it into memory. */
+  private hasCached(slug: string) {
+    const remembered = this.memory.get(slug)
+    if (remembered) {
+      if (remembered.expires === undefined || Date.now() < remembered.expires) return true
+      this.memory.delete(slug)
+    }
+    const file = this.file(slug)
+    if (existsSync(file)) return true
+    if (existsSync(`${file}.none`)) return Date.now() < statSync(`${file}.none`).mtimeMs + RETRY_AFTER
+    return false
+  }
+
   /** A cached logo, `null` when the app has none, or `undefined` when it still needs fetching. */
   private cached(slug: string) {
     const remembered = this.memory.get(slug)
     if (remembered) {
-      if (remembered.expires === undefined || Date.now() < remembered.expires) return remembered.value
+      if (remembered.expires === undefined || Date.now() < remembered.expires) {
+        this.remember(slug, remembered)
+        return remembered.value
+      }
       this.memory.delete(slug)
     }
     const file = this.file(slug)
     if (existsSync(file)) {
       const value = readFileSync(file, "utf8") || null
-      this.memory.set(slug, { value })
+      this.remember(slug, { value })
       return value
     }
     // A failed fetch is retried after a day rather than on every page view.
     if (existsSync(`${file}.none`)) {
       const expires = statSync(`${file}.none`).mtimeMs + RETRY_AFTER
-      if (Date.now() < expires) { this.memory.set(slug, { value: null, expires }); return null }
+      if (Date.now() < expires) { this.remember(slug, { value: null, expires }); return null }
     }
     return undefined
   }
@@ -59,7 +82,7 @@ export class AppLogos {
 
   /** Fetches every catalog logo once, a few at a time, so later pages open with logos ready. */
   warm(slugs: string[]) {
-    for (const slug of slugs) if (slugPattern.test(slug) && this.cached(slug) === undefined) this.enqueue(slug)
+    for (const slug of slugs) if (slugPattern.test(slug) && !this.hasCached(slug)) this.enqueue(slug)
   }
 
   private enqueue(slug: string) {
@@ -89,10 +112,10 @@ export class AppLogos {
     }
     if (value) {
       writeFileSync(file, value, { mode: 0o600 })
-      this.memory.set(slug, { value })
+      if (this.memory.has(slug) || this.memory.size < MEMORY_LIMIT) this.remember(slug, { value })
     } else {
       writeFileSync(`${file}.none`, "", { mode: 0o600 })
-      this.memory.set(slug, { value: null, expires: Date.now() + RETRY_AFTER })
+      if (this.memory.has(slug) || this.memory.size < MEMORY_LIMIT) this.remember(slug, { value: null, expires: Date.now() + RETRY_AFTER })
     }
   }
 }

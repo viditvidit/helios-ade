@@ -16,7 +16,7 @@ import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
 import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { acquireHubLock, connectionPath, hubToken, releaseHubLock, writePrivateJson } from "./hubConnection.ts"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict, ChatDeletionBusy, DuplicateProjectFolders } from "./store.ts"
@@ -40,6 +40,9 @@ import { ChatWorktrees } from "./chatWorktrees.ts"
 import { ChatMoves } from "./chatMoves.ts"
 import { moveRunning } from "../src/shared/chatMove.ts"
 import { KeepAwake } from "./keepAwake.ts"
+import { linkedCommand } from "./hubCommand.ts"
+import { rotateLog } from "./hubLog.ts"
+import { loginShellPath, refreshedLoginPath } from "./loginPath.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
@@ -106,6 +109,8 @@ const store = (() => {
   }
 })()
 if (launchd || desktopManaged) await adoptLoginPath()
+// Pick up folders added to the shell since the last start.
+if (launchd) void refreshedLoginPath().then(paths => { if (paths) return adoptLoginPath() })
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
@@ -146,7 +151,9 @@ const environment = runtime.environment = deviceTerminals.environment = new Proj
 const setup = new WorktreeSetup(store, runtime, deviceTerminals)
 const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
-const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
+const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews,
+  // With no desktop open, only a running agent could reach a newly started server. An uncertain run may wait days for the user.
+  wanted: () => push.watching || runtime.recordedRuns().some(run => run.state === "starting" || run.state === "running") })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
 const replyMedia = new ReplyMediaFiles(store, runtime, devices)
@@ -176,8 +183,15 @@ const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, c
   async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
-const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile(),
+  watched: () => {
+    if (process.env.HELIOS_DEVICE === "1") return
+    // Scans and health checks paused while no desktop was open.
+    previewPorts.scanNow()
+    void devices.pollHealth()
+  } })
 runtime.onChange = () => push.notify()
+runtime.watched = () => push.watching
 store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
@@ -196,6 +210,11 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
   if (hostId === "local") return runGitHub(folder, { read, write, refresh })
   if (devices.connection(hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
   return devices.call(hostId, "/device/github", { directory: folder, read, write, refresh })
+}
+/** Where `helios` is linked, and whether the user's shell finds it. */
+async function terminalCommand() {
+  const path = linkedCommand(join(dirname(dirname(process.execPath)), "current/helios"))
+  return path && { path, onPath: (await loginShellPath()).includes(dirname(path)) }
 }
 const activeHubRuns = () => runtime.recordedRuns().filter(run => activeRun(run.state))
 function stopBlockers(runs = activeHubRuns()) {
@@ -310,7 +329,7 @@ const server = createServer(async (request, response) => {
       result = {
         pid: process.pid, startedAt, uptimeMs: Date.now() - startedAt, dataDir: directory, release,
         supervisor: launchd ? "launchd" : desktopManaged ? "desktop" : "manual",
-        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate
+        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate, command: launchd ? await terminalCommand() : undefined
       }
     }
     else if (request.method === "GET" && url.pathname === "/device/health") {
@@ -717,14 +736,17 @@ server.listen(port, "127.0.0.1", () => {
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
-  if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling()
+  if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling(() => push.watching)
   deviceRuns.reconcile()
 })
 const keepAwake = launchd ? new KeepAwake(directory) : undefined
 // A run on a device or one waiting for an answer needs nothing from this Mac until the desktop is open.
 const holdAwake = () => keepAwake?.update(setup.view().some(job => job.computerId === "local" && job.state === "running") ||
   runtime.recordedRuns().some(run => (run.state === "starting" || run.state === "running") && !run.runtimeHostId && !runtime.awaitingAnswer(run.id)))
-const awakeTimer = keepAwake && setInterval(holdAwake, 10_000)
+const awakeTimer = keepAwake && setInterval(() => {
+  holdAwake()
+  try { rotateLog(join(directory, "logs/hub.log")) } catch { /* Try again on the next check. */ }
+}, 10_000)
 let closing = false
 async function shutdown() {
   if (closing) return

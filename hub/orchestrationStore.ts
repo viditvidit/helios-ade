@@ -80,6 +80,8 @@ export class OrchestrationStore {
   private fileActivity: ReturnType<DatabaseSync["prepare"]>
   private transcriptRows: ReturnType<DatabaseSync["prepare"]>
   private persisted = new Map<string, PersistedRun>()
+  private released = new Set<string>()
+  private commandSets = new Map<string, NonNullable<SavedTurn["commands"]>>()
   private statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>()
 
   private statement(sql: string) {
@@ -210,10 +212,18 @@ export class OrchestrationStore {
       this.persisted.set(turn.id, { eventId: this.lastEventId, parts, items: fields, state: run.state })
       if (this.persisted.size > PERSISTED_RUN_LIMIT) this.persisted.delete(this.persisted.keys().next().value!)
     }
+    const receipt: Omit<StoredRun, "turn" | "items"> = { ...metadata, sequence: run.sequence }
+    // A released run no longer holds the context it was sent, so saving it again keeps the stored copy.
+    const stored = this.released.has(run.id) && this.statement("SELECT data FROM runs WHERE id=?").get(run.id)
+    if (stored) {
+      const prior = json<typeof receipt>(stored.data)
+      receipt.injectedContext ??= prior.injectedContext
+      if (receipt.context && prior.context) receipt.context = { ...receipt.context, text: receipt.context.text || prior.context.text }
+    }
     this.statement(`INSERT INTO runs(id,thread_id,data,ordinal,provider,status,provider_thread_id,parent_run_id) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET data=excluded.data,ordinal=excluded.ordinal,provider=excluded.provider,status=excluded.status,
       provider_thread_id=excluded.provider_thread_id,parent_run_id=excluded.parent_run_id`)
-      .run(run.id, run.threadId, JSON.stringify({ ...metadata, sequence: run.sequence }), ordinal, provider, run.state,
+      .run(run.id, run.threadId, JSON.stringify(receipt), ordinal, provider, run.state,
         run.nativeThreadId ? run.participantId ?? null : null, run.parentRunId ?? null)
     if (run.runtimePid || run.nativeThreadId || run.runtimeHostId) {
       this.statement(`INSERT INTO orchestration_provider_sessions VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -238,20 +248,28 @@ export class OrchestrationStore {
 
   loadRuns(): StoredRun[] {
     this.flushStreams()
-    return this.statement(`SELECT r.data AS receipt,t.turn_id,t.data,m.body AS prompt FROM runs r
+    const query = this.statement(`SELECT CASE WHEN COALESCE(r.status,json_extract(r.data,'$.state')) IN ('starting','running','uncertain')
+      THEN r.data ELSE json_remove(r.data,'$.context.text','$.injectedContext') END AS receipt,
+      t.turn_id,t.data,m.body AS prompt FROM runs r
       LEFT JOIN orchestration_turns t ON t.run_id=r.id
-      LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1 ORDER BY r.rowid`).all().map(row => {
+      LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1 ORDER BY r.rowid`)
+    const rows = typeof query.iterate === "function" ? query.iterate() : query.all()
+    const runs: StoredRun[] = []
+    for (const row of rows) {
       if (row.turn_id == null) throw new Error("A saved run is missing its transcript projection")
       const metadata = json<Omit<StoredRun, "turn" | "items">>(row.receipt)
       const live = activeRun(metadata.state)
-      const run = { ...metadata, turn: {
+      const rawPrompt = String(row.prompt ?? "")
+      const prompt = rawPrompt === metadata.request.prompt ? metadata.request.prompt : rawPrompt
+      const run: StoredRun = { ...metadata, turn: {
         modelId: metadata.request.modelId, reasoningEffort: metadata.request.reasoningEffort,
-        ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt: String(row.prompt ?? ""),
+        ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt,
         parts: live ? this.parts(String(row.turn_id)) : [],
       }, items: live ? this.nativeItems(metadata.id) : [] }
       if (!live) this.releaseRunBody(run)
-      return run
-    })
+      runs.push(run)
+    }
+    return runs
   }
 
   nativeItems(runId: string): NativeItem[] {
@@ -260,12 +278,30 @@ export class OrchestrationStore {
       .all(runId).map(item => json<NativeItem>(item.data))
   }
 
-  /** Keep the turn's identity and metadata. Historical consumers read its parts without keeping them in the runtime. */
+  private internCommands(commands: NonNullable<SavedTurn["commands"]>) {
+    const key = JSON.stringify(commands)
+    const existing = this.commandSets.get(key)
+    if (existing) {
+      this.commandSets.delete(key)
+      this.commandSets.set(key, existing)
+      return existing
+    }
+    this.commandSets.set(key, commands)
+    if (this.commandSets.size > 32) this.commandSets.delete(this.commandSets.keys().next().value!)
+    return commands
+  }
+
+  /** Keep the turn's identity and metadata. The context sent with a settled turn stays in the database. Historical consumers read its parts without keeping them in the runtime. */
   releaseRunBody(run: StoredRun) {
     const turn = run.turn
     const { id } = turn
     this.persisted.delete(id)
     run.items = []
+    // In place: a turn that settles at once can still be marking this packet as delivered.
+    if (run.context) run.context.text = ""
+    delete run.injectedContext
+    if (turn.commands) turn.commands = this.internCommands(turn.commands)
+    this.released.add(run.id)
     let updated: TranscriptPart[] | undefined
     Object.defineProperty(turn, "parts", {
       configurable: true, enumerable: true,

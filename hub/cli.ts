@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs"
-import { homedir } from "node:os"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { hubAgent, releaseOf } from "./hubAgent.ts"
+import { linkCommand } from "./hubCommand.ts"
+import { savedLoginPath } from "./loginPath.ts"
 import { chats, send, watch } from "./cliChats.ts"
 import { alive, lockOwner, readConnection } from "./hubConnection.ts"
 
@@ -66,6 +67,7 @@ async function ensure(agent: Agent, options: Parameters<Agent["install"]>[0]) {
     if (!owner) {
       // Nothing is running, so this is the safe moment to move the agent to the bundled release.
       agent.install(options)
+      agent.linkByDefault()
       agent.reload()
       agent.start()
     }
@@ -114,19 +116,12 @@ export async function run(args: string[], agent = hubAgent()) {
     return { ok: true, message: command ? "Opened Helios. Chat links are unsupported." : "Opened Helios." }
   }
   if (group === "cli" && command === "install") {
-    const dir = resolve(take("--dir") ?? join(homedir(), ".local/bin"))
+    const dir = resolve(take("--dir") ?? agent.binDir)
     done()
-    mkdirSync(dir, { recursive: true })
-    const path = join(dir, "helios")
-    const target = join(agent.current, "helios")
-    if (!existsSync(target)) throw new Error("Install the hub first.")
-    const existing = lstatSync(path, { throwIfNoEntry: false })
-    if (existing && !existing.isSymbolicLink()) throw new Error(`${path} already exists and is not a symlink.`)
-    if (!existing || readlinkSync(path) !== target) {
-      rmSync(path, { force: true })
-      symlinkSync(target, path)
-    }
-    return { path, onPath: process.env.PATH?.split(":").includes(dir) ?? false }
+    const path = linkCommand(dir, join(agent.current, "helios"), true)
+    // The desktop's own PATH lacks folders added by shell startup files.
+    const paths = [...process.env.PATH?.split(":") ?? [], ...savedLoginPath(join(agent.dataDir, "login-path.json")) ?? []]
+    return { path, onPath: paths.includes(dir) }
   }
   if (group === "chats") {
     const rest = [command, ...flags].filter(Boolean) as string[]
@@ -208,6 +203,7 @@ export async function run(args: string[], agent = hubAgent()) {
       const previousPid = readConnection(agent.dataDir)?.pid
       if (options) {
         agent.install(options)
+        agent.linkByDefault()
         await agent.stop()
         agent.reload()
         agent.start()

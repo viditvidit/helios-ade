@@ -69,7 +69,7 @@ impl Bundle {
     fn cli(&self, action: &str, login: bool) -> Result<Value, String> {
         let node = std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("helios-node");
+            .with_file_name(crate::managed_hub::SERVICE_NAME);
         let mut cmd = Command::new(&node);
         cmd.arg(self.source.join("hub/cli.js"))
             .env_remove("NODE_OPTIONS")

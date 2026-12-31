@@ -125,6 +125,9 @@ export class Delegations {
       }
     }
     runtime.processDelegations = () => void this.tick()
+    // Held and stopped results stay open until the user acts, which saves the receipt and wakes the scheduler.
+    runtime.delegationsPending = () => !!store.db.prepare(`SELECT 1 FROM delegations WHERE open=1 AND
+      (json_extract(data,'$.result') IS NULL OR json_extract(data,'$.continuation')='ready') LIMIT 1`).get()
     for (const run of runtime.recordedRuns()) {
       if (run.state === "failed" && !run.dispatched && run.turn.continuationOf && !run.request.resumeOf) this.launching.add(run.id)
     }
