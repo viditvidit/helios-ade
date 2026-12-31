@@ -147,3 +147,9 @@ New chat and delegated worktrees wait for setup before the first turn. Commit a 
 ### Retained worktrees
 
 Settings → Worktrees groups retained chat and worker checkouts from all projects by computer and source folder. Keep ownership records after deleting a chat. Review local worktrees individually or in bulk. Deleted chats and a week without activity are suggestions only. Close terminal tabs and resolve pending work before cleanup. Review ignored files outside common dependency and build folders and the setup copy list. Removal rechecks the recorded path, branch, Git status and ignored files under the checkout lock. It keeps the branch and transcript. Recreate a removed local checkout from its retained branch in Settings or the surviving chat. Unknown folders and remote entries in this list are for inspection only.
+
+## Background hub on macOS
+
+The packaged app keeps runs, queued follow-ups and PR watches going after quit. Terminals on this Mac still close; device terminals keep running. With **Keep Mac awake while Helios is running** on, the Mac also stays awake after quit while local runs are working. In **Settings → General → Background hub**, choose whether to keep running and start at login, inspect uptime and active runs, restart or stop the service, view logs, or install the `helios` command. Enabling background mode takes effect on the next app launch. macOS may announce a new background item. When the bundled release changes, open **Update hub** in the title bar notices to review blockers before restarting.
+
+From a terminal, `helios chats` lists chats and their state, `helios send <chat> "<message>"` queues a follow-up on the chat's saved route, and `helios watch <chat>` follows the reply until it settles. Answer approvals and questions in Helios.

@@ -1,11 +1,14 @@
+use crate::background_hub::Connection;
 #[cfg(target_os = "macos")]
-use std::sync::{Condvar, Mutex};
+use std::sync::Condvar;
+use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
-const MANAGED_HUB_PORT: &str = "1422";
+pub const MANAGED_HUB_PORT: &str = "1422";
 
 #[derive(Default)]
 pub struct ManagedHub {
+    pub background: Mutex<Option<Connection>>,
     #[cfg(target_os = "macos")]
     inner: Mutex<HubInner>,
     #[cfg(target_os = "macos")]
@@ -56,9 +59,20 @@ impl RunningHub {
 }
 
 impl ManagedHub {
+    /// Whether this desktop owns a hub child, including one that is still starting.
+    pub fn has_child(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.inner.lock().is_ok_and(|inner| !matches!(inner.state, HubState::Idle));
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     /// The port and token of the hub this desktop talks to: the bundled one, or the dev hub.
     pub fn endpoint(&self, app: &tauri::AppHandle) -> Option<(u16, String)> {
         use tauri::Manager;
+        if let Some(connection) = self.background.lock().ok()?.as_ref() {
+            return Some((connection.port, connection.token.clone()));
+        }
         #[cfg(target_os = "macos")]
         if let HubState::Running(ref running) = self.inner.lock().ok()?.state {
             return Some((MANAGED_HUB_PORT.parse().ok()?, running.token.clone()));
@@ -77,9 +91,8 @@ impl ManagedHub {
 
     #[cfg(target_os = "macos")]
     pub fn prestart(&self, app: tauri::AppHandle) {
-        use tauri::Manager;
         std::thread::spawn(move || {
-            let _ = app.state::<ManagedHub>().ensure_started(&app, false);
+            let _ = crate::background_hub::connect(&app, false);
         });
     }
 
@@ -112,7 +125,7 @@ impl ManagedHub {
     }
 
     #[cfg(target_os = "macos")]
-    fn ensure_started(&self, app: &tauri::AppHandle, consume_error: bool) -> Result<String, String> {
+    pub fn ensure_started(&self, app: &tauri::AppHandle, consume_error: bool) -> Result<String, String> {
         let attempt = {
             let mut inner = self.inner.lock().map_err(|_| "Hub supervisor unavailable")?;
             if inner.stopping {
@@ -212,7 +225,11 @@ impl ManagedHub {
             Ok(home) => home.join(".helios/hub"),
             Err(error) => return self.finish_error(attempt, error.to_string(), consume_error),
         };
-        let mut child = match Command::new(executable)
+        let mut command = Command::new(executable);
+        if let Some(release) = crate::background_hub::Bundle::new(app).ok().and_then(|bundle| bundle.release()) {
+            command.env("HELIOS_HUB_RELEASE", release);
+        }
+        let mut child = match command
             .arg("--import")
             .arg(resources.join("managed-hub/hub/loginPath.js"))
             .arg(resources.join("managed-hub/hub/server.js"))
@@ -310,21 +327,5 @@ impl ManagedHub {
                 consume_error,
             ),
         }
-    }
-}
-
-#[tauri::command]
-pub async fn managed_hub_token(app: tauri::AppHandle) -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        tauri::async_runtime::spawn_blocking(move || app.state::<ManagedHub>().ensure_started(&app, true))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Err("The bundled hub is available on macOS.".into())
     }
 }

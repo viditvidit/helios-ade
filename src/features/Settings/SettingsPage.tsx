@@ -26,6 +26,7 @@ import { isMacDesktop } from "@/shared/useMacPreference"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { gitHubMergeMethods, type GitHubMergeMethod } from "@/shared/github"
 import { ModelPicker } from "@/components/Models/ModelPicker"
+import { BackgroundHubSettings } from "./BackgroundHub"
 import { SettingRow } from "./components/SettingRow"
 import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
@@ -173,7 +174,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 {isTauri() && <DefaultEditorSetting />}
                 {isMacDesktop && <SettingRow id="keep-awake" title="Keep Mac awake while Helios is running"
-                  description={keepAwakeError || "Prevent idle sleep, even on battery. The screen can still turn off or lock."}>
+                  description={keepAwakeError || "Prevent idle sleep, even on battery. The screen can still turn off or lock. After you quit, this lasts only while background runs are working."}>
                   <Switch id="keep-awake" checked={prefs.keepAwake} onCheckedChange={keepAwake => update({ keepAwake })} />
                 </SettingRow>}
                 <SettingRow id="file-open-mode" title="Open files in" description="Open project files ready to edit, or read-only with an Edit button.">
@@ -202,6 +203,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                     usage={runner.usage} onRefresh={runner.refreshModels} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
               </FieldGroup>}
+              {id === "general" && <BackgroundHubSettings />}
               {id === "appearance" && <AppearanceSettings sidebarSample={sidebarSample} />}
               {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "worktrees" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-pull-requests">
