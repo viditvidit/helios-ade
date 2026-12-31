@@ -200,7 +200,7 @@ export class PhoneProjection {
   private latest?: ReturnType<typeof projectInbox>
   private context: PhoneContext
   dirty = true
-  /** Whether someone is using this computer, checked by the stream while a phone is connected. */
+  /** True while any desktop window is subscribed to this hub. The background hub alone does not count. */
   computerActive = false
   constructor(context: PhoneContext) { this.context = context }
 

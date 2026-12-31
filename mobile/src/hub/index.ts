@@ -36,6 +36,8 @@ const connection: HubConnection = new HubConnection({
     for (const [id, chat] of chats) if (outbox.for(id).length) publishChat(id, chat)
   },
   opened() {
+    inbox.confirmed = false
+    publish()
     connection.send({ type: "inbox", after: inbox.cursor })
     if (followed) follow(followed)
     outbox.wake()
@@ -112,8 +114,8 @@ async function act(command: PhoneCommand) {
 
 function receive(message: PhoneServerMessage) {
   switch (message.type) {
-    case "inbox": inbox.replace(message.inbox); return publish()
-    case "changes": inbox.change(message); return publish()
+    case "inbox": inbox.confirmed = true; inbox.replace(message.inbox); return publish()
+    case "changes": inbox.confirmed = true; inbox.change(message); return publish()
     case "chat": {
       const chat = chats.get(message.chatId)
       if (!chat || message.chatId !== followed) return

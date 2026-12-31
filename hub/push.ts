@@ -51,11 +51,18 @@ export class Push {
         delegations: typeof message.delegations === "string" ? message.delegations : undefined,
       }
       this.send(peer)
-      if (message.channel === "runtime" && !this.options.device) socket.send('{"type":"desktop"}')
+      if (message.channel === "runtime" && !this.options.device && this.peers.has(peer)) {
+        this.onDesktopPresence?.(true)
+        socket.send('{"type":"desktop"}')
+      }
     }
     socket.onClose = () => {
       clearTimeout(deadline)
       this.peers.delete(peer)
+      if (peer.subscription?.channel === "runtime" && !this.options.device &&
+          !Array.from(this.peers).some(other => other.subscription?.channel === "runtime")) {
+        this.onDesktopPresence?.(false)
+      }
       if (!this.peers.size) { clearInterval(this.heartbeat); this.heartbeat = undefined }
     }
     this.peers.add(peer)
@@ -72,6 +79,8 @@ export class Push {
     this.cooldown = undefined
     for (const peer of this.peers) peer.socket.close()
   }
+
+  onDesktopPresence?: (open: boolean) => void
 
   desktopChanged(field: "preferences" | "chats", revision?: number) {
     const message = JSON.stringify({ type: "desktop", field, revision })

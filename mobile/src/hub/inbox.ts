@@ -30,6 +30,7 @@ function newChat(command: Extract<OutboxCommand, { kind: "start" }>): InboxChat 
 
 /** The hub's chat list with this phone's unconfirmed changes on top. Rows keep their identity until they change. */
 export class InboxStore {
+  confirmed = false
   private server = cache.load<PhoneInbox>(cacheKey)
   private chats = new Map(this.server?.chats.map(chat => [chat.id, chat]))
   /** Delegated chats opened here. The hub sends their rows only while they are followed. */
@@ -92,6 +93,7 @@ export class InboxStore {
 
   clear() {
     clearTimeout(this.saving)
+    this.confirmed = false
     this.server = undefined
     this.chats.clear()
     this.delegated.clear()
@@ -117,7 +119,7 @@ export class InboxStore {
       if (parentId) changed.add(parentId)
     }
     this.shown = next
-    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, computerActive = this.server?.computerActive, loaded = this.server !== undefined
+    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, computerActive = this.confirmed ? this.server?.computerActive : undefined, loaded = this.server !== undefined
     if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects || models !== this.view.models || defaultModel !== this.view.defaultModel || sidebarLayout !== this.view.sidebarLayout || computerActive !== this.view.computerActive) {
       this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, computerActive, chats: [...next.values()].filter(chat => !chat.parentId) }
     }

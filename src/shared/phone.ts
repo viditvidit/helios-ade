@@ -98,7 +98,7 @@ export type PhoneChat = {
 /** A position in one hub process's history. A sequence means nothing without the stream it came from. */
 export type PhoneCursor = { stream: string; sequence: number }
 export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout
-  /** Someone used the hub computer in the last minute. The phone shows no Live Activity meanwhile. */
+  /** A desktop window is connected. The phone suppresses chat alerts and Live Activities. */
   computerActive?: boolean }
 /** Settled turns, oldest first. Long tool output arrives shortened. `before` loads the previous page. */
 export type PhoneTurnPage = { turns: SavedTurn[]; before: string | null }

@@ -7,6 +7,7 @@ import { AppState } from "react-native"
 import { formatPlainTitle } from "@/chat/prompt-text"
 import { formatDuration } from "@/chat/turn-work"
 import { loadedChat, useConnection, useInbox, type Inbox, type InboxChat } from "@/hub"
+import { useChatNotifications } from "./chat-notifications"
 import { activityLogos } from "./logos"
 import type { ActivityAgent, ActivityKind, ActivityRow, ActivityState } from "./state"
 
@@ -15,10 +16,7 @@ export const liveActivitiesAvailable = process.env.EXPO_OS === "ios" && Boolean(
 
 /** Confirms the connection while the app runs. Without it, iOS shows Reconnecting once the date passes. */
 const heartbeatMs = 60_000
-/** Saved chats can say "working" until the hub's answer arrives after a reconnect. */
-const settleMs = 1_500
 const staleAfterMs = 150_000
-const finishedForMs = 15 * 60_000
 
 type Widget = typeof import("./widget")
 let widget: { chats: Widget["chatActivity"]; examples: Widget["exampleActivity"] } | undefined
@@ -114,17 +112,15 @@ function sync(inbox: Inbox, refresh: boolean) {
     current = first
     for (const extra of rest) void extra.end("immediate").catch(() => {})
   }
-  // Someone using the computer already sees this work there. The activity returns once they stop.
   if (inbox.computerActive) {
     void current?.end("immediate").catch(() => {})
     return reset()
   }
-  for (const chat of inbox.chats) if (chat.status === "working") tracked.set(chat.id, chat.startedAt ?? tracked.get(chat.id) ?? chat.updatedAt)
+  for (const chat of inbox.chats) if (chat.status === "working" || chat.status === "attention") tracked.set(chat.id, chat.startedAt ?? tracked.get(chat.id) ?? chat.updatedAt)
   const chats = inbox.chats.filter(chat => tracked.has(chat.id))
   const active = chats.some(chat => chat.status === "working" || chat.status === "attention")
   if (!chats.length || !active) {
-    const state = chats.length ? describe(chats, inbox, tracked) : undefined
-    void current?.end(state ? { after: new Date(Date.now() + finishedForMs) } : "immediate", state).catch(() => {})
+    void current?.end("immediate").catch(() => {})
     return reset()
   }
   if (dismissed) return
@@ -152,8 +148,10 @@ export function LiveActivitySync() {
   const inbox = useInbox()
   const connection = useConnection()
   const [beat, setBeat] = useState(0)
-  const [ready, setReady] = useState(false)
-  const live = connection.state === "live", unpaired = connection.state === "unpaired"
+  const unpaired = connection.state === "unpaired" || (connection.state === "blocked" && connection.reason === "removed")
+  // Only the live inbox can confirm whether a desktop window is open.
+  const ready = connection.state === "live" && inbox.computerActive !== undefined
+  useChatNotifications(inbox.chats, ready && !inbox.computerActive, unpaired || (ready && !!inbox.computerActive))
   useEffect(() => {
     if (!liveActivitiesAvailable) return
     const timer = setInterval(() => setBeat(value => value + 1), heartbeatMs)
@@ -162,13 +160,8 @@ export function LiveActivitySync() {
     return () => { clearInterval(timer); subscription.remove() }
   }, [])
   useEffect(() => {
-    if (!liveActivitiesAvailable || !live) return
-    const timer = setTimeout(() => setReady(true), settleMs)
-    return () => { clearTimeout(timer); setReady(false) }
-  }, [live])
-  useEffect(() => {
     if (!unpaired) return
-    void current?.end("immediate").catch(() => {})
+    for (const activity of loadWidget()?.chats.getInstances() ?? []) void activity.end("immediate").catch(() => {})
     reset()
   }, [unpaired])
   useEffect(() => { if (ready && inbox.loaded) sync(inbox, false) }, [ready, inbox])

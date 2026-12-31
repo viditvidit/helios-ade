@@ -514,13 +514,15 @@ export class HubClient implements WorkspaceRunner {
       resetWatchdog()
       try {
         const message = JSON.parse(String(event.data))
+        if (message.type === "desktop") {
+          if (message.field !== "chats") this.preferencesChanged?.()
+          if (message.field !== "preferences" && (!message.revision || message.revision > this.revision)) this.refreshPhoneChats?.()
+          return
+        }
         if (message.type === "hello") {
           this.socketDelay = 500
           if (this.connectionError) this.usage.refreshStale()
           socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", deltas: true, after: this.runtimeCursor, delegations: this.runtime.delegationsVersion }))
-        } else if (message.type === "desktop") {
-          if (message.field !== "chats") this.preferencesChanged?.()
-          if (message.field !== "preferences" && (!message.revision || message.revision > this.revision)) this.refreshPhoneChats?.()
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const view = message.view as WireRuntime

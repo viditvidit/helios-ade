@@ -161,6 +161,7 @@ const chatPreferences = process.env.HELIOS_DEVICE === "1" ? undefined : new Chat
 const phones = chatPreferences && new PhoneGateway({ store, runtime, delegations, hosts, devices, apps, scratchpads, skills,
   desktop: () => chatPreferences.context, preferences: () => chatPreferences.read(), mark: (command, family) => chatPreferences.mark(command, family) }, port)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+push.onDesktopPresence = open => phones?.stream.setDesktopOpen(open)
 runtime.onChange = streaming => { push.notify(); phones?.stream.notify(streaming) }
 store.onSaved = phoneRevision => {
   if (phoneRevision) push.desktopChanged("chats", phoneRevision)
@@ -694,8 +695,8 @@ server.listen(port, "127.0.0.1", () => {
     writeFileSync(path + ".next", JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
     renameSync(path + ".next", path)
   }
-  void phones?.start()
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
+  void phones?.start()
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
