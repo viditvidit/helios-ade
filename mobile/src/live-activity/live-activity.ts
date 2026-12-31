@@ -3,7 +3,7 @@ import { cursorPlanRequest, participantDisplayLabel, type Approval } from "@heli
 import { requireOptionalNativeModule } from "expo"
 import type { LiveActivity } from "expo-widgets"
 import { useEffect, useState } from "react"
-import { AppState } from "react-native"
+import { Appearance, AppState, useColorScheme } from "react-native"
 import { formatPlainTitle } from "@/chat/prompt-text"
 import { formatDuration } from "@/chat/turn-work"
 import { loadedChat, useConnection, useInbox, type Inbox, type InboxChat } from "@/hub"
@@ -102,7 +102,7 @@ function reset() {
   current = undefined
 }
 
-function sync(inbox: Inbox, refresh: boolean) {
+function sync(inbox: Inbox, colorScheme: ActivityState["colorScheme"], refresh: boolean) {
   const loaded = loadWidget()
   if (!loaded) return
   if (!adopted) {
@@ -124,7 +124,7 @@ function sync(inbox: Inbox, refresh: boolean) {
     return reset()
   }
   if (dismissed) return
-  const state = describe(chats, inbox, tracked)
+  const state = { ...describe(chats, inbox, tracked), colorScheme }
   const key = JSON.stringify({ ...state, updatedAt: 0 })
   if (key === shown && !refresh) return
   shown = key
@@ -145,6 +145,7 @@ function sync(inbox: Inbox, refresh: boolean) {
 
 /** Shows running chats on the Lock Screen and in the Dynamic Island while this phone is connected. Draws nothing in the app. */
 export function LiveActivitySync() {
+  const colorScheme = useColorScheme() ?? undefined
   const inbox = useInbox()
   const connection = useConnection()
   const [beat, setBeat] = useState(0)
@@ -164,14 +165,19 @@ export function LiveActivitySync() {
     for (const activity of loadWidget()?.chats.getInstances() ?? []) void activity.end("immediate").catch(() => {})
     reset()
   }, [unpaired])
-  useEffect(() => { if (ready && inbox.loaded) sync(inbox, false) }, [ready, inbox])
   useEffect(() => {
-    if (beat && ready && inbox.loaded) sync(inbox, true)
+    if (lastExample) void runningExample()?.update({ ...lastExample, colorScheme }).catch(() => {})
+  }, [colorScheme])
+  useEffect(() => { if (ready && inbox.loaded) sync(inbox, colorScheme, false) }, [ready, inbox, colorScheme])
+  useEffect(() => {
+    if (beat && ready && inbox.loaded) sync(inbox, colorScheme, true)
     // Only the heartbeat confirms an unchanged state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [beat])
   return null
 }
+
+let lastExample: ActivityState | undefined
 
 /** The example iOS is showing now. One the user swiped away no longer counts, so the next trigger starts a new one. */
 const runningExample = () => loadWidget()?.examples.getInstances()[0]
@@ -182,16 +188,19 @@ export const exampleRunning = () => Boolean(runningExample())
 export async function showExample(state: ActivityState) {
   const loaded = loadWidget()
   if (!loaded) throw new Error("Live Activities need a development build of Helios.")
+  lastExample = state
+  const content = { ...state, colorScheme: Appearance.getColorScheme() ?? undefined }
   const running = runningExample()
   if (running) {
-    try { return await running.update(state) } catch { /* It ended just now. Start another. */ }
+    try { return await running.update(content) } catch { /* It ended just now. Start another. */ }
   }
-  try { loaded.examples.start(state, "helios://live-activities") } catch {
+  try { loaded.examples.start(content, "helios://live-activities") } catch {
     throw new Error("iOS didn’t start it. Check that Live Activities are on for Helios in the Settings app.")
   }
 }
 
 export async function endExample() {
+  lastExample = undefined
   const running = loadWidget()?.examples.getInstances() ?? []
   await Promise.all(running.map(activity => activity.end("immediate").catch(() => {})))
 }

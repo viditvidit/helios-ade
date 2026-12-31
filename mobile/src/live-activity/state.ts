@@ -5,6 +5,8 @@ export type ActivityRow = { title: string; kind: ActivityKind; agent?: ActivityA
 
 /** What a Live Activity shows. iOS limits it to 4 KB, so text is cut before it gets here. */
 export type ActivityState = {
+  /** The phone’s appearance can differ from the widget host’s environment. */
+  colorScheme?: "light" | "dark"
   kind: ActivityKind | "several"
   title: string
   subtitle: string
