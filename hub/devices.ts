@@ -118,23 +118,24 @@ export class Devices {
     const receivedAt = Date.now()
     this.healthTrackers.set(hostId, recordDeviceReading(this.healthTrackers.get(hostId), this.enrichResources(health), receivedAt))
   }
-  startHealthPolling() {
+  /** Reads device health while `wanted`, since only an open desktop shows it. */
+  startHealthPolling(wanted: () => boolean) {
     if (this.healthTimer) return
-    const poll = async () => {
-      if (this.pollingHealth) return
-      this.pollingHealth = true
-      try {
-        const known = new Set(this.hosts.hosts().filter(host => !host.attention).map(host => host.id))
-        const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
-        await Promise.all(targets.map(async ({ hostId }) => {
-          if (Date.now() < (this.nextProbe.get(hostId) ?? 0)) return
-          try { await this.probeHealth(hostId); this.nextProbe.delete(hostId) }
-          catch { this.nextProbe.set(hostId, Date.now() + 2 * DEVICE_HEALTH_POLL_MS) }
-        }))
-      } finally { this.pollingHealth = false }
-    }
-    this.healthTimer = setInterval(() => void poll(), DEVICE_HEALTH_POLL_MS)
+    this.healthTimer = setInterval(() => { if (wanted()) void this.pollHealth() }, DEVICE_HEALTH_POLL_MS)
     this.healthTimer.unref()
+  }
+  async pollHealth() {
+    if (this.pollingHealth) return
+    this.pollingHealth = true
+    try {
+      const known = new Set(this.hosts.hosts().filter(host => !host.attention).map(host => host.id))
+      const targets = this.connections().filter(device => device.status === 'connected' && known.has(device.hostId) && !this.connecting.has(device.hostId))
+      await Promise.all(targets.map(async ({ hostId }) => {
+        if (Date.now() < (this.nextProbe.get(hostId) ?? 0)) return
+        try { await this.probeHealth(hostId); this.nextProbe.delete(hostId) }
+        catch { this.nextProbe.set(hostId, Date.now() + 2 * DEVICE_HEALTH_POLL_MS) }
+      }))
+    } finally { this.pollingHealth = false }
   }
   stopHealthPolling() {
     clearInterval(this.healthTimer)

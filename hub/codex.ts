@@ -68,6 +68,8 @@ export class Codex {
     void this.ready.catch(() => {})
   }
   get pid() { return this.process.pid }
+  /** Whether a request is still waiting for its answer. */
+  get busy() { return this.pending.size > 0 }
   static async verify(binary: string, timeout = 10_000) {
     const env = codexEnvironment(binary)
     const { stdout } = await promisify(execFile)(binary, ["--version"], { timeout, killSignal: "SIGKILL", env })

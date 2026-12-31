@@ -44,6 +44,7 @@ import type { CursorUsageLogin } from "../src/shared/usage.ts"
 import { loginCallback } from "./agentLogin.ts"
 import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
+import { onlyContextServers } from "./codexIdle.ts"
 import { claudeCli, claudeVersion, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
 import { usageLimitNotice } from "./usageLimitNotice.ts"
@@ -155,6 +156,9 @@ class ObservedMap<K, V> extends Map<K, V> {
 
 /** How long a successful non-Claude agent probe is reused by catalog reads. */
 const ACP_DISCOVERY_TTL = 30_000
+const QUEUE_MS = 500
+const QUEUE_IDLE_MS = 10_000
+const CODEX_IDLE_MS = 10 * 60_000
 
 // Leave room between committed event cursors for live pushes. Even after a crash,
 // the next SQLite event sorts above every cursor sent before the last flush.
@@ -195,9 +199,16 @@ export class Runtime {
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
+  delegationsPending: () => boolean = () => false
+  /** Whether a client is connected. Idle Codex processes close only while none is. */
+  watched: () => boolean = () => true
   /** Announces that something clients can see changed. The server pushes it to subscribers. */
   onChange: () => void = () => {}
-  touch() { this.onChange() }
+  touch() {
+    this.onChange()
+    // Anything that could give the scheduler work arrives here.
+    if (this.queueIdle) this.scheduleQueue(QUEUE_MS)
+  }
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
   /** Recorded runs in admission order; callers must not mutate them. */
   recordedRuns(threadId?: string): StoredRun[] {
@@ -222,9 +233,12 @@ export class Runtime {
   private followUps: QueuedRuns
   readonly deviceQueue?: DeviceQueue
   private transfers?: QueueTransfers
-  private queueTimer: ReturnType<typeof setInterval>
+  private queueTimer?: ReturnType<typeof setTimeout>
+  private queueIdle = false
   private logins = new Map<string, { timer: ReturnType<typeof setTimeout>; loginId?: string; close?: () => void; ended?: boolean }>()
   private processes = new Map<string, Promise<Codex>>()
+  private codexUsed = new Map<string, number>()
+  private lastWatched = Date.now()
   private previewRuns = new WeakSet<StoredRun>()
   private adapter = providerRuns({
     startCodex: ({ run, member, importedNativeId }) => this.launchCodex(run, member, importedNativeId),
@@ -370,8 +384,16 @@ export class Runtime {
         void this.reconcile(run.id).catch(() => {})
       }
     }
-    this.queueTimer = setInterval(() => {
+    this.scheduleQueue(QUEUE_MS)
+  }
+  /** Runs every half second while something is queued or delegated. Otherwise it rests until a change wakes it. */
+  private scheduleQueue(delay: number) {
+    if (this.shuttingDown) return
+    this.queueIdle = delay === QUEUE_IDLE_MS
+    clearTimeout(this.queueTimer)
+    this.queueTimer = setTimeout(() => {
       if (this.shuttingDown) return
+      let pending = true
       try {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
@@ -395,8 +417,11 @@ export class Runtime {
           this.start(request, { userReferences: mentionedChatIds(request.prompt) })
         })
         this.processDelegations()
+        this.closeIdleCodex()
+        pending = this.followUps.pending() || this.delegationsPending()
       } catch (error) { process.stderr.write(`Helios could not process queued follow-ups: ${String(error)}\n`) }
-    }, 500)
+      this.scheduleQueue(pending ? QUEUE_MS : QUEUE_IDLE_MS)
+    }, delay)
     this.queueTimer.unref()
   }
   contextCaller(token: string) {
@@ -919,9 +944,12 @@ export class Runtime {
     const account = this.accounts().find(a => a.id === accountId)
     if (!account || isAcp(account)) throw new Error("Unknown Codex account")
     if (account.source === "detected" && realpathSync(account.home) !== account.home) throw new Error("The detected Codex home has moved; restore its original location before continuing")
+    this.codexUsed.set(accountId, Date.now())
     let pending = this.processes.get(accountId)
     if (!pending) {
-      pending = this.resolveCodex().then(({ binary, version }) => new Codex(version, binary, account.home, frame => this.receive(accountId, frame), error => {
+      const started: Promise<Codex> = pending = this.resolveCodex().then(({ binary, version }) => new Codex(version, binary, account.home, frame => this.receive(accountId, frame), error => {
+        // An idle process closed on purpose may already have a successor.
+        if (this.processes.get(accountId) !== started) return
         this.processes.delete(accountId)
         for (const run of this.runs.values()) if (run.accountId === accountId && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = error.message; this.clearApprovals(run.id); this.persist(run) }
       }))
@@ -929,6 +957,25 @@ export class Runtime {
       void pending.catch(() => { if (this.processes.get(accountId) === pending) this.processes.delete(accountId) })
     }
     return pending
+  }
+  /** Each app-server holds about 90 MB. With no client connected, one unused for ten minutes closes; the next turn starts it again. */
+  private closeIdleCodex() {
+    const now = Date.now()
+    if (this.watched()) { this.lastWatched = now; return }
+    if (now - this.lastWatched < CODEX_IDLE_MS) return
+    for (const [id, process] of this.processes) {
+      const used = this.codexUsed.get(id) ?? 0
+      if (now - used < CODEX_IDLE_MS) continue
+      const idle = (rpc: Codex) => this.processes.get(id) === process && this.codexUsed.get(id) === now && !this.watched() && !rpc.busy &&
+        !this.logins.has(id) && ![...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))
+      // Counts as a use, so a process that has to stay is checked again in ten minutes.
+      this.codexUsed.set(id, now)
+      void process.then(async rpc => {
+        if (!idle(rpc) || !rpc.pid || !await onlyContextServers(rpc.pid) || !idle(rpc)) return
+        this.processes.delete(id)
+        await rpc.close()
+      }).catch(() => {})
+    }
   }
   private async accountModels(account: AccountView) {
     const available: Catalog["models"] = []
@@ -2600,7 +2647,7 @@ export class Runtime {
   async close() {
     this.shuttingDown = true
     this.store.orchestration.flushStreams()
-    clearInterval(this.queueTimer)
+    clearTimeout(this.queueTimer)
     for (const id of this.logins.keys()) this.clearLogin(id)
     this.agentSetup.close()
     await Promise.allSettled([...this.acpRuns.values()].map(agent => agent.close()))

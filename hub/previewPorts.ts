@@ -25,16 +25,19 @@ export class PreviewPorts {
   private devices: Devices
   private local?: { discovery: PreviewDiscovery; shares: PreviewShares }
 
-  constructor(store: Store, hosts: Hosts, devices: Devices, local?: { discovery: PreviewDiscovery; shares: PreviewShares }) {
+  /** `wanted` reports whether anyone could use a new forward. Without it, open forwards stay and scanning pauses. */
+  constructor(store: Store, hosts: Hosts, devices: Devices, local?: { discovery: PreviewDiscovery; shares: PreviewShares; wanted: () => boolean }) {
     this.store = store
     this.hosts = hosts
     this.devices = devices
     this.local = local
     if (local) {
-      this.timer = setInterval(() => void this.refresh().catch(console.error), interval)
+      this.timer = setInterval(() => { if (local.wanted()) this.scanNow() }, interval)
       this.timer.unref()
     }
   }
+
+  scanNow() { if (!this.closed) void this.refresh().catch(console.error) }
 
   private project(id: unknown) {
     const project = this.store.registeredProjectId(id)
