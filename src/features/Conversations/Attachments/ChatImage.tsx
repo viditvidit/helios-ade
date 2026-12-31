@@ -9,9 +9,10 @@ import { ImageStage, useImageZoom, ZoomControls, type ImageZoom } from "@/compon
 import { PreviewDialogContent } from "@/components/PreviewDialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
+import type { ReplyVideo } from "@/shared/replyMedia"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { dataUrlToBlob, downsampleImage, imageUrlCache, inlineMaxSide, thumbnailMaxSide } from "./imagePreview"
+import { dataUrlToBlob, downsampleImage, imageUrlCache, inlineMaxSide, thumbnailMaxSide, videoPoster } from "./imagePreview"
 
 export const SourceImageContext = createContext<((path: string) => Promise<string>) | undefined>(undefined)
 export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
@@ -80,10 +81,10 @@ function ExpandedImage(image: ImageSource) {
 }
 
 /** `zoom` shows the original in a stage that zooms and pans, filling a parent with a definite size. */
-export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, zoom, workspace = false, original = false, onOpen, onLoad, attachment, readAttachment }: {
+export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, zoom, workspace = false, original = false, onOpen, onLoad, attachment, poster, readAttachment }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean; expandable?: boolean
   zoom?: ImageZoom; workspace?: boolean; original?: boolean; onOpen?: () => void; onLoad?: ComponentProps<"img">["onLoad"]
-  attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
+  poster?: ReplyVideo["mimeType"]; attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const sourceImage = useContext(SourceImageContext)
   const readSourceImage = workspace ? undefined : sourceImage
@@ -92,8 +93,8 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const full = Boolean(zoom)
   const maxSide = full || workspace || original ? undefined : thumbnail ? thumbnailMaxSide : inlineMaxSide
   const downsampleEmbedded = embedded && Boolean(maxSide) && source.length > embeddedDownsampleBytes && !/^data:image\/gif/i.test(source)
-  const local = downsampleEmbedded || (!embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri())))
-  const cacheKey = attachment && readAttachment ? `att:${source}:${maxSide ?? "full"}` : undefined
+  const local = downsampleEmbedded || (!embedded && (attachment || poster ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri())))
+  const cacheKey = (attachment || poster) && readAttachment ? `att:${source}:${maxSide ?? "full"}` : undefined
   const cachedUrl = cacheKey ? imageUrlCache.peek(cacheKey) : undefined
   // An opened image shows its thumbnail at once, until the original has loaded.
   const placeholderUrl = full && cacheKey ? imageUrlCache.peek(`att:${source}:${thumbnailMaxSide}`) : undefined
@@ -132,11 +133,12 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       })
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
-    if (attachment && readAttachment && cacheKey) {
-      const handle = imageUrlCache.acquire(cacheKey, async () => {
+    if ((attachment || poster) && readAttachment && cacheKey) {
+      const handle = imageUrlCache.acquire(cacheKey, async signal => {
+        if (poster) return videoPoster(() => readAttachment(source, signal), poster, signal)
         const raw = new Blob([await readAttachment(source)], { type: attachment })
         return maxSide ? downsampleImage(raw, maxSide) : raw
-      }, { ephemeral: !maxSide })
+      }, { ephemeral: !maxSide, cancelWhenUnused: Boolean(poster) })
       void handle.promise.then(async resolved => {
         // Decode the original first, so replacing its thumbnail never shows an empty frame.
         if (!maxSide && resolved && !disposed) {
@@ -172,7 +174,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       if (!disposed) setPreview({ source, directory, cacheKey, attempt })
     })
     return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
-  }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, attempt, invoke, readSourceImage, attachment, readAttachment])
+  }, [directory, source, clipboard, local, eager, near, maxSide, downsampleEmbedded, cacheKey, attempt, invoke, readSourceImage, attachment, poster, readAttachment])
 
   const current = preview?.source === source && preview.directory === directory && preview.cacheKey === cacheKey && preview.attempt === attempt ? preview : undefined
   // Show the cached thumbnail only while the full-resolution load is still pending, never after it fails.
@@ -190,6 +192,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       {expanded && <ExpandedImage directory={directory} source={source} alt={alt} clipboard={clipboard} attachment={attachment} readAttachment={readAttachment} />}
     </Dialog> : image
   }
+  if (poster) return <span ref={holder} aria-hidden="true" className="size-full" />
   const loading = local && !current
   if (full && local && !loading) {
     return <div role="alert" className="flex flex-col items-center gap-2 px-3 text-center text-xs text-muted-foreground">

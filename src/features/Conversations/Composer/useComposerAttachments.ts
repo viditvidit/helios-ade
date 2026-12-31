@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { downsampleImage, imageUrlCache, thumbnailMaxSide } from "../Attachments/imagePreview"
 import { attachmentBytes, attachmentLimit, validateChatAttachments } from "@/shared/chatAttachments"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { rasterImageMimeType, rasterMimeType, sanitizeAttachmentName } from "@/shared/chatImages"
@@ -15,7 +16,12 @@ function fileType(file: File): ChatAttachment["mimeType"] {
   throw new Error(`${file.name} is unsupported. Choose a text file or a PNG, JPEG, GIF, or WebP image.`)
 }
 
-export function useComposerAttachments(files: ChatAttachment[], upload: WorkspaceRunner["uploadAttachment"], edit: (update: SessionEdit) => void, imagesAllowed: boolean) {
+export function useFileAttachments(
+  files: ChatAttachment[],
+  upload: WorkspaceRunner["uploadAttachment"],
+  update: (change: (current: ChatAttachment[]) => ChatAttachment[]) => void,
+  imagesAllowed: boolean,
+) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -46,7 +52,13 @@ export function useComposerAttachments(files: ChatAttachment[], upload: Workspac
       }
       const added = await Promise.all(prepared.map(({ file, name, mimeType }) => upload(file, name, mimeType)))
       validateChatAttachments(added)
-      edit(current => ({ draftAttachments: [...(current.draftAttachments ?? []), ...added] }))
+      // Warm thumbnail URLs from the local files so newly pasted images paint immediately without a Loading flash.
+      const warmed = await Promise.all(added.map((item, index) => item.mimeType === "text/plain" ? undefined : (() => {
+        const handle = imageUrlCache.acquire(`att:${item.hash}:${thumbnailMaxSide}`, () => downsampleImage(prepared[index].file, thumbnailMaxSide))
+        return handle.promise.catch(() => {}).then(() => handle)
+      })()))
+      update(current => [...current, ...added])
+      window.setTimeout(() => { for (const handle of warmed) handle?.release() }, 500)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       setError(message)
@@ -56,10 +68,14 @@ export function useComposerAttachments(files: ChatAttachment[], upload: Workspac
   }
   function remove(index: number) {
     setError("")
-    edit(current => ({ draftAttachments: current.draftAttachments?.filter((_, position) => index !== position) }))
+    update(current => current.filter((_, position) => index !== position))
   }
   let selectionError = ""
   try { validateChatAttachments(files) }
   catch (error) { selectionError = error instanceof Error ? error.message : String(error) }
   return { add, remove, busy, error, selectionError }
+}
+
+export function useComposerAttachments(files: ChatAttachment[], upload: WorkspaceRunner["uploadAttachment"], edit: (update: SessionEdit) => void, imagesAllowed: boolean) {
+  return useFileAttachments(files, upload, update => edit(current => ({ draftAttachments: update(current.draftAttachments ?? []) })), imagesAllowed)
 }

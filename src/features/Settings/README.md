@@ -40,6 +40,10 @@ Under **General → Shortcuts**, select a workspace shortcut to record a new bin
 
 Under **General → Desktop notifications**, opt in to questions and approvals, completed replies, or both. Notifications appear while the desktop window is unfocused. Each is titled with Helios and the agent (for example **Helios · Codex asked a question**), and a reply notification shows the reply as plain text without Markdown or plan tags. On macOS the Dock badge shows the number of chats with pending input.
 
+## Background hub
+
+General shows [BackgroundHub](BackgroundHub.tsx) for packaged macOS clients. Rust owns both switches, which default to on. Turning background mode off stops and uninstalls the LaunchAgent and reconnects to a desktop child. Turning it back on applies next launch. Changing Start at login rewrites the LaunchAgent for the next login; the running hub keeps serving. The service and title bar update notice share authenticated health data. Stop leaves the desktop disconnected until Restart or the next app launch. CLI failures and the installed command path and PATH status appear in the section. Tauri dev keeps its existing hub.
+
 ### Retained worktrees
 
 Settings → Worktrees groups retained chat and worker checkouts from all projects by computer and source folder. Keep ownership records after deleting a chat. Review local worktrees individually or in bulk. Deleted chats and a week without activity are suggestions only. Close terminal tabs and resolve pending work before cleanup. Review ignored files outside common dependency and build folders and the setup copy list. Removal rechecks the recorded path, branch, Git status and ignored files under the checkout lock. It keeps the branch and transcript. Recreate a removed local checkout from its retained branch in Settings or the surviving chat. Unknown folders and remote entries in this list are for inspection only.

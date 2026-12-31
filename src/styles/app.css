@@ -179,6 +179,14 @@
   content-visibility: visible;
 }
 
+/* Keep an inline message editor's mention/skill menu unclipped and above neighboring turns. */
+[data-turn-group]:has([data-prompt-editing]) {
+  content-visibility: visible;
+  contain: none;
+  position: relative;
+  z-index: 20;
+}
+
 :root {
   --header-height: 38px;
   --thread-width: 680px;

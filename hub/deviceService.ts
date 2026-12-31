@@ -219,7 +219,8 @@ export class DeviceService {
       if (!old.result) throw new Error('Workspace outcome uncertain. Inspect the retained workspace; the operation was not repeated.')
       return saved
     }
-    if (this.runtime.workspaceActive(directory, false, 'local', undefined, input.parentRunId) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new WorktreePreparationRejected('Resolve active or uncertain device workspace work before continuing')
+    const operation = input.parentRunId ? 'delegation' : undefined
+    if (this.runtime.workspaceActive(directory, false, 'local', undefined, operation) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new WorktreePreparationRejected('Resolve active or uncertain device workspace work before continuing')
     if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new WorktreePreparationRejected('Invalid worker')
     const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true, () => {
       this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)

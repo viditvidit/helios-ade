@@ -1,5 +1,5 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ComponentProps } from "react"
 import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
@@ -46,6 +46,8 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   movesCode?: boolean
   /** Switches the chat’s computer through `/device`. */
   chooseComputer?: (computer: WorkspaceComputer) => void
+  /** Where the mention/slash popover opens relative to the field. Defaults to `"top"`. */
+  menuPlacement?: "top" | "bottom" | "auto"
 }
 
 type Option = { key?: string; group?: string; label: string; path: string; detail: string; hint?: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch; chooseEffort?: Model } & Pick<Command, "select" | "selectInline">
@@ -105,7 +107,7 @@ const scratchpadAge = (timestamp: number) => {
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, usage, switchModel, switchReasoning, movesCode, chooseComputer, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, agentLabel, loadSkills, loadApps, loadScratchpads, recentFiles, models, usage, switchModel, switchReasoning, movesCode, chooseComputer, menuPlacement = "top", computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
   const accountIdentities = useMemo(() => new Map(usageAccounts?.map(account => [account.id, account.accountKey])), [usageAccounts])
@@ -502,8 +504,29 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     setActive(undefined)
   }
 
+  const [openBelow, setOpenBelow] = useState(false)
+  useLayoutEffect(() => {
+    if (!menuOpen || menuPlacement !== "auto") { setOpenBelow(false); return }
+    const editor = field.current
+    if (!editor) return
+    const rect = editor.getBoundingClientRect()
+    let ancestor = editor.parentElement
+    while (ancestor && ancestor !== document.documentElement) {
+      const overflowY = getComputedStyle(ancestor).overflowY
+      if (overflowY === "auto" || overflowY === "scroll") break
+      ancestor = ancestor.parentElement
+    }
+    const bounds = ancestor && ancestor !== document.documentElement
+      ? ancestor.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight }
+    const spaceAbove = rect.top - bounds.top
+    const spaceBelow = bounds.bottom - rect.bottom
+    setOpenBelow(spaceAbove < 260 && spaceBelow > spaceAbove)
+  }, [menuOpen, menuPlacement])
+  const placeBelow = menuPlacement === "bottom" || (menuPlacement === "auto" && openBelow)
+
   return <>
-    {menuOpen && <div ref={menu} data-browser-overlay onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
+    {menuOpen && <div ref={menu} data-browser-overlay onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className={`absolute inset-x-0 ${placeBelow ? "top-[calc(100%+4px)]" : "bottom-[calc(100%+4px)]"} z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none`}>
       {within && <div className="sticky -top-1 z-1 flex items-center gap-2 bg-popover px-1 py-0.5">
         <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
           onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>

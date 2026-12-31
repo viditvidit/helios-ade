@@ -65,8 +65,7 @@ export type WorkbenchTab =
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
   /** An image or video attached to a chat message. */
-  | { id: string; kind: "media"; file: import("@/shared/replyMedia").ReplyMedia; image?: never }
-  | { id: string; kind: "media"; image: SidebarImage; file?: never }
+  | ({ id: string; kind: "media"; gallery?: SidebarMedia[]; selected?: number } & SidebarMedia)
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
@@ -279,7 +278,7 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
   return { ...state, newDrafts, projects: state.projects.map(project => ({
     ...project, sessions: project.sessions.map(session => {
       // Open plans and non-artifact images can contain transcript content or data URLs, so keep their tabs in memory.
-      const ephemeral = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan" || (tab.kind === "media" && !tab.file)).map(tab => tab.id))
+      const ephemeral = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan" || (tab.kind === "media" && (!tab.file || tab.gallery?.some(item => item.image)))).map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !ephemeral.has(id))
       const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, historyError: _historyError, ...stored } = session
       return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
@@ -329,8 +328,24 @@ export function withNativeTitle(session: Session, previous: readonly Turn[]): Se
   return unchanged ? { ...session, title } : session
 }
 
-export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
+export type NewSessionDraftDefaults = Pick<Session, "mode" | "modelId"> &
+  Partial<Pick<Session, "agentMode" | "permission" | "reasoningEffort" | "fast" | "worktree">>
+
+export function newSessionDraft(id: string, defaults: NewSessionDraftDefaults): Session {
   return { id, title: "New session", draft: "", ...defaults, history: "complete", turns: [], files: [] }
+}
+
+/** Keeps the current route/model/mode/worktree settings for the next prompt while clearing text, attachments, and temporary mode. */
+export function nextDraftFrom(session: Session, id: string): Session {
+  return newSessionDraft(id, {
+    mode: session.mode,
+    modelId: session.modelId,
+    agentMode: session.agentMode,
+    permission: session.permission,
+    reasoningEffort: session.reasoningEffort,
+    fast: session.fast,
+    worktree: session.worktree,
+  })
 }
 
 export function openSession(project: Project, id: string): Project {

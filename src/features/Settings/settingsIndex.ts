@@ -16,6 +16,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "general", title: "Allow Parallel Threads", anchor: "allow-parallel-threads", keywords: "compare models attempts worktrees" },
   { section: "general", title: "Visual replies", anchor: "visual-replies", keywords: "charts tables generative ui" },
   { section: "general", title: "Ask model", anchor: "ask-model", keywords: "side chat selection" },
+  { section: "general", title: "Background hub", anchor: "settings-background", keywords: "start login keep Helios running install command cli restart logs" },
   { section: "general", title: "Pull requests", anchor: "settings-pull-requests", keywords: "github merge squash rebase branch" },
   { section: "general", title: "Merge method", anchor: "merge-method", keywords: "squash rebase merge commit pull request" },
   { section: "general", title: "Delete branch after merging", anchor: "delete-merged-branch", keywords: "pull request cleanup" },
