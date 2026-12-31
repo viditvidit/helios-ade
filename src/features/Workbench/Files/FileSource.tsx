@@ -2,7 +2,7 @@ import syntax from "@/shared/highlightCode.module.css"
 import { markdownCodeComponents, renderCodeToken } from "@/components/CodeTokens"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { useFileScroll } from "../useWorkbenchViewState"
-import { highlightCode, type CodeNode } from "@/shared/highlightCode"
+import { highlightCode, splitTokens } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react"
 import type { ComponentPropsWithoutRef, RefObject } from "react"
@@ -10,26 +10,6 @@ import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
 
 export { renderCodeToken as renderToken }
-
-function splitTokens(tokens: CodeNode[]) {
-  const lines: { text: string; classes?: string }[][] = [[]]
-  function visit(nodes: CodeNode[], classes?: string) {
-    for (const node of nodes) {
-      if (node.type === "text") {
-        node.value.split("\n").forEach((text, index) => {
-          if (index) lines.push([])
-          if (text) lines[lines.length - 1].push({ text, classes })
-        })
-      } else if (node.type === "element") {
-        const names = node.properties.className
-        const nested = Array.isArray(names) ? names.join(" ") : undefined
-        visit(node.children, classes && nested ? classes + " " + nested : nested ?? classes)
-      }
-    }
-  }
-  visit(tokens)
-  return lines
-}
 
 export const FileSource = memo(function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
   const lines = useMemo(() => text.split("\n").map((text, index) => ({ text, number: index + 1 })), [text])

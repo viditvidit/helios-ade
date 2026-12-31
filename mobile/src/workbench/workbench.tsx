@@ -2,6 +2,7 @@ import {
   ArrowUpRight01Icon,
   Folder01Icon,
   GitBranchIcon,
+  GitCompareIcon,
   GitPullRequestIcon,
   HelpCircleIcon,
   MessageMultiple01Icon,
@@ -20,13 +21,10 @@ import { computerIcon } from "@/inbox/computer-tabs"
 import { age } from "@/inbox/groups"
 import { errorMessage } from "@/pairing/pair-link"
 import { AgentIcon } from "@/ui/agent-icon"
-import { FileTypeIcon } from "@/ui/file-type-icon"
 import { HeliosMark } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { SheetRow } from "@/ui/sheet-row"
 import { useTheme } from "@/ui/theme"
-
-const previewedFiles = 5
 
 type Loaded<T> = { value?: T; error?: string }
 
@@ -34,7 +32,7 @@ type Loaded<T> = { value?: T; error?: string }
 export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
   detail: ChatDetail
   open: boolean
-  onOpenChanges: (file?: string) => void
+  onOpenChanges: () => void
   onOpenDelegation: (delegation: Delegation) => void
 }) {
   const theme = useTheme()
@@ -96,29 +94,18 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
         <SheetRow title="Parent chat" subtitle={parent?.title} chevron icon={<Icon icon={MessageMultiple01Icon} size={21} />} onPress={() => router.navigate(`/chat/${parentId}`)} />
       )}
 
-      <Section title="Changes" trailing={files.length > 0 ? <Counts {...totals} /> : undefined}>
+      <Section title="Changes">
         {!changes.value && !changesError && <ActivityIndicator size="small" color={theme.muted} style={styles.loading} />}
         {Boolean(changesError) && <Note text={changesError ?? ""} error />}
         {changes.value && !changesError && files.length === 0 && <Note text="No changes in this checkout." />}
-        {files.slice(0, previewedFiles).map(file => {
-          const slash = file.path.lastIndexOf("/")
-          return (
-            <SheetRow
-              key={file.path}
-              title={file.path.slice(slash + 1)}
-              subtitle={slash > 0 ? file.path.slice(0, slash) : undefined}
-              icon={<FileTypeIcon path={file.path} size={19} />}
-              trailing={<Counts additions={file.additions} deletions={file.deletions} />}
-              onPress={() => onOpenChanges(file.path)}
-            />
-          )
-        })}
         {files.length > 0 && (
           <SheetRow
-            title={files.length > previewedFiles ? `Review all ${files.length} files` : "Review changes"}
+            title={`${files.length} ${files.length === 1 ? "file" : "files"} changed`}
             chevron
-            icon={<Icon icon={GitPullRequestIcon} size={21} />}
-            onPress={() => onOpenChanges()}
+            icon={<Icon icon={GitCompareIcon} size={21} />}
+            trailing={<Counts {...totals} />}
+            accessibilityLabel={`${files.length} ${files.length === 1 ? "file" : "files"} changed, ${totals.additions} additions, ${totals.deletions} deletions`}
+            onPress={onOpenChanges}
           />
         )}
         <SheetRow title="Browse files" chevron icon={<Icon icon={Folder01Icon} size={21} />} onPress={() => router.push({ pathname: "/files/[id]", params: { id: chat.id } })} />
@@ -213,13 +200,12 @@ function SideChatRow({ side, model, onPress }: { side: SideChat; model?: string;
   )
 }
 
-function Section({ title, trailing, children }: { title: string; trailing?: ReactNode; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   const theme = useTheme()
   return (
     <View style={styles.section}>
       <View style={styles.heading}>
         <Text accessibilityRole="header" style={[styles.headingText, { color: theme.muted }]}>{title}</Text>
-        {trailing}
       </View>
       {children}
     </View>

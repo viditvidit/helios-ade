@@ -1,5 +1,6 @@
 import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { usePathname } from "expo-router"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler"
 import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated"
@@ -24,6 +25,15 @@ type BottomSheetProps = {
 export function BottomSheet(props: BottomSheetProps) {
   const [mounted, setMounted] = useState(props.visible)
   if (props.visible && !mounted) setMounted(true)
+
+  // A link can open another screen beneath the sheet, which would otherwise stay on top of it.
+  const pathname = usePathname()
+  const openedAt = useRef(pathname)
+  useEffect(() => {
+    if (openedAt.current === pathname) return
+    openedAt.current = pathname
+    if (props.visible) props.onClose()
+  }, [pathname, props.visible, props.onClose])
 
   const handleExited = () => {
     setMounted(false)

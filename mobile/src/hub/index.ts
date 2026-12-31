@@ -1,4 +1,5 @@
 import { PHONE_PATH, PHONE_PROTOCOL, type PhoneFile, type PhoneFolder, type PhoneScratchpad, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
+import type { UsageAccount, UsageSnapshot } from "@helios/shared/usage"
 import { randomUUID } from "expo-crypto"
 import { useSyncExternalStore } from "react"
 import { AppState, Platform } from "react-native"
@@ -9,6 +10,7 @@ import { HubConnection } from "./connection"
 import { InboxStore } from "./inbox"
 import { isMessage, Outbox, type Message } from "./outbox"
 import { clearSavedData, type SavedHub } from "./storage"
+import { createUsage } from "./usage"
 import { pageSize, Transcript } from "./transcripts"
 import type { ChatDetail, Connection, HubActions, Inbox, OutboxMessage } from "./types"
 
@@ -37,6 +39,7 @@ const connection: HubConnection = new HubConnection({
     connection.send({ type: "inbox", after: inbox.cursor })
     if (followed) follow(followed)
     outbox.wake()
+    usage.check()
   },
   message: receive,
   busy: () => outbox.busy,
@@ -62,8 +65,17 @@ const outbox: Outbox = new Outbox({
   upload: file => withHub(saved => uploadAttachment(saved, file)),
 })
 
-function call<T>(path: string, body?: unknown): Promise<T> {
-  return withHub(saved => request<T>(saved, path, body))
+const usage = createUsage(async (query, timeout) => {
+  try {
+    return await call<UsageAccount[]>(`/usage${query}`, undefined, timeout)
+  } catch (error) {
+    if (error instanceof HubError && error.status === 404) throw new HubError("Update Helios on your computer to see usage here.", 404)
+    throw error
+  }
+})
+
+function call<T>(path: string, body?: unknown, timeout?: number): Promise<T> {
+  return withHub(saved => request<T>(saved, path, body, timeout))
 }
 
 async function withHub<T>(send: (saved: SavedHub) => Promise<T>): Promise<T> {
@@ -220,6 +232,10 @@ export function useConnection(): Connection {
   return useSyncExternalStore(subscribeConnection, readConnection, readConnection)
 }
 
+export function useUsage(): UsageSnapshot {
+  return useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot)
+}
+
 /** What this phone already loaded of a chat, without following it. */
 export const loadedChat = (chatId: string) => chats.get(chatId)?.detail
 
@@ -236,6 +252,22 @@ function chatSource(chatId: string) {
 export function useChat(chatId: string): ChatDetail | undefined {
   const { subscribe, read } = chatSource(chatId)
   return useSyncExternalStore(subscribe, read, read)
+}
+
+/** False when no system prompt covers the app. */
+async function systemPromptAnswered() {
+  const settle = () => new Promise(resolve => setTimeout(resolve, 500))
+  await settle()
+  if (AppState.currentState === "active") return false
+  await new Promise<void>(resolve => {
+    const subscription = AppState.addEventListener("change", state => {
+      if (state !== "active") return
+      subscription.remove()
+      resolve()
+    })
+  })
+  await settle()
+  return true
 }
 
 function parsePairingLink(link: string) {
@@ -256,6 +288,7 @@ function forgetSavedData() {
   subscriptions.clear()
   followed = undefined
   chatSources.clear()
+  usage.reset()
   clearSavedData()
   publish()
 }
@@ -270,7 +303,12 @@ export const hub: HubActions = {
   async pair(link) {
     const { url, code, hubId } = parsePairingLink(link)
     const name = Platform.OS !== "ios" ? "Android phone" : Platform.isPad ? "iPad" : "iPhone"
-    const credential = await request<PhoneCredential>({ url }, "/pair", { protocol: PHONE_PROTOCOL, code, name })
+    const ask = () => request<PhoneCredential>({ url }, "/pair", { protocol: PHONE_PROTOCOL, code, name })
+    const credential = await ask().catch(async error => {
+      // iOS fails the first local request while it asks for Local Network access, so ask again once the user has answered.
+      if (error instanceof HubError && error.status === 0 && await systemPromptAnswered()) return ask()
+      throw error
+    })
     if (hubId && credential.hubId !== hubId) throw new Error("A different computer answered. Show a new code and try again.")
     // Pairing the same computer again keeps its chats and unsent messages.
     const replaced = Boolean(connection.hub) && connection.hub?.hubId !== credential.hubId
@@ -283,7 +321,10 @@ export const hub: HubActions = {
     forgetSavedData()
   },
   retryConnection: () => connection.retryNow(),
+  checkUsage() { if (connection.isLive) usage.check() },
+  refreshUsage(accountId) { if (connection.isLive) usage.refresh(accountId) },
   async refresh() {
+    if (connection.isLive) usage.check()
     try {
       inbox.replace(await call<PhoneInbox>("/inbox"))
       publish()

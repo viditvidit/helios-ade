@@ -200,6 +200,24 @@ export function SettingsScreen() {
       </View>
 
       <View style={styles.section}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: theme.muted }]}>Agents</Text>
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Usage, limits and reset times for each account"
+            onPress={() => router.push("/usage")}
+            style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.secondary }]}
+          >
+            <View style={styles.rowMain}>
+              <Text style={[styles.rowTitle, { color: theme.foreground }]}>Usage</Text>
+              <Text style={[styles.rowSub, { color: theme.muted }]}>Limits and reset times for each account</Text>
+            </View>
+            <Icon icon={ArrowRight01Icon} size={18} color="muted" />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <Text accessibilityRole="header" style={[styles.heading, { color: theme.muted }]}>Inbox</Text>
         <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
           {groupingOptions.map((option, index) => {

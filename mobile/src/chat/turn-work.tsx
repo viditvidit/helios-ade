@@ -45,19 +45,22 @@ export function useElapsedMs(startedAt: number, finishedAt: number | undefined, 
   return undefined
 }
 
+/** Interactive replies and plans stay in view wherever the agent wrote them. */
+const keepsInReply = /^\s*(?:`{3,}|~{3,})(?:openui-lang|openui)\b|<proposed_plan>/m
+
+/** The reply is what the agent wrote last. Messages it wrote between earlier steps join the work, like labelled commentary. */
 export function splitTurnParts(parts: TranscriptPart[]): { work: TranscriptPart[]; reply: string } {
+  const isReply = (part: TranscriptPart) => part.type === "text" && !part.phase && Boolean(part.text.trim())
+  const last = parts.findLastIndex(isReply)
+  const from = parts.findLastIndex((part, index) => index < last && part.type === "tool") + 1
   const work: TranscriptPart[] = []
-  const replySegments: string[] = []
-  for (const part of parts) {
-    if (part.type === "tool") {
-      work.push(part)
-    } else if (part.phase === "commentary" || part.phase === "reasoning") {
-      if (part.text.trim()) work.push(part)
-    } else if (part.text.trim()) {
-      replySegments.push(part.text)
-    }
+  const reply: string[] = []
+  for (const [index, part] of parts.entries()) {
+    if (part.type === "text" && !part.text.trim()) continue
+    if (part.type === "text" && isReply(part) && (index >= from || keepsInReply.test(part.text))) reply.push(part.text)
+    else work.push(part)
   }
-  return { work, reply: replySegments.join("\n\n") }
+  return { work, reply: reply.join("\n\n") }
 }
 
 function unwrapShell(command: string): string {
@@ -103,9 +106,9 @@ export function latestStepSummary(work: TranscriptPart[], live: boolean): string
   const target = activeTool ?? work[work.length - 1]
   if (!target) return "Working…"
   if (target.type === "tool") return toolStepLabel(target, live)
-  const line = firstLine(target.text)
-  if (target.phase === "reasoning") return line || "Thinking…"
-  return line || "Working…"
+  // The thinking itself shows only when the steps are open.
+  if (target.phase === "reasoning") return "Thinking…"
+  return firstLine(target.text) || "Working…"
 }
 
 function truncateOutput(output: string): string {

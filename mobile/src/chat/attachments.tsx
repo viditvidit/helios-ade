@@ -28,7 +28,11 @@ function pickedFile(uri: string, name: string, photo: boolean): DraftAttachment 
   } finally { handle.close() }
 }
 
-async function pickAttachments(source: "photos" | "camera" | "files") {
+type AttachmentSource = "photos" | "camera" | "files" | string[]
+
+async function pickAttachments(source: AttachmentSource) {
+  // Pasted images arrive as temporary files.
+  if (Array.isArray(source)) return source.map((uri, index) => pickedFile(uri, `Pasted image${index ? ` ${index + 1}` : ""}${new File(uri).extension}`, true))
   if (source === "files") {
     const result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
     return (result.assets ?? []).map(asset => pickedFile(asset.uri, asset.name, false))
@@ -76,7 +80,7 @@ export function useAttachments(draftKey: string) {
   const draft = useSyncExternalStore(subscribe, () => drafts.get(draftKey) ?? empty)
   const actions = useMemo(() => {
     const items = () => drafts.get(draftKey)?.items ?? []
-    const pick = async (source: "photos" | "camera" | "files") => {
+    const pick = async (source: AttachmentSource) => {
       const started = generation
       try {
         const picked = await pickAttachments(source)
@@ -94,6 +98,7 @@ export function useAttachments(draftKey: string) {
       addPhotos: () => { void pick("photos") },
       takePhoto: () => { void pick("camera") },
       addFiles: () => { void pick("files") },
+      pasteImages: (uris: string[]) => { void pick(uris) },
       remove(id: string) {
         const file = items().find(item => item.id === id)
         if (file) discardDraftFile(file)

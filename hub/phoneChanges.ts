@@ -3,11 +3,33 @@ import { basename } from "node:path"
 import { promisify } from "node:util"
 import { projectVisible } from "../src/shared/hub.ts"
 import type { PhoneChangeFile, PhoneChatChanges } from "../src/shared/phone.ts"
+import { runWorkspace, type MentionDeps } from "./phoneMentions.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 
 const execute = promisify(execFile)
 const MAX_PATCH_CHARS = 64_000
+/** Each new file takes its own read, so a large generated folder lists its remaining files without a diff. */
+const MAX_NEW_FILES = 40
+
+/** `git diff HEAD` leaves out untracked files. The phone's own file read keeps private paths and binary files out. */
+async function newFile(deps: MentionDeps, directory: string, path: string): Promise<Partial<PhoneChangeFile>> {
+  const read = await runWorkspace<{ text: string | null; truncated: boolean }>(deps, { hostId: "local", directory }, { command: "project_file", path, phone: true }).catch(() => undefined)
+  if (!read?.text) return {}
+  const lines = read.text.replace(/\n$/, "").split("\n")
+  const patch = `@@ -0,0 +1,${lines.length} @@\n+${lines.join("\n+")}`
+  const truncated = read.truncated || patch.length > MAX_PATCH_CHARS
+  // A partial read cannot say how many lines the file has.
+  return { patch: patch.slice(0, MAX_PATCH_CHARS), ...(read.truncated ? {} : { additions: lines.length, deletions: 0 }), ...(truncated ? { truncated } : {}) }
+}
+
+function recordedPatch(store: Store, hash?: string): Partial<PhoneChangeFile> {
+  if (!hash) return {}
+  try {
+    const patch = store.artifact(hash).toString("utf8")
+    return { patch: patch.slice(0, MAX_PATCH_CHARS), ...(patch.length > MAX_PATCH_CHARS ? { truncated: true } : {}) }
+  } catch { return {} }
+}
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execute("git", args, { cwd, timeout: 5_000, maxBuffer: 2 * 1024 * 1024 })
@@ -71,7 +93,8 @@ export function phoneCheckout(store: Store, runtime: Runtime, chatId: string) {
   return { computerId, directory, tree, run, projectId: foundProject.id }
 }
 
-export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: string): Promise<PhoneChatChanges> {
+export async function phoneChatChanges(deps: MentionDeps, chatId: string): Promise<PhoneChatChanges> {
+  const { store, runtime } = deps
   const { computerId, directory, tree, run } = phoneCheckout(store, runtime, chatId)
   const folder = basename(directory)
   let branch = (tree && "branch" in tree ? tree.branch : undefined) ?? run?.branch
@@ -113,6 +136,10 @@ export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: s
           ...(info.truncated ? { truncated: true } : {}),
         })
       }
+      const added = files.filter(file => file.status === "untracked").slice(0, MAX_NEW_FILES)
+      for (let start = 0; start < added.length; start += 8) {
+        await Promise.all(added.slice(start, start + 8).map(async file => { Object.assign(file, await newFile(deps, directory, file.path)) }))
+      }
       if (files.length > 0) {
         return { computerId, folder, ...(branch ? { branch } : {}), ...(inWorktree ? { inWorktree: true } : {}), files, source: "git" }
       }
@@ -134,6 +161,7 @@ export async function phoneChatChanges(store: Store, runtime: Runtime, chatId: s
       path: file.path,
       ...(file.additions !== undefined ? { additions: file.additions } : {}),
       ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+      ...recordedPatch(store, file.patch?.hash),
     })),
     source: "turn",
   }

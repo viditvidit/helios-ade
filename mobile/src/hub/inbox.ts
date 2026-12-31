@@ -61,7 +61,7 @@ export class InboxStore {
     this.save()
   }
 
-  change({ cursor, chats, removed, computers, projects, models, defaultModel, sidebarLayout }: Extract<PhoneServerMessage, { type: "changes" }>) {
+  change({ cursor, chats, removed, computers, projects, models, defaultModel, sidebarLayout, computerActive }: Extract<PhoneServerMessage, { type: "changes" }>) {
     if (!this.server) return
     this.server = {
       ...this.server, cursor,
@@ -70,6 +70,7 @@ export class InboxStore {
       models: models ?? this.server.models,
       defaultModel: models !== undefined ? defaultModel : this.server.defaultModel,
       sidebarLayout: sidebarLayout !== undefined ? sidebarLayout : this.server.sidebarLayout,
+      computerActive: computerActive ?? this.server.computerActive,
     }
     for (const chat of chats) this.chats.set(chat.id, this.keep(chat))
     for (const id of removed) this.chats.delete(id)
@@ -116,9 +117,9 @@ export class InboxStore {
       if (parentId) changed.add(parentId)
     }
     this.shown = next
-    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, loaded = this.server !== undefined
-    if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects || models !== this.view.models || defaultModel !== this.view.defaultModel || sidebarLayout !== this.view.sidebarLayout) {
-      this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, chats: [...next.values()].filter(chat => !chat.parentId) }
+    const computers = this.server?.computers ?? [], projects = this.server?.projects ?? [], models = this.server?.models ?? [], defaultModel = this.server?.defaultModel, sidebarLayout = this.server?.sidebarLayout, computerActive = this.server?.computerActive, loaded = this.server !== undefined
+    if (changed.size || loaded !== this.view.loaded || computers !== this.view.computers || projects !== this.view.projects || models !== this.view.models || defaultModel !== this.view.defaultModel || sidebarLayout !== this.view.sidebarLayout || computerActive !== this.view.computerActive) {
+      this.view = { loaded, computers, projects, models, defaultModel, sidebarLayout, computerActive, chats: [...next.values()].filter(chat => !chat.parentId) }
     }
     return changed
   }

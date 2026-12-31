@@ -50,6 +50,7 @@ export default function Layout() {
                   <Stack.Screen name="files/[id]" />
                   <Stack.Screen name="scratchpad/[id]" />
                   <Stack.Screen name="settings" />
+                  <Stack.Screen name="usage" />
                   <Stack.Screen name="new" options={{ presentation: "modal" }} />
                 </Stack.Protected>
                 <Stack.Screen name="pair" options={{ headerShown: false, presentation: paired || removed ? "modal" : "card" }} />

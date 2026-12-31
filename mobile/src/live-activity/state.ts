@@ -22,8 +22,6 @@ export type ActivityState = {
   updatedAt: number
   /** The phone lost the computer. iOS also marks an activity stale by itself while the app is closed. */
   offline?: boolean
-  /** Shared folder that holds the agent logos. */
-  logos?: string
 }
 
 export const activityLabels: Record<ActivityKind, string> = {

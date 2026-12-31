@@ -89,7 +89,7 @@ Hover or focus the ring beside the model to see how much of the current session�
 
 ## Phone access
 
-In **Settings → Devices → Phones**, choose a private network address and turn on **Allow phone access**. Prefer an encrypted private network when available. On a LAN, chats and credentials travel unencrypted. Choose **Show QR code** and scan it with your phone or copy the private link. It expires in two minutes and works once. A paired phone can read chats, send prompts and answer approval requests while Helios runs. Pins, read status and manual completion follow you between screens. **Remove** immediately disconnects a phone. Turning access off keeps your pairings. [Gateway setup](hub/README.md#phone-gateway)
+In **Settings → Devices → Phones**, choose a private network address and turn on **Allow phone access**. Prefer an encrypted private network when available. On a LAN, chats and credentials travel unencrypted. Choose **Show QR code** and scan it with your phone or copy the private link. It expires in two minutes and works once. A paired phone can read chats, send prompts and answer approval requests while Helios runs. The Chats screen shows what is left on each agent account, and **Usage** lists every limit and reset time. Copied images can be pasted into its composer. On iPhone, running chats appear in a Live Activity unless someone is using the paired Mac. Pins, read status and manual completion follow you between screens. **Remove** immediately disconnects a phone. Turning access off keeps your pairings. [Gateway setup](hub/README.md#phone-gateway)
 
 ## Computers and subscriptions
 

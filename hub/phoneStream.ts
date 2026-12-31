@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 import { delegatedPermissionLabel, delegationWait } from "../src/shared/delegation.ts"
 import { PHONE_HEARTBEAT_MS, PHONE_PROTOCOL, type PhoneClientMessage, type PhoneCursor, type PhoneDelegation, type PhoneServerMessage } from "../src/shared/phone.ts"
+import { computerActive } from "./computerActivity.ts"
 import { hubName, PhoneProjection, type PhoneContext } from "./phoneInbox.ts"
 import { RunDeltas, wireRuntime } from "./runtimeWire.ts"
 import type { WebSocketPeer } from "./webSocket.ts"
@@ -43,7 +44,9 @@ export class PhoneStream {
         this.heartbeat ??= setInterval(() => {
           for (const peer of this.peers.values()) send(peer, { type: "heartbeat" })
           this.notify()
+          this.checkComputer()
         }, PHONE_HEARTBEAT_MS)
+        this.checkComputer()
         send(peer, { type: "hello", hubId: this.context.store.hubId, hubName, protocol: PHONE_PROTOCOL })
       } else if (message.type === "ping" && Number.isFinite(message.id)) send(peer, { type: "pong", id: message.id })
       else if (message.type === "inbox") this.updateInbox(peer, message.after, true)
@@ -52,6 +55,14 @@ export class PhoneStream {
         if (peer.follow) this.updateChat(peer, peer.follow)
       } else socket.close()
     }
+  }
+
+  private checkComputer() {
+    void computerActive().then(active => {
+      if (active === this.inbox.computerActive) return
+      this.inbox.computerActive = active
+      this.notify()
+    })
   }
 
   remove(phone: string) { this.peers.get(phone)?.socket.close() }

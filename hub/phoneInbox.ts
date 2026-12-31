@@ -195,9 +195,13 @@ export class PhoneProjection {
   private projects = 0
   private models = 0
   private layout = 0
+  private presence = 0
+  private active = false
   private latest?: ReturnType<typeof projectInbox>
   private context: PhoneContext
   dirty = true
+  /** Whether someone is using this computer, checked by the stream while a phone is connected. */
+  computerActive = false
   constructor(context: PhoneContext) { this.context = context }
 
   read(): PhoneInbox {
@@ -223,12 +227,16 @@ export class PhoneProjection {
       if (JSON.stringify(next.projects) !== JSON.stringify(previous?.projects)) this.projects = this.sequence = sequence
       if (JSON.stringify([next.models, next.defaultModel]) !== JSON.stringify([previous?.models, previous?.defaultModel])) this.models = this.sequence = sequence
       if (JSON.stringify(next.sidebarLayout) !== JSON.stringify(previous?.sidebarLayout)) this.layout = this.sequence = sequence
+      if (this.computerActive !== this.active) {
+        this.active = this.computerActive
+        this.presence = this.sequence = sequence
+      }
       for (const [id, at] of this.removed) if (at <= this.sequence - 512) this.removed.delete(id)
       this.latest = next
       this.dirty = false
     }
     const { computers, projects, chats, models, defaultModel, sidebarLayout } = this.latest!
-    return { cursor: { stream: this.stream, sequence: this.sequence }, computers, projects, chats, models, ...(defaultModel ? { defaultModel } : {}), ...(sidebarLayout ? { sidebarLayout } : {}) }
+    return { cursor: { stream: this.stream, sequence: this.sequence }, computers, projects, chats, models, ...(defaultModel ? { defaultModel } : {}), ...(sidebarLayout ? { sidebarLayout } : {}), computerActive: this.active }
   }
 
   isRoot(chatId: string) {
@@ -264,6 +272,7 @@ export class PhoneProjection {
       ...(this.computers > after.sequence && { computers: inbox.computers }),
       ...(this.projects > after.sequence && { projects: inbox.projects }),
       ...(this.models > after.sequence && { models: inbox.models, defaultModel: inbox.defaultModel }),
-      ...(this.layout > after.sequence && { sidebarLayout: inbox.sidebarLayout }) }
+      ...(this.layout > after.sequence && { sidebarLayout: inbox.sidebarLayout }),
+      ...(this.presence > after.sequence && { computerActive: this.active }) }
   }
 }

@@ -12,9 +12,9 @@ export class HubError extends Error {
   get temporary() { return this.status === 0 || this.status === 408 || this.status === 429 || this.status >= 500 }
 }
 
-export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }, path: string, body?: unknown): Promise<T> {
+export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }, path: string, body?: unknown, timeout = 15_000): Promise<T> {
   const abort = new AbortController()
-  const timer = setTimeout(() => abort.abort(), 15_000)
+  const timer = setTimeout(() => abort.abort(), timeout)
   try {
     const response = await fetch(hub.url + PHONE_PATH + path, {
       method: body === undefined ? "GET" : "POST",

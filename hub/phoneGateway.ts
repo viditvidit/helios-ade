@@ -254,6 +254,12 @@ export class PhoneGateway {
         folder: url.searchParams.get("folder") || undefined,
       }))
     }
+    if (path === PHONE_PATH + "/usage") {
+      const { runtime } = this.mentions
+      // Reading every account at once can outlast a phone request, so the phone lists accounts and then reads each one.
+      const accountId = url.searchParams.get("accountId")
+      return reply(response, 200, accountId ? await runtime.usage(true, accountId) : runtime.usageAccounts())
+    }
     if (path.startsWith(PHONE_PATH + "/artifacts/")) {
       const digest = path.slice((PHONE_PATH + "/artifacts/").length)
       if (!/^[a-f0-9]{64}$/.test(digest)) return missing()
@@ -281,7 +287,7 @@ export class PhoneGateway {
     const changesId = /^\/mobile\/v1\/chats\/([\w-]+)\/changes$/.exec(path)?.[1]
     if (changesId) {
       if (!this.stream.inbox.hasThread(changesId)) return missing()
-      return reply(response, 200, await phoneChatChanges(this.store, this.mentions.runtime, changesId))
+      return reply(response, 200, await phoneChatChanges(this.mentions, changesId))
     }
     const id = /^\/mobile\/v1\/chats\/([\w-]+)\/turns$/.exec(path)?.[1]
     if (!id || !this.stream.inbox.hasThread(id)) return missing()

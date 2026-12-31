@@ -1,11 +1,6 @@
-import {
-  ArrowDown01Icon,
-  ArrowRight01Icon,
-  Folder01Icon,
-  GitBranchIcon,
-} from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { useRouter } from "expo-router"
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -24,32 +19,13 @@ import { hub, type ChangeFile, type ChatChanges } from "@/hub"
 import { errorMessage } from "@/pairing/pair-link"
 import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
-import { useTheme, type Theme } from "@/ui/theme"
-import { parseUnifiedDiff, type DiffLine } from "./diff-parser"
+import { useTheme } from "@/ui/theme"
+import type { DiffLine } from "./diff-parser"
 
-type FileStatus = NonNullable<ChangeFile["status"]>
+// The highlighter and its grammars load with the first open file.
+const DiffLines = lazy(() => import("./diff-lines").then(module => ({ default: module.DiffLines })))
+
 type CommentTarget = { path: string; line?: number; preview: string; kind: DiffLine["kind"] }
-
-const statusBadge: Record<FileStatus, { code: string; label: string; color: (t: Theme) => string; bg: (t: Theme) => string }> = {
-  modified: { code: "M", label: "Modified", color: t => t.attention, bg: t => t.attentionBackground },
-  added: { code: "A", label: "Added", color: t => t.additions, bg: t => t.successBackground },
-  deleted: { code: "D", label: "Deleted", color: t => t.deletions, bg: t => t.destructiveBackground },
-  renamed: { code: "R", label: "Renamed", color: t => t.mark, bg: t => t.secondary },
-  untracked: { code: "U", label: "Untracked", color: t => t.additions, bg: t => t.successBackground },
-}
-
-function splitPath(path: string): { name: string; dir?: string } {
-  const slash = path.lastIndexOf("/")
-  if (slash === -1) return { name: path }
-  return { name: path.slice(slash + 1), dir: path.slice(0, slash) }
-}
-
-function formatCounts(additions?: number, deletions?: number) {
-  return {
-    showAdd: typeof additions === "number" && additions > 0,
-    showDel: typeof deletions === "number" && deletions > 0,
-  }
-}
 
 export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFile?: string }) {
   const theme = useTheme()
@@ -117,22 +93,10 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
     router.back()
   }, [chatId, router])
 
-  const totals = useMemo(() => {
-    let additions = 0
-    let deletions = 0
-    let hasCounts = false
-    for (const file of data?.files ?? []) {
-      if (typeof file.additions === "number") {
-        additions += file.additions
-        hasCounts = true
-      }
-      if (typeof file.deletions === "number") {
-        deletions += file.deletions
-        hasCounts = true
-      }
-    }
-    return { additions, deletions, hasCounts }
-  }, [data?.files])
+  const totals = useMemo(() => (data?.files ?? []).reduce(
+    (sum, file) => ({ additions: sum.additions + (file.additions ?? 0), deletions: sum.deletions + (file.deletions ?? 0) }),
+    { additions: 0, deletions: 0 },
+  ), [data?.files])
 
   const refreshControl = (
     <RefreshControl
@@ -179,80 +143,60 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
   }
 
   const files = data?.files ?? []
-  const sourceLabel = data?.source === "turn" ? "Last turn" : "Working tree"
-  const fileCountLabel = `${files.length} ${files.length === 1 ? "file" : "files"} changed`
+  const place = [data?.folder, data?.branch, data?.inWorktree ? "Worktree" : undefined].filter(Boolean).join(" · ")
+  const notice = error ?? data?.error
 
   return (
     <>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scrollContent}
+        // Each file's header follows the first block and is followed by its diff.
+        stickyHeaderIndices={files.map((_, index) => index * 2 + 1)}
         refreshControl={refreshControl}
       >
-        {data && (
-          <View style={[styles.summary, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <Icon icon={Folder01Icon} size={14} color="muted" />
-                <Text numberOfLines={1} style={[styles.metaText, { color: theme.foreground }]}>{data.folder}</Text>
-              </View>
-              {Boolean(data.branch || data.inWorktree) && (
-                <View style={styles.metaItem}>
-                  <Icon icon={GitBranchIcon} size={14} color="muted" />
-                  <Text numberOfLines={1} style={[styles.metaText, { color: theme.muted }]}>
-                    {[data.branch, data.inWorktree ? "Worktree" : undefined].filter(Boolean).join(" · ")}
-                  </Text>
-                </View>
-              )}
+        <View>
+          <View style={styles.summary}>
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryTitle, { color: theme.foreground }]}>{data?.source === "turn" ? "Last turn" : "Uncommitted"}</Text>
+              <Counts {...totals} />
+              <Text style={[styles.summaryText, styles.fileCount, { color: theme.muted }]}>{files.length} {files.length === 1 ? "file" : "files"}</Text>
             </View>
-            <View style={styles.statsRow}>
-              <Text style={[styles.statsText, { color: theme.foreground }]}>{fileCountLabel}</Text>
-              {totals.hasCounts && (totals.additions > 0 || totals.deletions > 0) && (
-                <View style={styles.counts}>
-                  {totals.additions > 0 && (
-                    <Text style={[styles.countText, { color: theme.additions }]}>+{totals.additions.toLocaleString()}</Text>
-                  )}
-                  {totals.deletions > 0 && (
-                    <Text style={[styles.countText, { color: theme.deletions }]}>−{totals.deletions.toLocaleString()}</Text>
-                  )}
-                </View>
-              )}
-              <Text style={[styles.sourceText, { color: theme.muted }]}>{sourceLabel}</Text>
+            <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.summaryText, { color: theme.muted }]}>{place}</Text>
+          </View>
+          {Boolean(notice) && (
+            <View style={[styles.notice, { backgroundColor: theme.destructiveBackground }]}>
+              <Text accessibilityRole="alert" style={[styles.noticeText, { color: theme.destructive }]}>{notice}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading changes"
+                onPress={() => { void load(true) }}
+                style={({ pressed }) => [styles.noticeRetry, { opacity: pressed ? 0.65 : 1 }]}
+              >
+                <Text style={[styles.noticeRetryText, { color: theme.destructive }]}>Retry</Text>
+              </Pressable>
             </View>
-          </View>
-        )}
-
-        {(error || data?.error) && (
-          <View style={[styles.notice, { backgroundColor: theme.destructiveBackground, borderColor: theme.border }]}>
-            <Text style={[styles.noticeText, { color: theme.destructive }]}>{error ?? data?.error}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading changes"
-              onPress={() => { void load(true) }}
-              style={({ pressed }) => [styles.noticeRetry, { opacity: pressed ? 0.65 : 1 }]}
-            >
-              <Text style={[styles.noticeRetryText, { color: theme.destructive }]}>Retry</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {files.length === 0 ? (
-          <View style={styles.empty}>
-            <Text style={[styles.stateText, { color: theme.muted }]}>No changes</Text>
-          </View>
-        ) : (
-          <View style={styles.fileList}>
-            {files.map(file => (
-              <FileDiffCard
-                key={file.path}
-                file={file}
-                expanded={expanded.has(file.path)}
-                onToggle={() => toggleFile(file.path)}
-                onPressLine={setCommentTarget}
-              />
-            ))}
-          </View>
-        )}
+          )}
+          {files.length === 0 && <Text style={[styles.stateText, styles.empty, { color: theme.muted }]}>No changes</Text>}
+        </View>
+        {files.flatMap(file => {
+          const open = expanded.has(file.path)
+          return [
+            <FileHeader key={file.path} file={file} open={open} onToggle={() => toggleFile(file.path)} />,
+            <View key={`${file.path}:diff`}>
+              {open && (file.patch ? (
+                <Suspense fallback={<ActivityIndicator color={theme.muted} style={styles.loading} />}>
+                  <DiffLines
+                    path={file.path}
+                    patch={file.patch}
+                    truncated={file.truncated}
+                    onPressLine={line => setCommentTarget({ path: file.path, line: line.number, preview: line.text, kind: line.kind })}
+                  />
+                </Suspense>
+              ) : <Text style={[styles.noDiff, { color: theme.muted }]}>No text diff available.</Text>)}
+            </View>,
+          ]
+        })}
       </ScrollView>
 
       <CommentModal
@@ -264,139 +208,41 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
   )
 }
 
-const FileDiffCard = memo(function FileDiffCard({
-  file,
-  expanded,
-  onToggle,
-  onPressLine,
-}: {
-  file: ChangeFile
-  expanded: boolean
-  onToggle: () => void
-  onPressLine: (target: CommentTarget) => void
-}) {
+/** Matches a row of the desktop's Changes. It stays at the top while its diff scrolls. */
+function FileHeader({ file, open, onToggle }: { file: ChangeFile; open: boolean; onToggle: () => void }) {
   const theme = useTheme()
-  const { name, dir } = splitPath(file.path)
-  const status = file.status ? statusBadge[file.status] : undefined
-  const parsed = useMemo(() => (expanded ? parseUnifiedDiff(file.patch) : undefined), [expanded, file.patch])
-  const additions = file.additions ?? parsed?.additions
-  const deletions = file.deletions ?? parsed?.deletions
-  const { showAdd, showDel } = formatCounts(additions, deletions)
-
-  const gutterWidth = useMemo(() => {
-    if (!parsed) return 32
-    let max = 0
-    for (const hunk of parsed.hunks) {
-      for (const line of hunk.lines) {
-        const num = line.newLine ?? line.oldLine ?? 0
-        if (num > max) max = num
-      }
-    }
-    return Math.max(2, String(max).length) * 8 + 14
-  }, [parsed])
-
+  const slash = file.path.lastIndexOf("/")
+  const note = file.status === "deleted" ? "Deleted" : file.status === "renamed" ? "Moved" : undefined
   return (
-    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel={`${file.path}${status ? `, ${status.label}` : ""}`}
-        accessibilityHint={expanded ? "Collapses file diff" : "Expands file diff"}
-        onPress={onToggle}
-        style={({ pressed }) => [styles.fileHeader, { opacity: pressed ? 0.7 : 1 }]}
-      >
-        <Icon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={15} color="muted" />
-        <FileTypeIcon path={file.path} size={16} />
-        <View style={styles.filePath}>
-          <Text numberOfLines={1} style={[styles.fileName, { color: theme.foreground }]}>{name}</Text>
-          {Boolean(dir) && (
-            <Text numberOfLines={1} ellipsizeMode="head" style={[styles.fileDir, { color: theme.muted }]}>{dir}</Text>
-          )}
-        </View>
-        {(showAdd || showDel) && (
-          <View style={styles.counts}>
-            {showAdd && <Text style={[styles.countText, { color: theme.additions }]}>+{additions!.toLocaleString()}</Text>}
-            {showDel && <Text style={[styles.countText, { color: theme.deletions }]}>−{deletions!.toLocaleString()}</Text>}
-          </View>
-        )}
-        {status && (
-          <View style={[styles.statusBadge, { backgroundColor: status.bg(theme) }]}>
-            <Text style={[styles.statusText, { color: status.color(theme) }]}>{status.code}</Text>
-          </View>
-        )}
-      </Pressable>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={[file.path, note, `${file.additions ?? 0} additions, ${file.deletions ?? 0} deletions`].filter(Boolean).join(", ")}
+      onPress={onToggle}
+      style={({ pressed }) => [styles.fileHeader, { backgroundColor: pressed ? theme.secondary : theme.card, borderColor: theme.border }]}
+    >
+      <View style={open && styles.chevronOpen}><Icon icon={ArrowRight01Icon} size={14} color="muted" /></View>
+      <FileTypeIcon path={file.path} size={16} />
+      <View style={styles.filePath}>
+        {slash > 0 && <Text numberOfLines={1} style={[styles.fileDir, { color: theme.muted }]}>{file.path.slice(0, slash)}</Text>}
+        <Text numberOfLines={1} style={[styles.fileName, { color: theme.foreground }]}>{slash > 0 && <Text style={{ color: theme.muted }}>/</Text>}{file.path.slice(slash + 1)}</Text>
+      </View>
+      {note && <Text style={[styles.fileNote, { color: note === "Deleted" ? theme.deletions : theme.muted }]}>{note}</Text>}
+      <Counts additions={file.additions} deletions={file.deletions} />
+    </Pressable>
+  )
+}
 
-      {expanded && (
-        <View style={[styles.diffBody, { borderTopColor: theme.border }]}>
-          {!parsed || parsed.hunks.length === 0 ? (
-            <Text style={[styles.diffNotice, { color: theme.muted }]}>No text diff available.</Text>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator
-              nestedScrollEnabled
-              contentContainerStyle={styles.hunkScrollContent}
-            >
-              <View style={styles.hunkContainer}>
-                {parsed.hunks.map((hunk, hunkIndex) => (
-                  <View key={hunkIndex}>
-                    {Boolean(hunk.header) && (
-                      <View style={[styles.hunkHeaderRow, { backgroundColor: theme.secondary }]}>
-                        <Text style={[styles.hunkHeaderText, { color: theme.muted }]}>{hunk.header}</Text>
-                      </View>
-                    )}
-                    {hunk.lines.map((line, lineIndex) => {
-                      const number = line.newLine ?? line.oldLine
-                      const isAdd = line.kind === "add"
-                      const isRemove = line.kind === "remove"
-                      const isMeta = line.kind === "meta"
-                      const rowBg = isAdd ? theme.successBackground : isRemove ? theme.destructiveBackground : isMeta ? theme.secondary : theme.background
-                      const accent = isAdd ? theme.additions : isRemove ? theme.deletions : "transparent"
-                      const gutterColor = isAdd ? theme.additions : isRemove ? theme.deletions : theme.muted
-                      const prefix = isAdd ? "+" : isRemove ? "−" : isMeta ? " " : " "
-
-                      if (isMeta) {
-                        return (
-                          <View key={lineIndex} style={[styles.diffRow, { backgroundColor: rowBg }]}>
-                            <Text style={[styles.metaLineText, { color: theme.muted }]}>{line.text}</Text>
-                          </View>
-                        )
-                      }
-
-                      return (
-                        <Pressable
-                          key={lineIndex}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Comment on ${file.path}${number !== undefined ? ` line ${number}` : ""}`}
-                          onPress={() => onPressLine({ path: file.path, line: number, preview: line.text, kind: line.kind })}
-                          style={({ pressed }) => [
-                            styles.diffRow,
-                            { backgroundColor: rowBg, borderLeftColor: accent, opacity: pressed ? 0.72 : 1 },
-                          ]}
-                        >
-                          <Text style={[styles.lineNumber, { width: gutterWidth, color: gutterColor }]}>
-                            {number ?? ""}
-                          </Text>
-                          <Text style={[styles.linePrefix, { color: gutterColor }]}>{prefix}</Text>
-                          <Text style={[styles.codeText, { color: theme.foreground }]}>{line.text || " "}</Text>
-                        </Pressable>
-                      )
-                    })}
-                  </View>
-                ))}
-              </View>
-            </ScrollView>
-          )}
-          {file.truncated && (
-            <Text style={[styles.diffNotice, styles.truncatedNotice, { color: theme.muted, borderTopColor: theme.border }]}>
-              Diff truncated.
-            </Text>
-          )}
-        </View>
-      )}
+function Counts({ additions, deletions }: { additions?: number; deletions?: number }) {
+  const theme = useTheme()
+  if (!additions && !deletions) return null
+  return (
+    <View style={styles.counts}>
+      {Boolean(additions) && <Text style={[styles.countText, { color: theme.additions }]}>+{additions!.toLocaleString()}</Text>}
+      {Boolean(deletions) && <Text style={[styles.countText, { color: theme.deletions }]}>−{deletions!.toLocaleString()}</Text>}
     </View>
   )
-})
+}
 
 function CommentModal({
   target,
@@ -493,101 +339,28 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   retryLabel: { fontSize: 15, fontWeight: "600" },
-  scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 32,
-    gap: 12,
-  },
-  summary: {
-    borderRadius: 14,
-    borderCurve: "continuous",
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 8,
-  },
-  metaRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
-  metaItem: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
-  metaText: { fontSize: 13.5, lineHeight: 18, fontWeight: "500", flexShrink: 1 },
-  statsRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 },
-  statsText: { fontSize: 14, lineHeight: 19, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  sourceText: { marginLeft: "auto", fontSize: 12.5, lineHeight: 17 },
-  notice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingLeft: 12,
-    paddingRight: 4,
-    paddingVertical: 4,
-  },
+  scrollContent: { paddingBottom: 32 },
+  summary: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, gap: 2 },
+  summaryRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  summaryTitle: { fontSize: 15, lineHeight: 21, fontWeight: "600" },
+  summaryText: { fontSize: 13, lineHeight: 18 },
+  fileCount: { marginLeft: "auto" },
+  notice: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 16, paddingRight: 4, paddingVertical: 4 },
   noticeText: { flex: 1, fontSize: 13.5, lineHeight: 18 },
   noticeRetry: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
   noticeRetryText: { fontSize: 13.5, fontWeight: "600" },
-  empty: { paddingVertical: 56, alignItems: "center" },
-  fileList: { gap: 10 },
-  card: {
-    borderRadius: 14,
-    borderCurve: "continuous",
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-  fileHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    minHeight: 52,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  filePath: { flex: 1, minWidth: 0, gap: 1 },
-  fileName: { fontSize: 14.5, lineHeight: 19, fontWeight: "600" },
-  fileDir: { fontSize: 12, lineHeight: 16 },
-  counts: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
-  countText: { fontFamily: monoFont, fontSize: 12, lineHeight: 16, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  statusBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  statusText: { fontFamily: monoFont, fontSize: 11.5, fontWeight: "700" },
-  diffBody: { borderTopWidth: StyleSheet.hairlineWidth },
-  hunkScrollContent: { minWidth: "100%" },
-  hunkContainer: { flexGrow: 1 },
-  hunkHeaderRow: { paddingHorizontal: 10, paddingVertical: 5 },
-  hunkHeaderText: { fontFamily: monoFont, fontSize: 11.5, lineHeight: 16 },
-  diffRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    minHeight: 28,
-    borderLeftWidth: 2,
-    borderLeftColor: "transparent",
-    paddingRight: 12,
-  },
-  lineNumber: {
-    fontFamily: monoFont,
-    fontSize: 11,
-    lineHeight: 18,
-    textAlign: "right",
-    paddingRight: 6,
-    fontVariant: ["tabular-nums"],
-  },
-  linePrefix: {
-    fontFamily: monoFont,
-    fontSize: 12,
-    lineHeight: 18,
-    width: 14,
-    textAlign: "center",
-  },
-  codeText: { fontFamily: monoFont, fontSize: 12, lineHeight: 18 },
-  metaLineText: { fontFamily: monoFont, fontSize: 11.5, lineHeight: 18, paddingHorizontal: 10, fontStyle: "italic" },
-  diffNotice: { fontSize: 13, lineHeight: 18, paddingHorizontal: 12, paddingVertical: 10 },
-  truncatedNotice: { borderTopWidth: StyleSheet.hairlineWidth },
+  empty: { paddingVertical: 56 },
+  loading: { paddingVertical: 16 },
+  noDiff: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 10 },
+  fileHeader: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 44, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  chevronOpen: { transform: [{ rotate: "90deg" }] },
+  // The folder gives way first, so the file name stays readable.
+  filePath: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" },
+  fileDir: { flexShrink: 1, fontSize: 13, lineHeight: 18 },
+  fileName: { flexShrink: 0, maxWidth: "100%", fontSize: 13, lineHeight: 18 },
+  fileNote: { fontSize: 12, lineHeight: 16 },
+  counts: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 },
+  countText: { fontFamily: monoFont, fontSize: 12, lineHeight: 16, fontWeight: "600" },
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.42)",

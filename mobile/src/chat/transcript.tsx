@@ -10,6 +10,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -107,7 +108,7 @@ const ChangedFilesCard = memo(function ChangedFilesCard({
         <Text style={[styles.cardCaption, { color: theme.muted }]}>{heading}</Text>
         {onOpenChanges && <Icon icon={ArrowRight01Icon} size={15} color="muted" />}
       </Pressable>
-      <View style={styles.fileList}>
+      <ScrollView nestedScrollEnabled alwaysBounceVertical={false} style={styles.fileScroll} contentContainerStyle={styles.fileList}>
         {files.map((file, index) => {
           const { name, dirSegments } = fileParts(file.path)
           const dir = dirSegments.slice(trimPrefix).join("/") || dirSegments.at(-1) || ""
@@ -154,7 +155,7 @@ const ChangedFilesCard = memo(function ChangedFilesCard({
             </Pressable>
           )
         })}
-      </View>
+      </ScrollView>
     </View>
   )
 })
@@ -283,7 +284,7 @@ const TurnItem = memo(function TurnItem({
 
         {reply.length > 0 && <Markdown text={reply} chatId={chatId} settled={!live} skillNames={turn.skillNames} onSend={onSend} />}
         {replyImages.length > 0 && <ChatImageGallery images={replyImages} />}
-        {turn.files.length > 0 && <ChangedFilesCard files={turn.files} onOpenChanges={onOpenChanges} />}
+        {turn.files.length > 0 && <ChangedFilesCard key={turn.id} files={turn.files} onOpenChanges={onOpenChanges} />}
         <TurnStatus state={turn.state} error={turn.error} />
         {(canShare || canRetry) && (
           <View style={styles.replyActions}>
@@ -721,6 +722,8 @@ const styles = StyleSheet.create({
   cardHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 22 },
   replyActions: { flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 2 },
   replyActionBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  // Seven rows and part of the next, so a longer list shows that it scrolls.
+  fileScroll: { maxHeight: 240, flexGrow: 0 },
   fileList: { gap: 8 },
   fileRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 },
   fileNameWrap: { flex: 1, flexDirection: "row", alignItems: "baseline", gap: 6, minWidth: 0 },

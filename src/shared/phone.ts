@@ -18,6 +18,7 @@ import type { SidebarRowLayout } from "./sidebarLayout.ts"
 //   GET  /mobile/v1/chats/:id/scratchpads/:pad           -> { name, content }
 //   POST /mobile/v1/attachments?name=                    binary -> ChatAttachment
 //   GET  /mobile/v1/mentions?projectId=&q=...            -> PhoneMentionResult
+//   GET  /mobile/v1/usage?accountId=                   -> UsageAccount[]
 //   GET  /mobile/v1/artifacts/:hash                      -> binary artifact
 //   POST /mobile/v1/commands                             PhoneCommand -> PhoneReceipt
 //   WS   /mobile/v1/ws                                   PhoneClientMessage / PhoneServerMessage
@@ -96,7 +97,9 @@ export type PhoneChat = {
 
 /** A position in one hub process's history. A sequence means nothing without the stream it came from. */
 export type PhoneCursor = { stream: string; sequence: number }
-export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
+export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout
+  /** Someone used the hub computer in the last minute. The phone shows no Live Activity meanwhile. */
+  computerActive?: boolean }
 /** Settled turns, oldest first. Long tool output arrives shortened. `before` loads the previous page. */
 export type PhoneTurnPage = { turns: SavedTurn[]; before: string | null }
 export type PhoneChangeFile = {
@@ -168,8 +171,8 @@ export type PhoneClientMessage =
 export type PhoneServerMessage =
   | { type: "hello"; hubId: string; hubName: string; protocol: number }
   | { type: "inbox"; inbox: PhoneInbox }
-  /** Computers, projects, models, and sidebar layout are present only when they changed. */
-  | { type: "changes"; cursor: PhoneCursor; chats: PhoneChat[]; removed: string[]; computers?: PhoneComputer[]; projects?: PhoneProject[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
+  /** Computers, projects, models, sidebar layout, and computer use are present only when they changed. */
+  | { type: "changes"; cursor: PhoneCursor; chats: PhoneChat[]; removed: string[]; computers?: PhoneComputer[]; projects?: PhoneProject[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout; computerActive?: boolean }
   /**
    * The open chat's live state. Frame 1 follows each `chat` message and carries the latest run whole, even when settled.
    * Later frames carry the runs that changed, as deltas readable with RunStream. Approvals and queued are always complete.

@@ -104,6 +104,12 @@ export default function Chat() {
     }
   }, [working])
 
+  // A finished response has used some of its account's allowance.
+  const usedAccount = working ? detail?.chat.modelId?.split("/", 1)[0] : undefined
+  useEffect(() => {
+    if (usedAccount) return () => hub.refreshUsage(usedAccount)
+  }, [usedAccount])
+
   const handleStop = useCallback(() => {
     if (!live || !working || stoppingRef.current) return
     stoppingRef.current = true
@@ -195,7 +201,7 @@ export default function Chat() {
         split={split}
         width={detailWidth}
         onOpenChange={showWorkbench}
-        panel={<Workbench detail={detail} open={workbenchOpen} onOpenChanges={handleOpenChanges} onOpenDelegation={handleOpenDelegation} />}
+        panel={<Workbench detail={detail} open={workbenchOpen} onOpenChanges={() => handleOpenChanges()} onOpenDelegation={handleOpenDelegation} />}
       >
         <Transcript
           detail={detail}

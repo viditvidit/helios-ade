@@ -25,7 +25,7 @@ export type Delegation = PhoneDelegation
 /** Idle chats have no tile. */
 export type TileStatus = Exclude<InboxStatus, "idle">
 /** `loaded` is false until a saved or live inbox is available. */
-export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[]; models: Model[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout }
+export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[]; models: Model[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout; computerActive?: boolean }
 
 export type ChatTurn = {
   id: string
@@ -102,6 +102,10 @@ export type HubActions = {
   retryConnection(): void
   /** Reloads the inbox for pull to refresh. */
   refresh(): Promise<void>
+  /** Checks usage readings older than a minute. Does nothing offline. */
+  checkUsage(): void
+  /** Checks one account, or all of them, now. Does nothing offline. */
+  refreshUsage(accountId?: string): void
   loadEarlier(chatId: string): void
 
   // Saved on the phone and delivered later when offline.

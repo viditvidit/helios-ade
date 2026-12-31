@@ -1,5 +1,5 @@
-import { accountDevice } from "@/shared/devices"
-import type { UsageAccount } from "@/shared/usage"
+import { accountDevice } from "./devices.ts"
+import type { UsageAccount, UsageLimit } from "./usage.ts"
 
 const agents = [
   { id: "codex", name: "Codex" },
@@ -48,13 +48,6 @@ export function usageLevel(remaining: number, { warning, low } = usageThresholds
   return remaining <= low ? "low" : remaining <= warning ? "warning" : "ok"
 }
 
-/** Text and icon colors for each level; neutral until the allowance runs short. */
-export const usageTone: Record<UsageLevel, string> = {
-  ok: "text-muted-foreground",
-  warning: "text-[color:color-mix(in_srgb,var(--attention)_80%,var(--foreground))]",
-  low: "text-destructive",
-}
-
 /** Non-color status label for warning and low levels. */
 export const usageLevelLabel: Record<UsageLevel, string | undefined> = {
   ok: undefined,
@@ -85,6 +78,23 @@ export function limitsForModel(account: UsageAccount, modelName = "") {
   const name = modelName.toLowerCase()
   const matching = account.limits.filter(limit => !limit.group || name.includes(limit.group.toLowerCase()))
   return matching.length ? matching : account.limits
+}
+
+/** The account with the latest reading for the subscription behind a model, which may be signed in on several computers. */
+export function modelAccount(accounts: UsageAccount[] | undefined, modelId: string | undefined) {
+  const id = modelId?.includes("/") ? modelId.split("/", 1)[0] : undefined
+  const own = accounts?.find(account => account.id === id)
+  const same = own?.accountKey ? accounts!.filter(account => account.accountKey === own.accountKey) : own ? [own] : []
+  return same.filter(account => account.limits.length).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0))[0]
+}
+
+/** The limit that runs out first. */
+export function tightestLimit(limits: UsageLimit[]): UsageLimit | undefined {
+  return limits.length ? limits.reduce((least, limit) => limit.remaining < least.remaining ? limit : least) : undefined
+}
+
+export function percentLeft(remaining: number) {
+  return Math.max(0, Math.min(100, Math.round(remaining)))
 }
 
 const sameDay = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })

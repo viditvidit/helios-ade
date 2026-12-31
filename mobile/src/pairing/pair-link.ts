@@ -1,5 +1,6 @@
 import { phoneNetwork } from "@helios/shared/phone"
 import * as Linking from "expo-linking"
+import { router } from "expo-router"
 import { useEffect, useRef, useState } from "react"
 import { Alert } from "react-native"
 import { clearAllDrafts } from "@/chat/drafts"
@@ -39,21 +40,24 @@ export function errorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
-/** Pairs, then drops drafts that belonged to a computer it replaced. A failed attempt changes nothing. */
+/** Pairs, drops drafts that belonged to a computer it replaced, and lets `usePairLink` open the chats. A failed attempt changes nothing. */
 export async function pairWithLink(link: string) {
   if (await hub.pair(link)) clearAllDrafts()
+  publishIncoming({ busy: false, paired: true })
 }
 
-type PairLinkState = {
+type IncomingPair = {
   busy: boolean
   error?: string
-  clearError: () => void
+  /** Set until the pairing screen has closed. */
+  paired?: boolean
 }
+type PairLinkState = IncomingPair & { clearError: () => void }
 
 const activeLinkListeners = new Set<() => void>()
-let incomingPairState: { busy: boolean; error?: string } = { busy: false }
+let incomingPairState: IncomingPair = { busy: false }
 
-function publishIncoming(next: { busy: boolean; error?: string }) {
+function publishIncoming(next: IncomingPair) {
   incomingPairState = next
   for (const listener of activeLinkListeners) listener()
 }
@@ -67,21 +71,29 @@ export function useIncomingPairState(): PairLinkState {
     return () => { activeLinkListeners.delete(listener) }
   }, [])
   return {
-    busy: incomingPairState.busy,
-    error: incomingPairState.error,
-    clearError: () => publishIncoming({ busy: incomingPairState.busy, error: undefined }),
+    ...incomingPairState,
+    clearError: () => publishIncoming({ ...incomingPairState, error: undefined }),
   }
 }
 
 /**
  * Handles `helios://pair?...` deep links on cold start and while running.
- * Pairs immediately when unpaired; asks before replacing an existing computer.
+ * Pairs immediately when unpaired; asks before replacing an existing computer. Closes the pairing screen after any pairing.
  */
 export function usePairLink(connection: Connection) {
   const connectionRef = useRef(connection)
   connectionRef.current = connection
   const handledUrlRef = useRef<string | null>(null)
   const pairingRef = useRef(false)
+
+  // The chats exist as a screen only once the connection counts as paired.
+  const { paired } = useIncomingPairState()
+  const ready = paired && connection.state !== "unpaired"
+  useEffect(() => {
+    if (!ready) return
+    publishIncoming({ busy: false })
+    router.dismissTo("/")
+  }, [ready])
 
   useEffect(() => {
     async function runPair(url: string, replacing: boolean) {
@@ -90,14 +102,14 @@ export function usePairLink(connection: Connection) {
       if (!replacing) publishIncoming({ busy: true, error: undefined })
       try {
         await pairWithLink(url)
-        publishIncoming({ busy: false, error: undefined })
       } catch (error) {
-        handledUrlRef.current = null
         const message = errorMessage(error, "Couldn’t pair with that link.")
         if (replacing) Alert.alert("Couldn’t pair", message)
         else publishIncoming({ busy: false, error: message })
       } finally {
         pairingRef.current = false
+        // Opening the same link again has to say that its code was used.
+        handledUrlRef.current = null
       }
     }
 
@@ -117,7 +129,12 @@ export function usePairLink(connection: Connection) {
         `Pair with ${incomingName}?`,
         `If this isn’t ${current.hubName}, its saved chats, drafts and unsent messages will be removed from this phone.`,
         [
-          { text: "Cancel", style: "cancel", onPress: () => { handledUrlRef.current = null } },
+          { text: "Cancel", style: "cancel", onPress: () => {
+            handledUrlRef.current = null
+            // The link also opened the pairing screen.
+            if (router.canGoBack()) router.back()
+            else router.dismissTo("/")
+          } },
           { text: "Pair", onPress: () => { void runPair(url, true) } },
         ],
       )

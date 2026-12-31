@@ -1,19 +1,21 @@
 import { AiChat01Icon, AtIcon, Camera01Icon, File01Icon, GitCompareIcon, Image01Icon, Shield01Icon } from "@hugeicons/core-free-icons"
 import * as Haptics from "expo-haptics"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { StyleSheet, View } from "react-native"
+import { hub } from "@/hub"
 import { computerIcon } from "@/inbox/computer-tabs"
 import { AgentIcon } from "@/ui/agent-icon"
 import { BottomSheet } from "@/ui/bottom-sheet"
 import { Icon } from "@/ui/icon"
 import { SheetRow } from "@/ui/sheet-row"
+import { UsageAccounts, UsageRing, useModelUsage } from "@/usage"
 import type { Attachments } from "./attachments"
 import { formatEffort, type ChatControlsState } from "./composer-controls"
 import { ModelPicker } from "./model-picker"
 
-export type OptionsPage = "options" | "model" | "mode" | "computer"
+export type OptionsPage = "options" | "model" | "mode" | "computer" | "usage"
 
-const titles: Record<OptionsPage, string> = { options: "Chat options", model: "Model", mode: "Mode", computer: "Computer" }
+const titles: Record<OptionsPage, string> = { options: "Chat options", model: "Model", mode: "Mode", computer: "Computer", usage: "Usage" }
 
 /** One sheet for everything the composer can change. It opens on the options list or straight on a selector. */
 export function ChatOptionsSheet({ page: openedOn, onClose, controls, attachments, onMention, onOpenChanges }: {
@@ -53,6 +55,9 @@ export function ChatOptionsSheet({ page: openedOn, onClose, controls, attachment
   }
 
   const { computer, model } = controls
+  const remaining = useModelUsage(model)
+  const showsUsage = Boolean(openedOn) && page === "usage"
+  useEffect(() => { if (showsUsage) hub.checkUsage() }, [showsUsage])
   const effort = formatEffort(controls.reasoningEffort, model?.reasoningEffortLabels)
 
   return (
@@ -71,6 +76,7 @@ export function ChatOptionsSheet({ page: openedOn, onClose, controls, attachment
           {computer && (
             <SheetRow title="Computer" value={computer.name} icon={<Icon icon={computerIcon(computer)} size={21} />} onPress={controls.computerLocked ? undefined : () => setPage("computer")} />
           )}
+          <SheetRow title="Usage" value={remaining === undefined ? undefined : `${remaining}% left`} icon={<UsageRing remaining={remaining} size={21} />} onPress={() => setPage("usage")} />
           <View style={styles.gap} />
           {attachments && (
             <>
@@ -93,6 +99,7 @@ export function ChatOptionsSheet({ page: openedOn, onClose, controls, attachment
           onPress={choose(() => controls.selectMode(option))}
         />
       ))}
+      {page === "usage" && <UsageAccounts model={model} />}
       {page === "computer" && controls.computers.map(item => (
         <SheetRow
           key={item.id}

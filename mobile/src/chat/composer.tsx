@@ -8,6 +8,7 @@ import { AgentIcon } from "@/ui/agent-icon"
 import { Icon } from "@/ui/icon"
 import { Surface } from "@/ui/surface"
 import { useTheme } from "@/ui/theme"
+import { UsageRing, useModelUsage } from "@/usage"
 import { AttachmentTray, type Attachments } from "./attachments"
 import { ChatOptionsSheet, type OptionsPage } from "./chat-options-sheet"
 import { formatEffort, type ChatControlsState } from "./composer-controls"
@@ -20,6 +21,7 @@ import {
   serializeMentions,
   type MentionOption,
 } from "./mention-menu"
+import { PasteInput } from "./paste-input"
 import { mentionColor } from "./prompt-text"
 
 export type ComposerInputRef = ComponentRef<typeof TextInput>
@@ -80,7 +82,7 @@ export function Composer({
   const [localText, setLocalText] = useState("")
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
-  const [contentHeight, setContentHeight] = useState(0)
+  const [inputHeight, setInputHeight] = useState(0)
   const [optionsPage, setOptionsPage] = useState<OptionsPage>()
   const handlesRef = useRef(new Map<string, string>())
   const prevTextRef = useRef("")
@@ -111,6 +113,7 @@ export function Composer({
   const actionDisabled = showStop ? Boolean(stopDisabled || stopping) : Boolean(disabled || !hasContent)
   const maxHeight = Math.round(lineHeight * maxLines * fontScale)
   const { computer, model } = controls
+  const remaining = useModelUsage(model)
   const effort = formatEffort(controls.reasoningEffort, model?.reasoningEffortLabels)
 
   const activeMention = projectId ? activeMentionAt(rawText, caret) : null
@@ -253,31 +256,44 @@ export function Composer({
         <View style={styles.inputRow}>
           {!expanded && plusButton}
           <Pressable accessible={false} onPress={() => resolvedRef.current?.focus()} style={[styles.inputWrap, expanded && styles.inputWrapExpanded]}>
-            <TextInput
-              ref={resolvedRef}
-              onChangeText={handleChangeText}
-              onSelectionChange={({ nativeEvent: { selection } }) => setCaret(selection.end)}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onContentSizeChange={({ nativeEvent }) => setContentHeight(nativeEvent.contentSize.height)}
-              // A multiline input otherwise bounces and scrolls even when everything in it is visible.
-              scrollEnabled={rawText.length > 0 && contentHeight > maxHeight}
-              placeholder={placeholder}
-              placeholderTextColor={theme.muted}
-              multiline
-              autoFocus={autoFocus}
-              accessibilityLabel={placeholder}
-              selectionColor={theme.mark}
-              style={[styles.input, { color: theme.foreground, maxHeight }]}
-            >
-              {/* Styled children replace `value`, which can only show one colour. */}
-              <Text>
-                {composerSegments(rawText, handlesRef.current).map((segment, index) => segment.kind
-                  ? <Text key={index} style={{ color: mentionColor(theme, segment.kind) }}>{segment.text}</Text>
-                  : segment.text)}
-              </Text>
-            </TextInput>
+            <PasteInput onImages={attachments?.pasteImages}>
+              <TextInput
+                ref={resolvedRef}
+                onChangeText={handleChangeText}
+                onSelectionChange={({ nativeEvent: { selection } }) => setCaret(selection.end)}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onLayout={({ nativeEvent }) => setInputHeight(nativeEvent.layout.height)}
+                // A multiline input otherwise bounces and scrolls even when everything in it is visible. It grows with its text up to
+                // maxHeight. iOS stops reporting the content size there, so the input's own height decides.
+                scrollEnabled={inputHeight >= maxHeight - 1}
+                placeholder={placeholder}
+                placeholderTextColor={theme.muted}
+                multiline
+                autoFocus={autoFocus}
+                accessibilityLabel={placeholder}
+                selectionColor={theme.mark}
+                style={[styles.input, { color: theme.foreground, maxHeight }]}
+              >
+                {/* Styled children replace `value`, which can only show one colour. */}
+                <Text>
+                  {composerSegments(rawText, handlesRef.current).map((segment, index) => segment.kind
+                    ? <Text key={index} style={{ color: mentionColor(theme, segment.kind) }}>{segment.text}</Text>
+                    : segment.text)}
+                </Text>
+              </TextInput>
+            </PasteInput>
           </Pressable>
+          {!expanded && remaining !== undefined && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Usage: ${remaining}% left`}
+              onPress={() => openOptions("usage")}
+              style={({ pressed }) => [styles.hit, styles.usage, pressed && styles.pressed]}
+            >
+              <UsageRing remaining={remaining} />
+            </Pressable>
+          )}
           {!expanded && (
             <Pressable
               accessibilityRole="button"
@@ -350,6 +366,7 @@ const styles = StyleSheet.create({
   bar: { borderRadius: 28, borderCurve: "continuous", padding: 6, overflow: "hidden" },
   inputRow: { flexDirection: "row", alignItems: "flex-end" },
   hit: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  usage: { width: 36 },
   inputWrap: { flex: 1, minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 4 },
   inputWrapExpanded: { paddingHorizontal: 14 },
   input: { fontSize: 17, paddingTop: 0, paddingBottom: 0, textAlignVertical: "center" },

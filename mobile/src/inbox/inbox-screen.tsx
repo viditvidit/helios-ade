@@ -40,6 +40,9 @@ export function InboxScreen() {
             <Stack.Toolbar.MenuAction isOn={byProject} onPress={() => setGrouping("projects")}>Projects</Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
           <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction icon="gauge.with.needle" onPress={() => router.push("/usage")}>
+              Usage
+            </Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction icon="gearshape" onPress={() => router.push("/settings")}>
               Settings
             </Stack.Toolbar.MenuAction>

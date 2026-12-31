@@ -1,7 +1,6 @@
 import { acpPermissionSummary, approvalFields, isAcpPermission } from "@helios/shared/approvalDetails"
 import { cursorPlanRequest, participantDisplayLabel, type Approval } from "@helios/shared/runtime"
 import { requireOptionalNativeModule } from "expo"
-import { File } from "expo-file-system"
 import type { LiveActivity } from "expo-widgets"
 import { useEffect, useState } from "react"
 import { AppState } from "react-native"
@@ -22,25 +21,16 @@ const staleAfterMs = 150_000
 const finishedForMs = 15 * 60_000
 
 type Widget = typeof import("./widget")
-let widget: { chats: Widget["chatActivity"]; examples: Widget["exampleActivity"]; logos?: string } | undefined
+let widget: { chats: Widget["chatActivity"]; examples: Widget["exampleActivity"] } | undefined
 
 function loadWidget() {
   if (!liveActivitiesAvailable) return
   if (!widget) {
-    // Importing these where the native module is missing throws, so they load on first use.
+    // Importing this where the native module is missing throws, so it loads on first use.
     const { chatActivity, exampleActivity } = require("./widget") as Widget
-    const { widgetsDirectory } = require("expo-widgets") as typeof import("expo-widgets")
-    widget = { chats: chatActivity, examples: exampleActivity, logos: saveLogos(widgetsDirectory) }
+    widget = { chats: chatActivity, examples: exampleActivity }
   }
   return widget
-}
-
-function saveLogos(directory: string | null) {
-  if (!directory) return
-  try {
-    for (const [agent, png] of Object.entries(activityLogos)) new File(directory, `agent-${agent}.png`).write(png, { encoding: "base64" })
-    return directory.endsWith("/") ? directory : `${directory}/`
-  } catch { /* The activity shows a plain symbol instead. */ }
 }
 
 const line = (text: string | undefined, length = 160) => {
@@ -124,16 +114,21 @@ function sync(inbox: Inbox, refresh: boolean) {
     current = first
     for (const extra of rest) void extra.end("immediate").catch(() => {})
   }
+  // Someone using the computer already sees this work there. The activity returns once they stop.
+  if (inbox.computerActive) {
+    void current?.end("immediate").catch(() => {})
+    return reset()
+  }
   for (const chat of inbox.chats) if (chat.status === "working") tracked.set(chat.id, chat.startedAt ?? tracked.get(chat.id) ?? chat.updatedAt)
   const chats = inbox.chats.filter(chat => tracked.has(chat.id))
   const active = chats.some(chat => chat.status === "working" || chat.status === "attention")
   if (!chats.length || !active) {
-    const state = chats.length ? { ...describe(chats, inbox, tracked), logos: loaded.logos } : undefined
+    const state = chats.length ? describe(chats, inbox, tracked) : undefined
     void current?.end(state ? { after: new Date(Date.now() + finishedForMs) } : "immediate", state).catch(() => {})
     return reset()
   }
   if (dismissed) return
-  const state = { ...describe(chats, inbox, tracked), logos: loaded.logos }
+  const state = describe(chats, inbox, tracked)
   const key = JSON.stringify({ ...state, updatedAt: 0 })
   if (key === shown && !refresh) return
   shown = key
@@ -194,12 +189,11 @@ export const exampleRunning = () => Boolean(runningExample())
 export async function showExample(state: ActivityState) {
   const loaded = loadWidget()
   if (!loaded) throw new Error("Live Activities need a development build of Helios.")
-  const next = { ...state, logos: loaded.logos }
   const running = runningExample()
   if (running) {
-    try { return await running.update(next) } catch { /* It ended just now. Start another. */ }
+    try { return await running.update(state) } catch { /* It ended just now. Start another. */ }
   }
-  try { loaded.examples.start(next, "helios://live-activities") } catch {
+  try { loaded.examples.start(state, "helios://live-activities") } catch {
     throw new Error("iOS didn’t start it. Check that Live Activities are on for Helios in the Settings app.")
   }
 }

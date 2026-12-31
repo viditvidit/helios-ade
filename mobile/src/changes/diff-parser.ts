@@ -1,83 +1,41 @@
-export type DiffLineKind = "context" | "add" | "remove" | "meta"
-
 export type DiffLine = {
-  kind: DiffLineKind
+  /** A gap stands for unchanged lines the patch leaves out. */
+  kind: "context" | "add" | "remove" | "meta" | "gap"
   text: string
-  oldLine?: number
-  newLine?: number
+  /** The line in the new file, or in the old one for a removed line. */
+  number?: number
 }
 
-export type DiffHunk = {
-  header?: string
-  lines: DiffLine[]
-}
+const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,\d+)? @@/
+const skippedHeader = /^(?:index |--- |\+\+\+ )/
 
-export type ParsedDiff = {
-  hunks: DiffHunk[]
-  additions: number
-  deletions: number
-}
-
-const hunkHeader = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
-const skippedHeader = /^(?:diff --git |index |--- |\+\+\+ )/
-
-export function parseUnifiedDiff(patch?: string): ParsedDiff {
-  if (!patch || !patch.trim()) return { hunks: [], additions: 0, deletions: 0 }
-
-  const rawLines = patch.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n")
-  const hunks: DiffHunk[] = []
-  let current: DiffHunk | undefined
+/** The rows of one file's patch, as the desktop's review shows them. */
+export function parseUnifiedDiff(patch: string): DiffLine[] {
+  let before = 1
+  let after = 1
   let inHunk = false
-  let oldLine = 0
-  let newLine = 0
-  let additions = 0
-  let deletions = 0
-
-  const ensureHunk = () => {
-    if (!current) {
-      current = { lines: [] }
-      hunks.push(current)
-    }
-    return current
-  }
-
-  for (const raw of rawLines) {
-    const match = hunkHeader.exec(raw)
-    if (match) {
+  return patch.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").flatMap((raw): DiffLine[] => {
+    const hunk = hunkHeader.exec(raw)
+    if (hunk) {
       inHunk = true
-      oldLine = Number(match[1])
-      newLine = Number(match[2])
-      current = { header: raw, lines: [] }
-      hunks.push(current)
-      continue
+      const previousEnd = before
+      // A zero-length old range starts just after the line named in the header.
+      before = Number(hunk[1]) + (hunk[2] === "0" ? 1 : 0)
+      after = Number(hunk[3])
+      const skipped = before - previousEnd
+      return skipped > 0 ? [{ kind: "gap", text: `${skipped} unmodified ${skipped === 1 ? "line" : "lines"}` }] : []
     }
-
     if (raw.startsWith("diff --git ")) {
       inHunk = false
-      current = undefined
-      continue
+      before = 1
+      return []
     }
-
-    if (!inHunk) {
-      if (skippedHeader.test(raw) || raw === "") continue
-      ensureHunk().lines.push({ kind: "meta", text: raw })
-      continue
-    }
-
-    if (raw.startsWith("+")) {
-      additions++
-      ensureHunk().lines.push({ kind: "add", text: raw.slice(1), newLine: newLine++ })
-    } else if (raw.startsWith("-")) {
-      deletions++
-      ensureHunk().lines.push({ kind: "remove", text: raw.slice(1), oldLine: oldLine++ })
-    } else if (raw.startsWith(" ")) {
-      ensureHunk().lines.push({ kind: "context", text: raw.slice(1), oldLine: oldLine++, newLine: newLine++ })
-    } else if (raw === "") {
-      ensureHunk().lines.push({ kind: "context", text: "", oldLine: oldLine++, newLine: newLine++ })
-    } else {
-      ensureHunk().lines.push({ kind: "meta", text: raw })
-    }
-  }
-
-  return { hunks, additions, deletions }
+    if (!inHunk) return !raw || skippedHeader.test(raw) ? [] : [{ kind: "meta", text: raw }]
+    const text = raw.slice(1)
+    if (raw.startsWith("+")) return [{ kind: "add", text, number: after++ }]
+    if (raw.startsWith("-")) return [{ kind: "remove", text, number: before++ }]
+    if (raw.startsWith("\\")) return [{ kind: "meta", text: raw }]
+    before++
+    return [{ kind: "context", text, number: after++ }]
+  })
 }

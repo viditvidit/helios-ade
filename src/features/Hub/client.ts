@@ -15,7 +15,7 @@ import { deleteSession, desktopStartedAt, desktopForStorage, projectKey, type De
 import type { HubSnapshot, ProjectFolderListing, SavedProject, WorkspaceProject } from "@/shared/hub"
 import type { Turn } from "@/features/Sessions"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
-import { HubUsage } from "./usage"
+import { HubUsage } from "@/shared/hubUsage"
 import { overlappingDirectories, projectRelativePath, type ProjectReference } from "@/shared/projectReference"
 
 class ChatDeletionBusy extends Error {}
