@@ -6,6 +6,9 @@ use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 pub const MANAGED_HUB_PORT: &str = "1422";
 
+/// The bundled Node executable, named for what Activity Monitor shows. Matches `serviceName` in hub/hubAgent.ts.
+pub const SERVICE_NAME: &str = "helios background service";
+
 #[derive(Default)]
 pub struct ManagedHub {
     pub background: Mutex<Option<Connection>>,
@@ -213,7 +216,7 @@ impl ManagedHub {
             Err(error) => return self.finish_error(attempt, error.to_string(), consume_error),
         };
         let executable = match std::env::current_exe() {
-            Ok(exe) => exe.with_file_name("helios-node"),
+            Ok(exe) => exe.with_file_name(SERVICE_NAME),
             Err(error) => return self.finish_error(attempt, error.to_string(), consume_error),
         };
         let token = format!(

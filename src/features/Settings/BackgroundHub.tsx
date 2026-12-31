@@ -8,7 +8,7 @@ import type { HubClient } from "../Hub/client"
 import { SettingRow } from "./components/SettingRow"
 
 type Config = { settings: { enabled: boolean; runAtLoad: boolean }; bundledRelease?: string; child: boolean }
-type Health = { release: string; uptimeMs: number; activeRuns: number; blockers: string[]; canStopForUpdate: boolean }
+type Health = { release: string; uptimeMs: number; activeRuns: number; blockers: string[]; canStopForUpdate: boolean; command?: { path: string; onPath: boolean } }
 const Background = createContext<ReactNode>(null)
 
 export function BackgroundHubSettings() {
@@ -24,7 +24,7 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
   const [health, setHealth] = useState<Health>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ action: string; text: string }>()
-  const [installed, setInstalled] = useState("")
+  const [installed, setInstalled] = useState<Health["command"]>()
   const [stopped, setStopped] = useState(false)
 
   useEffect(() => {
@@ -50,8 +50,7 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
     setError(undefined)
     try {
       if (action === "command") {
-        const result = await invoke<{ path: string; onPath: boolean }>("background_hub", { action })
-        setInstalled(result.path + (result.onPath ? " · On PATH" : " · Add this directory to PATH"))
+        setInstalled(await invoke<Health["command"]>("background_hub", { action }))
       } else {
         setConfig(await invoke<Config>("background_hub", { action, value }))
         if (action === "stop") { setStopped(true); setHealth(undefined) }
@@ -72,6 +71,7 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
   const status = health ? [health.release.slice(0, 8), "Up " + Math.floor(health.uptimeMs / 60000) + " min",
     health.activeRuns + " active " + (health.activeRuns === 1 ? "run" : "runs"), blockers].filter(Boolean).join(" · ")
     : stopped ? "Stopped" : "Health unavailable"
+  const command = health?.command ?? installed
   const failure = (...actions: string[]) => error && actions.includes(error.action)
     ? <p role="alert" className="px-4 pb-3 text-sm text-destructive wrap-anywhere">{error.text}</p> : null
   const rows = <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
@@ -92,8 +92,11 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
       </div>
     </SettingRow>
     {failure("restart", "stop", "logs")}
-    <SettingRow title="Install helios command" description={installed}>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => run("command")}>Install</Button>
+    <SettingRow title="helios command" description={command
+      ? command.path + (command.onPath ? " · On PATH" : " · Add this directory to PATH")
+      : "List, message and follow chats from a terminal."}>
+      {command ? <span className="text-sm text-muted-foreground">Installed</span>
+        : <Button variant="outline" size="sm" disabled={busy} onClick={() => run("command")}>Install</Button>}
     </SettingRow>
     {failure("command")}
   </FieldGroup>

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { launcher } from "../hub/hubAgent.ts"
+import { launcher, serviceName } from "../hub/hubAgent.ts"
 import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -17,7 +17,7 @@ if (process.platform === "darwin") {
   const files = hubServiceFiles()
   rmSync(stage, { recursive: true, force: true })
   mkdirSync(join(stage, "service"), { recursive: true })
-  const node = join(stage, "helios-node")
+  const node = join(stage, serviceName)
   copyFileSync(runtime, node)
   chmodSync(node, 0o755)
   const identity = process.env.APPLE_SIGNING_IDENTITY || "-"

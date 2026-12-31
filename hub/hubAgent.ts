@@ -3,11 +3,15 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { lockOwner, readConnection } from "./hubConnection.ts"
+import { commandDir, linkCommand } from "./hubCommand.ts"
+import { alive, lockOwner, readConnection } from "./hubConnection.ts"
+import { rotateLog } from "./hubLog.ts"
 
+/** The bundled Node executable. Activity Monitor and Login Items show this file name. */
+export const serviceName = "helios background service"
 export const launcher = `#!/bin/sh
 runtime="$HOME/.helios/runtime/hub/current"
-exec "$runtime/helios-node" "$runtime/service/hub/cli.js" "$@"
+exec "$runtime/${serviceName}" "$runtime/service/hub/cli.js" "$@"
 `
 
 const releasePattern = /^[a-f0-9]{64}$/
@@ -22,6 +26,7 @@ export function hubAgent({
   dataDir = join(homedir(), ".helios/hub"),
   runtimeRoot = join(homedir(), ".helios/runtime/hub"),
   agentsDir = join(homedir(), "Library/LaunchAgents"),
+  binDir = commandDir(),
 } = {}) {
   dataDir = resolve(dataDir)
   runtimeRoot = resolve(runtimeRoot)
@@ -45,13 +50,16 @@ export function hubAgent({
 
   function rotate() {
     mkdirSync(join(dataDir, "logs"), { recursive: true, mode: 0o700 })
-    if ((statSync(log, { throwIfNoEntry: false })?.size ?? 0) > 5 * 1024 * 1024) {
-      renameSync(log, log + ".1")
-    }
+    rotateLog(log)
+  }
+
+  /** Makes `helios` available in the terminal. A file or link someone else put there stays. */
+  function linkByDefault() {
+    try { linkCommand(binDir, join(current, "helios"), false) } catch { /* Settings offers Install. */ }
   }
 
   function complete(release: string, root = runtimeRoot) {
-    return ["helios-node", "helios", "service/RELEASE", "service/hub/server.js", "service/hub/cli.js"]
+    return [serviceName, "helios", "service/RELEASE", "service/hub/server.js", "service/hub/cli.js"]
       .every(path => statSync(join(root, release, path), { throwIfNoEntry: false })?.isFile())
   }
 
@@ -64,7 +72,7 @@ export function hubAgent({
       if (!complete(release)) {
         const staged = join(temp, release)
         mkdirSync(staged)
-        execFileSync("/usr/bin/ditto", [resolve(node), join(staged, "helios-node")])
+        execFileSync("/usr/bin/ditto", [resolve(node), join(staged, serviceName)])
         execFileSync("/usr/bin/ditto", [resolve(source), join(staged, "service")])
         writeFileSync(join(staged, "helios"), launcher, { mode: 0o755 })
         if (!complete(release, temp)) throw new Error("Incomplete hub release.")
@@ -82,7 +90,7 @@ export function hubAgent({
     const plist = plistFor(runAtLoad)
     mkdirSync(agentsDir, { recursive: true })
     const config = {
-      Label: label, ProgramArguments: [join(dir, "helios-node"), "--import", join(dir, "service/hub/loginPath.js"), join(dir, "service/hub/server.js"), "--data-dir", dataDir],
+      Label: label, ProgramArguments: [join(dir, serviceName), "--import", join(dir, "service/hub/loginPath.js"), join(dir, "service/hub/server.js"), "--data-dir", dataDir],
       EnvironmentVariables: { HELIOS_HUB_PORT: String(port), HELIOS_HUB_SUPERVISOR: "launchd", HELIOS_HUB_RELEASE: release },
       StandardOutPath: log, StandardErrorPath: log, ProcessType: "Interactive",
       KeepAlive: { SuccessfulExit: false }, ThrottleInterval: 10, RunAtLoad: true,
@@ -107,10 +115,11 @@ export function hubAgent({
   }
 
   async function stop() {
-    if (!lockOwner(dataDir)) return
+    const owner = lockOwner(dataDir)
+    if (!owner) return
     launch("kill", "SIGTERM", job)
     const deadline = Date.now() + 30_000
-    while (lockOwner(dataDir)) {
+    while (alive(owner.pid)) {
       if (Date.now() >= deadline) throw new Error("The hub did not stop within 30 seconds.")
       await delay(100)
     }
@@ -133,5 +142,5 @@ export function hubAgent({
     }
   }
 
-  return { dataDir, port, current, installedPlist, log, complete, install, reload, rotate, start, restart: () => start(true), stop, uninstall, prune }
+  return { dataDir, port, current, binDir, installedPlist, log, complete, linkByDefault, install, reload, rotate, start, restart: () => start(true), stop, uninstall, prune }
 }
