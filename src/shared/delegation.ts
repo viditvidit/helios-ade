@@ -99,6 +99,18 @@ export function delegatedResponseInProgress(run: RunView, runs: readonly RunView
     chatRuns.some(other => roots.get(other.id) === root && (other.state === "starting" || other.state === "running"))
 }
 
+/** Auto is the default for delegated builds, so cards name only the other modes. */
+export function delegatedPermissionLabel({ mode, permission }: Pick<SavedThread, "mode" | "permission">) {
+  if (mode === "plan") return "Plan"
+  switch (permission) {
+    case "workspace-auto":
+    case "auto": return undefined
+    case "auto-review": return "Auto-review"
+    case "full": return "Full access"
+    default: return "Ask"
+  }
+}
+
 export type DelegationAction = "stop" | "pause" | "reconcile" | "resume" | "discard"
 export type DelegationAccess = {
   views: () => DelegationView[]

@@ -10,6 +10,27 @@ export function highlightCode(text: string, grammar?: string) {
   catch { return undefined }
 }
 
+/** The highlighted text of each line, with the classes that color it. */
+export function splitTokens(tokens: CodeNode[]) {
+  const lines: { text: string; classes?: string }[][] = [[]]
+  function visit(nodes: CodeNode[], classes?: string) {
+    for (const node of nodes) {
+      if (node.type === "text") {
+        node.value.split("\n").forEach((text, index) => {
+          if (index) lines.push([])
+          if (text) lines[lines.length - 1].push({ text, classes })
+        })
+      } else if (node.type === "element") {
+        const names = node.properties.className
+        const nested = Array.isArray(names) ? names.join(" ") : undefined
+        visit(node.children, classes && nested ? classes + " " + nested : nested ?? classes)
+      }
+    }
+  }
+  visit(tokens)
+  return lines
+}
+
 export function guessCodeLanguage(text: string) {
   if (!text.trim()) return
   if (/^\s*[{\[]/.test(text)) {

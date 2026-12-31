@@ -5,8 +5,9 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 import { usePreference } from "@/shared/PreferencesProvider"
-import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
-import { groupUsage, limitsForModel, resetLabel, shortLimitLabel, usageLevel, usageLevelLabel, usageTone, type UsageLevel } from "./usageData"
+import type { UsageLimit, UsageSource } from "@/shared/usage"
+import { groupUsage, limitsForModel, modelAccount, percentLeft, resetLabel, shortLimitLabel, tightestLimit, usageLevel, usageLevelLabel, type UsageLevel } from "@/shared/usageData"
+import { usageTone } from "./usageTone"
 import { useVisibleUsage } from "./useVisibleUsage"
 
 const radius = 7, circumference = 2 * Math.PI * radius
@@ -20,10 +21,6 @@ const inlineFits = [
   { text: "hidden @min-[27rem]/dock:inline-flex", ring: "grid @min-[27rem]/dock:hidden", button: "@min-[27rem]/dock:w-auto @min-[27rem]/dock:px-2" },
   { text: "hidden @min-[34rem]/dock:inline-flex", ring: "grid @min-[34rem]/dock:hidden", button: "@min-[34rem]/dock:w-auto @min-[34rem]/dock:px-2" },
 ] as const
-
-function percentLeft(remaining: number) {
-  return Math.max(0, Math.min(100, Math.round(remaining)))
-}
 
 function limitSummary(limit: UsageLimit, resetDate: string | undefined, thresholds: { warning: number; low: number }) {
   const level = usageLevel(limit.remaining, thresholds)
@@ -63,12 +60,6 @@ function LimitRow({ limit, resetDate, small, thresholds, showGroup }: {
   </div>
 }
 
-function selectedAccount(accounts: UsageAccount[] | undefined, id: string | undefined) {
-  const own = accounts?.find(account => account.id === id)
-  const same = own?.accountKey ? accounts!.filter(account => account.accountKey === own.accountKey) : own ? [own] : []
-  return same.filter(account => account.limits.length).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0))[0]
-}
-
 /** Composer usage indicator for the selected model's limits (ring, labeled percentages, or hidden). Hover for that model's limits; click for every account. */
 export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { usage?: UsageSource; modelId?: string; modelName?: string; openUsageSettings?: () => void }) {
   const [open, setOpen] = useState(false)
@@ -83,10 +74,10 @@ export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { us
   )
   useVisibleUsage(usage, display !== "off" && open, snapshot)
   if (display === "off") return null
-  const account = selectedAccount(snapshot?.accounts, modelId?.includes("/") ? modelId.split("/", 1)[0] : undefined)
+  const account = modelAccount(snapshot?.accounts, modelId)
   if (!usage || !account) return null
   const limits = limitsForModel(account, modelName)
-  const tightest = limits.reduce((least, limit) => limit.remaining < least.remaining ? limit : least)
+  const tightest = tightestLimit(limits)!
   const level = usageLevel(tightest.remaining, thresholds)
   const multiGroup = new Set(limits.map(limit => limit.group)).size > 1
   const shown = limits.slice(0, 3)

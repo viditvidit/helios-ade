@@ -1,5 +1,5 @@
-import type { CursorUsageAction, UsageAccount, UsageSnapshot, UsageSource } from "@/shared/usage"
-import type { AccountView } from "@/shared/runtime"
+import type { CursorUsageAction, UsageAccount, UsageSnapshot, UsageSource } from "./usage.ts"
+import type { AccountView } from "./runtime.ts"
 
 function hasUsageReading(account: UsageAccount) {
   return account.status === "ready" || (account.status === "usage-auth" && account.limits.length > 0)

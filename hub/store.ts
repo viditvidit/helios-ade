@@ -23,7 +23,7 @@ export class DuplicateProjectFolders extends Conflict {
 export class Store {
   runtimeTurns: (threadId?: string) => HubRunView[] = () => []
   /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
-  onSaved: () => void = () => {}
+  onSaved: (phoneRevision?: number) => void = () => {}
   /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */
   private savedChats = new Map<string, string>()
   retainChild: (id: string) => boolean = () => false
@@ -138,11 +138,11 @@ export class Store {
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
   projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
 
-  threadTurns(id: string, before: string | null, limit: number, previews: boolean) {
+  threadTurns(id: string, before: string | null, limit: number, previews: boolean, settledOnly = false) {
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id) || !this.db.prepare("SELECT 1 FROM threads WHERE id=?").get(id)) throw new Error("Chat not found")
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
     const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
-    return this.orchestration.historyPage(id, imported, before, limit, previews)
+    return this.orchestration.historyPage(id, imported, before, limit, previews, settledOnly)
   }
 
   toolOutput(threadId: string, turnId: string, position: number) {
@@ -296,7 +296,7 @@ export class Store {
     return this.projectFolder(String(row?.project_id ?? ""), hostId, selected)
   }
 
-  save(command: HubCommand): HubSnapshot {
+  save(command: HubCommand, phoneChatId?: string): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
     validateProjects(command.projects, { allowMissingTurns: true })
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
@@ -378,12 +378,12 @@ export class Store {
           written.set(thread.id, signature)
         }
       }
-      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", this.projectIdsPayload(), Date.now())
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, phoneChatId ? "phone.chat." + phoneChatId : "workspace.saved", this.projectIdsPayload(), Date.now())
       const result = this.snapshot(false, false)
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
       for (const [id, signature] of written) this.savedChats.set(id, signature)
-      this.onSaved()
+      this.onSaved(phoneChatId ? result.revision : undefined)
       return result
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
   }

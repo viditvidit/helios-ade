@@ -72,6 +72,66 @@ A chat argument is a chat ID, a unique ID prefix, or a unique part of its title.
 
 All commands accept `--json`. The desktop uses `hub ensure --source service --node ./helios-node --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
+## Phone gateway
+
+Only the coordinating hub can enable [phone access](phoneGateway.ts). It starts disabled. In **Settings → Devices → Phones**, choose an address and enable access. The first choice is an interface in `100.64.0.0/10`, then a private LAN IPv4 address. LAN traffic, including the pairing exchange, bearer token and chats, is unencrypted. Use a trusted network. The hub binds only the saved address. If it is missing or the port is occupied, the desktop still starts. Reconnect and retry in Settings. The packaged hub uses 1424, and dev and standalone hubs use 1423 by default. Set `HELIOS_PHONE_PORT` to override the port on each launch. The initial dev copy clears the listener address, phones and command receipts.
+
+### Start a temporary gateway from the command line
+
+Run from the repository root with Node 24 or newer and two free ports. Keep this shell open. The fresh database starts without projects or accounts. Use a dedicated development data directory populated with a project and connected account to exercise agent execution.
+
+```sh
+export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
+export HELIOS_HUB_PORT=16421 HELIOS_PHONE_PORT=16423
+data_dir="$(mktemp -d)"
+node hub/server.ts --data-dir "$data_dir" &
+hub_pid=$!
+```
+
+After the hub reports that it is listening, use the same shell. Review the available addresses before choosing one. For a same-computer client only, the management API also accepts `127.0.0.1`.
+
+```sh
+helios_phones() {
+  curl -fsS -H "Authorization: Bearer $HELIOS_HUB_TOKEN" -H 'Content-Type: application/json' \
+    "http://127.0.0.1:$HELIOS_HUB_PORT/phones" "$@"
+}
+helios_phones | jq '.addresses'
+```
+
+Replace the example address with one from the list. A phone on the network needs a reachable interface. Check that `listening` is true.
+
+```sh
+address=100.64.1.2
+helios_phones -d "$(jq -cn --arg address "$address" '{action:"configure",address:$address}')" | jq '{listening,port,error}'
+helios_phones -d '{"action":"pair"}' | jq -r '.pairing.link'
+```
+
+Open that private link on the phone or enter the address, port and eight-digit code from the desktop. The link and manual code share eight attempts and expire together after one successful pairing, two minutes or regeneration. Only the loopback management endpoint returns the link. Each phone receives an independent random token. SQLite stores its SHA-256 hash. List phones with `helios_phones | jq '.phones'` and revoke one with `helios_phones -d '{"action":"remove","id":"PHONE_ID"}'`. Revocation disconnects it immediately. Later authenticated requests return 401. Disabling with `helios_phones -d '{"action":"configure","address":null}'` keeps pairings. Stop this temporary hub with `kill "$hub_pid"`.
+
+### Reconnect and commands
+
+The separate listener serves the [phone contract](../src/shared/phone.ts) under `/mobile/v1`. Pairing and the WebSocket hello require protocol 2. Update both ends together. A mismatch blocks delivery before the outbox drains. The hub token and the desktop routes stay on loopback. Authenticate the WebSocket within five seconds. A new authenticated connection replaces that phone’s previous socket. The hub sends a heartbeat every 20 seconds and drops slow readers. The [projection](phoneInbox.ts) sends changed rows and removal IDs, with computers and projects only when changed. A missing or foreign cursor, a future sequence or a gap over 512 revisions returns a full inbox. Each follow resets the frame count and delta bases. The first frame includes the latest whole run, even after settlement. Approvals and queued messages include linked children. Earlier pages contain settled turns with abbreviated tool output.
+
+`GET /mobile/v1/usage` lists the usage accounts without reading them, and `?accountId=` reads one account’s limits on the computer that owns it. The phone uses the same [reader](../src/shared/hubUsage.ts) as the desktop. Credentials and Cursor usage sign-in stay off the phone.
+
+[Phone changes](phoneChanges.ts) send a chat's uncommitted files with their patches. The text of up to 40 new files is read through the phone's own file rules, which leave out private paths. Without local changes, the last turn's recorded patches are sent.
+
+[Phone commands](phoneCommands.ts) record intent before dispatch under the phone and command IDs. Repeats return the original receipt. Changed content under an existing ID gets 409. A restart marks unresolved intent uncertain without replay. Only a retryable pre-dispatch failure returns 503 without a receipt. A new chat uses the selected computer’s project defaults and worktree setting. Follow-ups use the saved participant route and the normal queue. Manage chats with worktrees on the desktop. Desktop saves can incorporate phone additions and deletions while retaining the usual conflict checks for unrelated workspace changes.
+
+### Attachments and the mobile workbench
+
+A paired phone posts one binary file at a time to `/mobile/v1/attachments?name=…` with its MIME type in `Content-Type`. The gateway verifies the bytes and returns a content-addressed artifact reference. Both `start` and `send` accept references with or without prompt text, including queued follow-ups. The [shared limits](../src/shared/chatAttachments.ts) allow 20 files totaling 32 MiB per message. JPEG, PNG, GIF, WebP and UTF-8 text are supported. Each text file can be up to 256 KiB.
+
+The phone saves outbox files in app storage before delivery and records each upload result in SQLite. Retries reuse the command ID and uploaded references. Acceptance deletes the local copies. Withdrawal restores the attachments to the draft and removes the outbox copies. Unpairing clears the outbox and drafts.
+
+Side chats share the inbox cursor and carry a `parentId`. The app lists them under their parent and follows one chat at a time. A side chat can start on any registered computer in its parent’s project. It uses that computer’s own account and checkout. Following it scopes approvals and queued work to that side chat and its delegated children. Pins, completion and deletion stay with the parent.
+
+Delegated chats use the same transcript, streaming, sending, approval and stop paths as any other chat. Their rows stay out of the inbox, because a project collects many of them. The hub sends the row in the `chat` frames of the delegated chat a phone follows, with `parentId` and `delegated` set. A request that has not started, or failed before its first turn, arrives in `queued` with its reason. Delegation cards carry a one-line request, the route, state, elapsed time and line totals, not the full prompt or result.
+
+[Workbench reads](phoneWorkbench.ts) resolve the project and checkout from the chat. Files lists up to 500 entries per folder and reads up to 128 KiB of text from a local or connected device checkout. Paths must stay inside that checkout. Private paths under `.git`, `.ssh` and `.env*` are unavailable, including through symbolic links. Scratchpads shows the latest saved notes and board text supplied to agents. The gateway exposes no file editing, terminal or shell operations.
+
+[Chat preferences](chatPreferences.ts) persist pins, read timestamps and manual completion in the hub. The main desktop seeds them once from its local cache. Later edits affect only changed fields, and read timestamps advance monotonically. Activity groups side and delegated work under its parent. The phone labels an open, read chat without live work **Idle**. A working or waiting row carries the start time of its current turn, and a settled one says whether its latest turn failed or was stopped. The Live Activity uses both. The hub sends desktop presence with the inbox. The first desktop runtime subscription suppresses phone alerts and Live Activities until the last desktop window disconnects. A background hub or device connection alone leaves phone alerts enabled. The current desktop supplies archived and temporary chat IDs and inherited model, mode and reply defaults while connected.
+
 ## Storage
 
 Editing or retrying a sent message records a replacement turn under the same managed chat ID. A retry can reuse the original attachments, including a message sent with attachments alone. The visible transcript and shared context keep the prefix before the replaced message. The hub opens a fresh native session for that revision and retains earlier run receipts for recovery.

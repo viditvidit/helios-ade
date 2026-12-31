@@ -14,6 +14,7 @@ import { setAppLogoLoader } from "@/components/AppLogo"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
+import { PhoneSettings } from "./Devices/PhoneSettings"
 import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
@@ -26,6 +27,7 @@ import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 import { usePreference } from "@/shared/PreferencesProvider"
+import { useChatPreferences } from "./useChatPreferences"
 import { useStartupUpdates } from "./Updates/useStartupUpdates"
 
 import { listen } from "@tauri-apps/api/event"
@@ -49,6 +51,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  useChatPreferences(ownChatWindow ? undefined : client)
   useStartupUpdates(ownChatWindow ? undefined : client, controls)
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
   const visualReplies = usePreference(state => state.preferences.visualReplies)
@@ -140,6 +143,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} focusHost={focusHost} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       devices: <>
         <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
+        {client && <PhoneSettings client={client} />}
         {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} focusHost={focusHost} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
       </>,
       imports: client ? <>

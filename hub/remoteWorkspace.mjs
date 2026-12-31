@@ -259,15 +259,33 @@ async function main() {
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
   }
+  const phonePrivate = path => path.split('/').some(part => /^(?:\.git$|\.ssh$|\.env)/i.test(part))
   const safe=async(path='',missing=false)=>{
     if(typeof path!=='string'||path.includes('\0')) throw Error('Invalid workspace path')
+    if (input.phone && (phonePrivate(path) || path.split('/').includes('..') || isAbsolute(path))) throw Error('Choose a file inside this checkout.')
     const file=resolve(root,path)
     const canonical=await realpath(file).catch(e=>{if(missing&&e.code==='ENOENT')return file;throw e})
+    if (input.phone && phonePrivate(canonical)) throw Error('This path is private.')
     const rel=relative(root,canonical)
     if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Path is outside the selected workspace')
     return canonical
   }
-  const text=async(path,limit=131072)=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(limit+1),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,limit).toString('utf8'),truncated:bytesRead>limit}}finally{await handle.close()}}
+  const text = async (path, limit = 131072) => {
+    const file = await safe(path)
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      if (!(await handle.stat()).isFile()) throw Error('Choose a regular file')
+      const buffer = Buffer.alloc(limit + 1)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+      const truncated = bytesRead > limit
+      const bytes = buffer.subarray(0, Math.min(bytesRead, limit))
+      if (buffer.subarray(0, bytesRead).includes(0)) return { text: null, truncated }
+      if (!input.phone) return { text: bytes.toString('utf8'), truncated }
+      // A truncated preview may end inside a UTF-8 character.
+      try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated }), truncated } }
+      catch { return { text: null, truncated } }
+    } finally { await handle.close() }
+  }
   if (input.command === 'context' || input.command === 'project_changes') {
     const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
       if (error.code === 'ENOENT' || error.stderr?.includes('not a git repository')) return ''
@@ -291,6 +309,10 @@ async function main() {
     }
     const directory = await safe(input.path)
     const contents = await readdir(directory, {withFileTypes:true})
+    if (input.phone) {
+      const entries = contents.filter(entry => !phonePrivate(entry.name) && (entry.isDirectory() || entry.isFile()))
+      return { entries: entries.slice(0, 500).map(entry => ({ name: entry.name, directory: entry.isDirectory() })), truncated: entries.length > 500 }
+    }
     const entries = contents.filter(entry => input.visible === true
       ? visible(entry.name) && (entry.isDirectory() || entry.isFile()) : entry.name !== '.git').slice(0,500)
     const excluded = input.visible === true && await ignoredPaths(directory, entries.map(entry => ({path:entry.name, directory:entry.isDirectory()})))

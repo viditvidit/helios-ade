@@ -196,7 +196,7 @@ export class Runtime {
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
   /** Announces that something clients can see changed. The server pushes it to subscribers. */
-  onChange: () => void = () => {}
+  onChange: (streaming?: boolean) => void = () => {}
   touch() { this.onChange() }
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
   /** Recorded runs in admission order; callers must not mutate them. */
@@ -458,7 +458,7 @@ export class Runtime {
       this.flushStream(run)
     }
     run.sequence = ++this.cursor
-    this.touch()
+    this.onChange(true)
   }
 
   private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
@@ -468,6 +468,7 @@ export class Runtime {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
     }
+    const stillRunning = run.state === "running" && run.turn.runState === "running" && this.runs.has(run.id)
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
     if (!activeRun(run.state)) {
@@ -494,7 +495,8 @@ export class Runtime {
     this.clearStream(run)
     run.sequence = this.cursor = projection.sequence * CURSOR_STRIDE
     if (!activeRun(run.state)) this.store.orchestration.releaseRunBody(run)
-    this.touch()
+    // Remote streams arrive as persisted runs. Queue and approval changes notify separately.
+    this.onChange(stillRunning)
   }
   previewProcesses() {
     const recent = Date.now() - 15_000
@@ -509,7 +511,7 @@ export class Runtime {
       ? [{ runId: run.id, pid: run.runtimePid, directory: run.executionDirectory ?? run.request.directory }] : [])
   }
 
-  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0, threadId?: string): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), queued: this.followUps.view(this.runs.values()), runs: this.recordedRuns(threadId).filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1158,7 +1160,10 @@ export class Runtime {
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account, shouldRefreshLocal(account.id)) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
-    this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    const nextModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    const catalogChanged = JSON.stringify(nextModels) !== JSON.stringify(this.catalogModels)
+    this.catalogModels = nextModels
+    if (catalogChanged) this.touch()
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       // Keep the catalog field for CATALOG_VERSION compatibility.
       removedAccounts: [] }

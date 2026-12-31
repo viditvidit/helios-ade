@@ -53,6 +53,7 @@
     "papaparse": "^5.7.2",
     "pdfjs-dist": "^6.5.438",
     "perfect-freehand": "^1.2.2",
+    "qrcode.react": "^4.2.0",
     "radix-ui": "^1.8.1",
     "react": "^19.2",
     "react-dom": "^19.2",

@@ -8,25 +8,13 @@ import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { PendingApprovals } from "@/features/Hub"
-import type { DelegationAccess, DelegationAction, DelegationView } from "@/shared/delegation"
+import { delegatedPermissionLabel, type DelegationAccess, type DelegationAction, type DelegationView } from "@/shared/delegation"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { participantLabel } from "@/shared/runtime"
 import { ElapsedTime } from "./ElapsedTime"
 import { TurnDiffTotals } from "@/features/Workbench"
 
 const policyModes = { suggest: "Ask first", "read-only": "Reviews and investigation", auto: "Automatic" }
-
-/** Auto is the default for delegated builds, so the card names only the other modes. */
-function permissionLabel(task: DelegationView) {
-  if (task.child.mode === "plan") return "Plan"
-  switch (task.child.permission) {
-    case "workspace-auto":
-    case "auto": return undefined
-    case "auto-review": return "Auto-review"
-    case "full": return "Full access"
-    default: return "Ask"
-  }
-}
 
 function Elapsed({ task }: { task: DelegationView }) {
   const start = task.child.updatedAt
@@ -59,7 +47,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
   const effort = run?.reasoningEffort ?? task.child.reasoningEffort
   const agentName = agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"
   const modelName = model?.name ?? modelId?.split("/").at(-1) ?? agentName
-  const permission = permissionLabel(task)
+  const permission = delegatedPermissionLabel(task.child)
   const parentRun = access.childRuns?.(task.parentThreadId).find(entry => entry.id === task.parentRunId)
   const elsewhere = !parentRun || (parentRun.hostId ?? parentRun.runtimeHostId ?? "local") !== task.computerId
   // A finished run carries its files itself; a live one updates them on its turn.

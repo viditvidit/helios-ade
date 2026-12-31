@@ -1,5 +1,9 @@
 # Hub connection
 
+## Phone access and shared chat state
+
+[Phones](Devices/PhoneSettings.tsx) in Settings → Devices manages the [coordinator’s optional gateway](../../../hub/README.md#phone-gateway) over authenticated loopback. The QR code is generated locally. The main window [seeds and synchronizes chat preferences](useChatPreferences.ts) using the existing shared preferences cache. Only changed pins, read positions and completion fields are written after the seed. On a desktop WebSocket notification or reconnect, the client also merges phone-created chats and removes deleted ones without replacing local drafts or loaded histories. Unrelated workspace conflicts keep the existing recovery path.
+
 ## Run views
 
 The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is optional: a snapshot leaves it out for settled runs, whose transcripts load with the chat, and unfinished runs and deltas keep it. The client subscribes from its last observed sequence, so a reconnect gets one final update per run that settled meanwhile. Code that needs a settled run reads its metadata (`providerKind`, `continuationOf`, `finishedAt`, `reasoningEffort`, `fileChanges`, `commands`) or the loaded chat, never `run.turn`. The Desktop run merge skips runs without a turn.
@@ -58,7 +62,7 @@ Editing a device’s port from **Auto** to a number or back starts SSH verificat
 
 [UpdateSettings](Updates/UpdateSettings.tsx) offers **Recover runtime** for paired devices with an unavailable service. Recovery uses the regular runtime installer, which checks the device over SSH before replacing a release.
 
-[HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
+[HubUsage](../../shared/hubUsage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
 
 [RuntimeRequests](Approvals/RuntimeRequests.tsx) keeps approvals and questions in the floating card above the composer. Hub connection errors and runs that need reconciling are published through [ChatNotices](../../shared/ChatNotices.tsx) and listed from the title bar's alert icon.
 

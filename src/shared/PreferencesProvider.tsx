@@ -10,13 +10,8 @@ import { defaultSidebarLayout, normalizeSidebarLayout, type SidebarRowLayout, ty
 import { saveShared, watchShared } from "./sharedStorage"
 import { useMacPreference } from "./useMacPreference"
 
-export type ChatLifecycle = {
-  state: "completed" | "reopened"
-  at: number
-  manual?: boolean
-  mergedHead?: string
-  branchHead?: string
-}
+import type { ChatLifecycle } from "./chatActivity"
+export type { ChatLifecycle } from "./chatActivity"
 /** A named browser profile. Its ID names a persistent WebKit data store on this desktop. */
 export type BrowserProfile = { id: string; name: string }
 export const defaultBrowserProfile = "6d1f3c2a-8b4e-4f0a-9c5d-2e7b1a4f8c30"
