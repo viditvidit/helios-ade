@@ -1,6 +1,6 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, Image01Icon, MessageMultiple01Icon, Note01Icon, Video01Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, Image01Icon, MessageMultiple01Icon, Note01Icon, SmartPhone01Icon, Video01Icon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { isTauri } from "@tauri-apps/api/core"
@@ -35,8 +35,10 @@ import { prColor, prIcons } from "./Git/pullRequestStatus"
 import { ScratchpadPane } from "./Scratchpads/ScratchpadPane"
 import { ScratchpadsSection } from "./Scratchpads/ScratchpadsSection"
 import type { ProjectScratchpadsStore } from "./Scratchpads/useProjectScratchpads"
+import type { SimulatorChatBinding } from "@/shared/simulator"
 
 const GitHubPane = lazy(() => import("./GitHub/GitHubPane"))
+const SimulatorPane = lazy(() => import("./Simulator").then(mod => ({ default: mod.SimulatorPane })))
 const tabTriggerClass = "min-w-0 flex-1 justify-start rounded-xl px-1.5 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
 
 function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratchpadsStore) {
@@ -51,6 +53,7 @@ function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratc
     return pad?.title || draft?.title.trim() || "Untitled scratchpad"
   }
   if (tab.kind === "github") return tab.title ?? `${tab.ref.repo ?? "GitHub"} ${gitHubRefLabel(tab.ref)}`
+  if (tab.kind === "simulator") return tab.deviceName ?? "Simulator"
   if (!tab.url) return "New tab"
   try {
     return new URL(tab.url).host || "Browser"
@@ -73,10 +76,11 @@ function revealTab(trigger: Element) {
   else if (target.right > right) strip.scrollLeft += target.right - right
 }
 
-export function Workbench({ visible, openBrowserSettings, attachScreenshot, projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen, nativeOverlay, headerStart, headerActions }: {
+export function Workbench({ visible, openBrowserSettings, attachScreenshot, simulatorBinding, projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen, nativeOverlay, headerStart, headerActions }: {
   visible: boolean
   openBrowserSettings: () => void
   attachScreenshot?: (file: File) => Promise<void>
+  simulatorBinding?: SimulatorChatBinding
   projectId: string
   prWritingModelId?: string
   runner?: WorkspaceRunner
@@ -356,6 +360,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
       <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
       <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "changes" }, event)}><Icon icon={GitPullRequestIcon} />Changes</Button>
       <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "files" }, event)}><Icon icon={Folder01Icon} />Files</Button>
+      <Button className={shortcutClass} variant="ghost" onClick={event => launch({ id: uid(), kind: "simulator" }, event)}><Icon icon={SmartPhone01Icon} />Simulator</Button>
       {createSideChat && <Button className={shortcutClass} variant="ghost" onClick={() => createSideChat()}><Icon icon={MessageMultiple01Icon} />Side chat</Button>}
       {scratchpads && <Button className={shortcutClass} variant="ghost" onClick={event => createScratchpad(event)}><Icon icon={Note01Icon} />Scratchpad</Button>}
     </div>
@@ -422,6 +427,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
             : tab.kind === "media" ? tab.file && isReplyVideo(tab.file) ? Video01Icon : Image01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
+            : tab.kind === "simulator" ? SmartPhone01Icon
             : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted data-[counts]:max-w-none" data-slot="workbench-tab" data-active={active === tab.id || undefined} data-counts={tab.id === "changes" || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
@@ -441,6 +447,9 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
                 : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
               <span className="truncate">{title}{tab.kind === "file" && !tab.directory && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
               {tab.id === "changes" && <UncommittedDiffTotals trees={changesTrees} />}
+              {tab.kind === "simulator" && simulatorBinding?.agentDriving && tab.computerId === simulatorBinding.computerId && tab.deviceId === simulatorBinding.deviceId && (
+                <span aria-label="Agent driving simulator" className="size-1.5 shrink-0 animate-pulse rounded-full bg-(--running) motion-reduce:animate-none" />
+              )}
               {dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
             </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
@@ -513,7 +522,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
-      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
+      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" || tab.kind === "simulator" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {/* Hiding the sidebar stops a playing video. */}
         {visible && tab.kind === "media" && <ReplyMediaPane items={tab.gallery ?? [tab]} selected={tab.selected ?? 0} read={runner?.readAttachment}
@@ -561,6 +570,24 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
         {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
           <GitHubPane visible={visible} tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addReferenceToChat} />
         </Suspense> : <p className="p-4 text-sm text-muted-foreground">Connect to the hub to open GitHub items.</p>)}
+        {tab.kind === "simulator" && <Suspense fallback={<div role="status" aria-label="Opening Simulator" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
+          <SimulatorPane
+            visible={visible && active === tab.id}
+            threadId={session.id}
+            client={runner?.simulator}
+            binding={simulatorBinding}
+            selection={tab.deviceId && tab.platform && tab.computerId ? { computerId: tab.computerId, platform: tab.platform, deviceId: tab.deviceId, deviceName: tab.deviceName } : undefined}
+            onSelect={device => edit(current => {
+              const list = workbenchTabs(current)
+              return {
+                workbenchTabs: list.map(entry => entry.id === tab.id && entry.kind === "simulator"
+                  ? { ...entry, computerId: device?.computerId, platform: device?.platform, deviceId: device?.deviceId, deviceName: device?.deviceName }
+                  : entry),
+              }
+            })}
+            attachScreenshot={attachScreenshot}
+          />
+        </Suspense>}
         {visible && tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>
     })}

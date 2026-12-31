@@ -11,7 +11,7 @@ import type { AcpAccount } from "./acpAgent.ts"
 import { customAcpConfig } from "./acpAccount.ts"
 import type { AcpConfig } from "./acpAccount.ts"
 import { record, records, string } from "./acp.ts"
-import { byteLimit, isLinuxMusl } from "./releaseInstall.ts"
+import { byteLimit, isLinuxMusl, npmInstallEnvironment } from "./releaseInstall.ts"
 import { containsDirectory } from "../src/shared/projectReference.ts"
 
 const execute = promisify(execFile)
@@ -129,12 +129,7 @@ async function installPackage(
   let commands: string[]
   let preferred: string[]
   if (kind === "npm") {
-    // npm propagates npmrc settings into child environments. The allow-scripts
-    // environment variable is rejected for project installs, even when its
-    // original value came from npmrc, which npm reads itself.
-    for (const key of Object.keys(options.env)) {
-      if (key.toLowerCase() === "npm_config_allow_scripts") delete options.env[key]
-    }
+    options.env = npmInstallEnvironment(installEnv)
     await execute(command, ["install", "--prefix", directory, "--no-audit", "--no-fund", "--save-exact", `${name}@${version}`], options)
     const manifest = record(JSON.parse(await readFile(join(directory, "node_modules", name, "package.json"), "utf8")))
     if (manifest.name !== name || manifest.version !== version) throw new Error("The npm package did not match the registry version")

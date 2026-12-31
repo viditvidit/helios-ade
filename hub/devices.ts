@@ -192,6 +192,10 @@ export class Devices {
       })
         .catch(cause => { throw new Error(runtimeSshError, { cause }) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
+      if (response.status === 404 && path.startsWith("/device/simulator/")) {
+        responded = true
+        throw new DeviceRequestRejected("Update the device runtime in Settings → Updates to use simulators.")
+      }
       const data = await response.json() as T & { error?: string; code?: string }
       responded = true
       if (!response.ok && data.code === 'worktree_preparation_rejected') throw new WorktreePreparationRejected(data.error)

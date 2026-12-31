@@ -27,7 +27,10 @@ export class Push {
   private scheduled = false
   private cooling = false
   private dirty = false
-  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
+  private options: {
+    token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void
+    simulatorInput: (socket: WebSocketPeer, ticketId: string) => (() => void) | undefined
+  }
   /** `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
   constructor(options: Push["options"]) { this.options = options }
 
@@ -35,12 +38,19 @@ export class Push {
     const peer: Peer = { socket, authed: false }
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
-      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
+      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown; ticketId?: unknown }
       if (!peer.authed) {
         if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
         peer.authed = true
         clearTimeout(deadline)
         socket.send(JSON.stringify({ type: "hello", id: this.options.hubId, deviceStream: this.options.device ? this.deviceStream : undefined }))
+        return
+      }
+      if (!peer.subscription && message.type === "subscribe" && message.channel === "simulator" && typeof message.ticketId === "string") {
+        const closeInput = this.options.simulatorInput(socket, message.ticketId)
+        if (!closeInput) return socket.close()
+        const detach = socket.onClose
+        socket.onClose = () => { detach(); closeInput() }
         return
       }
       if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
@@ -102,7 +112,7 @@ export class Push {
       // An initially empty workspace still needs a whole turn if its first run settles between pushes.
       const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.rest === undefined ? subscription.after : "live")
       const version = delegations.version()
-      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups])
+      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups, view.simulators])
       const listChanged = version !== subscription.delegations
       if (!view.runs.length && rest === subscription.rest && !listChanged) return
       subscription.after = Math.max(subscription.after, ...view.runs.map(run => run.sequence))

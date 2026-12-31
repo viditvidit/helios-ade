@@ -3,6 +3,11 @@ import { join } from "node:path"
 import { Transform } from "node:stream"
 import { record } from "./acp.ts"
 
+// Nested project installs must read allow-scripts from npmrc, not the parent npm process.
+export function npmInstallEnvironment(env: NodeJS.ProcessEnv) {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== "npm_config_allow_scripts"))
+}
+
 export function isLinuxMusl() {
   return process.platform === "linux" && !record(record(process.report?.getReport()).header).glibcVersionRuntime
 }

@@ -184,6 +184,21 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
     openTabAndShow({ id: uid(), kind: "browser", url: preview.url, preview })
   }, [])
   const openChatPreview = useMemo(() => activeRoot ? (url: string) => openPreview({ ...activeRoot, url }) : undefined, [activeRoot, openPreview])
+  const [simulatorBinding, setSimulatorBinding] = useState(() => runner?.simulatorBinding?.(session.id))
+  const seenAgentOpen = useRef(0)
+  useEffect(() => {
+    seenAgentOpen.current = runner?.simulatorBinding?.(session.id)?.openedByAgentAt ?? 0
+    setSimulatorBinding(runner?.simulatorBinding?.(session.id))
+    if (!runner?.subscribe || !runner.simulatorBinding) return
+    return runner.subscribe(() => {
+      const next = runner.simulatorBinding?.(session.id)
+      setSimulatorBinding(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)
+      if (next?.openedByAgentAt && next.openedByAgentAt > seenAgentOpen.current) {
+        seenAgentOpen.current = next.openedByAgentAt
+        openTabAndShow({ id: uid(), kind: "simulator", computerId: next.computerId, platform: next.platform, deviceId: next.deviceId, deviceName: next.deviceName })
+      }
+    })
+  }, [runner, session.id])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   useLayoutEffect(() => { if (!sidePane) hideWindowBrowsers() }, [sidePane])
@@ -425,7 +440,7 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
                 aria-label="Right sidebar">
                 {fullView && <SwipeIndicator />}
                 {(sidePane || openedWorkbench) && tabs.length > 0 &&
-                  <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={openChatPreview}><Workbench visible={sidePane} openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>}
+                  <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={openChatPreview}><Workbench visible={sidePane} openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} simulatorBinding={simulatorBinding} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>}
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
           </ResizablePanel>

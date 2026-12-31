@@ -58,7 +58,9 @@ import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
 import { ReplyMediaFiles } from "./replyMedia.ts"
-import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
+import { attachTool, deviceActTool, deviceCloseTool, deviceListTool, deviceOpenTool, deviceScreenshotTool, discardDelegationTool } from "./coordinationTools.ts"
+import { SimulatorManager } from "./simulatorManager.ts"
+import { proxyVideo } from "./simulatorProxy.ts"
 import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
@@ -176,8 +178,16 @@ const chatMoves = new ChatMoves(store, runtime, hosts, devices, deviceService, c
   async ({ computerId, directory }) => (await environmentOn(computerId, { directory })).map(({ name }) => name))
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
-const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+const simulators = new SimulatorManager(store, directory, hosts, devices)
+runtime.simulatorBindings = () => simulators.views()
+runtime.simulatorRunEnded = runId => simulators.releaseRun(runId)
+const push = new Push({
+  token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined,
+  flushed: () => deviceRuns.reconcile(),
+  simulatorInput: (peer, ticketId) => simulators.connectInput(peer, ticketId),
+})
 runtime.onChange = () => push.notify()
+simulators.onChange = () => push.notify()
 store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
@@ -227,6 +237,11 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     return input.tool === "helios_apps_search" ? appActions.search(caller, input.args) : appActions.start(caller, input.args)
   }
   if (input.tool === "helios_skill_read") return pluginSkills().read(runProject(caller), input.args ?? {})
+  if (input.tool === deviceListTool.name) return simulators.agentList(caller, input.args)
+  if (input.tool === deviceOpenTool.name) return simulators.agentOpen(caller, input.args)
+  if (input.tool === deviceScreenshotTool.name) return simulators.agentScreenshot(caller, input.args)
+  if (input.tool === deviceActTool.name) return simulators.agentAct(caller, input.args)
+  if (input.tool === deviceCloseTool.name) return simulators.agentClose(caller, input.args)
   if (input.tool === "helios_delegate_task") {
     if (!projectWritesAllowed(caller) && (input.args?.mode !== "plan" || input.args.worktree)) throw new Error("This mode can only delegate a read-only task")
     const delegation = { ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0]
@@ -291,8 +306,10 @@ const server = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     response.writeHead(204); response.end(); return
   }
+  const requestPath = (request.url ?? "/").split("?", 1)[0]
   const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
-  if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
+  const simulatorTicketRequest = request.method === "GET" && (requestPath === "/simulator/frame" || requestPath === "/simulator/video")
+  if (!contextRequest && !simulatorTicketRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
   // Keep long Git operations within the move deadline even on clients with a shorter header timeout.
@@ -333,6 +350,24 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
+    else if (request.method === "GET" && url.pathname === "/simulator/frame") {
+      const ticket = simulators.tickets.get(url.searchParams.get("ticket"))
+      if (!ticket) { response.writeHead(401); response.end(); return }
+      const png = await simulators.captureScreenshot(ticket.computerId, ticket.deviceId, ticket.platform)
+      response.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.byteLength, "Cache-Control": "no-store" })
+      response.end(png)
+      return
+    }
+    else if (request.method === "GET" && url.pathname === "/simulator/video") {
+      const ticket = simulators.tickets.get(url.searchParams.get("ticket"))
+      if (!ticket) { response.writeHead(401); response.end(); return }
+      const endpoint = simulators.endpoint()
+      if (!endpoint || ticket.computerId !== "local") { response.writeHead(503, { "Content-Type": "application/json" }); response.end(JSON.stringify({ error: "Simulator stream helper is not running" })); return }
+      proxyVideo(endpoint, ticket, response, url.searchParams.get("format") === "h264")
+      return
+    }
+    else if (request.method === "GET" && url.pathname === "/simulator/list") result = await simulators.list(url.searchParams.get("computerId") ?? undefined)
+    else if (request.method === "GET" && url.pathname === "/device/simulator/capabilities") result = await simulators.localCapabilities()
     else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
     else if (request.method === "GET" && url.pathname === "/devices/health") result = devices.health()
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
@@ -416,7 +451,7 @@ const server = createServer(async (request, response) => {
       return
     } else if (request.method === "POST" && url.pathname === "/devices/upload") {
       result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
-    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete", "/simulator/enabled", "/simulator/install", "/simulator/boot", "/simulator/shutdown", "/simulator/stream/open", "/simulator/stream/close", "/simulator/input", "/simulator/screenshot", "/simulator/repair-input", "/simulator/control", "/device/simulator/enabled", "/device/simulator/install", "/device/simulator/boot", "/device/simulator/shutdown", "/device/simulator/action", "/device/simulator/input", "/device/simulator/screenshot"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -667,6 +702,71 @@ const server = createServer(async (request, response) => {
           case "/scratchpads/delete":
             result = scratchpadStore().delete(projectId(input.projectId), input.id)
             break
+          case "/simulator/enabled":
+            result = await simulators.setEnabled(input.enabled === true, typeof input.computerId === "string" ? input.computerId : "local")
+            break
+          case "/device/simulator/enabled":
+            result = await simulators.setEnabled(input.enabled === true, "local")
+            break
+          case "/simulator/install":
+            result = await simulators.installTools(typeof input.computerId === "string" ? input.computerId : "local", input.tool)
+            break
+          case "/device/simulator/install":
+            result = await simulators.installTools("local", input.tool)
+            break
+          case "/simulator/boot":
+            result = await simulators.boot(String(input.computerId ?? "local"), input.deviceId, input.platform)
+            break
+          case "/device/simulator/boot":
+            result = await simulators.boot("local", input.deviceId, input.platform)
+            break
+          case "/simulator/shutdown":
+            await simulators.shutdown(String(input.computerId ?? "local"), input.deviceId, input.platform)
+            result = {}
+            break
+          case "/device/simulator/shutdown":
+            await simulators.shutdown("local", input.deviceId, input.platform)
+            result = {}
+            break
+          case "/simulator/stream/open": {
+            const actualPort = (server.address() as { port: number } | null)?.port ?? Number(process.env.HELIOS_HUB_PORT ?? 1421)
+            result = await simulators.openStream(`http://127.0.0.1:${actualPort}`, String(input.computerId ?? "local"), input.deviceId, input.platform, typeof input.threadId === "string" ? input.threadId : undefined)
+            break
+          }
+          case "/simulator/stream/close":
+            simulators.tickets.revoke(input.ticketId)
+            result = {}
+            break
+          case "/simulator/input":
+            await simulators.sendInput(String(input.computerId ?? "local"), input.deviceId, input.platform, input.action)
+            result = {}
+            break
+          case "/device/simulator/action":
+            result = await simulators.localAction(input.deviceId, input.platform, input.action, input.value)
+            break
+          case "/device/simulator/input":
+            await simulators.sendInput("local", input.deviceId, input.platform, input.action)
+            result = {}
+            break
+          case "/simulator/screenshot": {
+            const png = await simulators.captureScreenshot(String(input.computerId ?? "local"), input.deviceId, input.platform)
+            result = { base64: png.toString("base64"), mimeType: "image/png" }
+            break
+          }
+          case "/device/simulator/screenshot": {
+            const png = await simulators.captureScreenshot("local", input.deviceId, input.platform)
+            result = { base64: png.toString("base64"), mimeType: "image/png" }
+            break
+          }
+          case "/simulator/repair-input":
+            await simulators.repairIosInput(String(input.computerId ?? "local"), input.deviceId)
+            result = {}
+            break
+          case "/simulator/control":
+            result = input.action === "take"
+              ? simulators.takeControl(String(input.threadId ?? ""))
+              : simulators.setAgentControl(String(input.threadId ?? ""), input.allowed === true, input.device)
+            break
         }
       }
     } else { response.writeHead(404); response.end(); return }
@@ -701,7 +801,9 @@ if (launchd || desktopManaged) {
 // Clients receive runtime changes on this socket instead of asking for them.
 server.on("upgrade", (request, socket, head) => {
   const origin = request.headers.origin
-  if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws" || (origin && !origins.has(origin))) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
+  const upgradeUrl = new URL(request.url ?? "/", "http://localhost")
+  if (origin && !origins.has(origin)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
+  if (upgradeUrl.pathname !== "/ws") { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
   const peer = acceptWebSocket(request, socket)
   if (peer) { push.attach(peer); if (head.length) socket.unshift(head) }
 })
@@ -744,6 +846,7 @@ async function shutdown() {
   previewPorts.close()
   previews.close()
   prWatches.close()
+  await simulators.close()
   apps?.close()
   github.close()
   hosts.close()

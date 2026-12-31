@@ -38,7 +38,7 @@ function reachableShared(seeds: string[]) {
 
 export function hubServiceFiles() {
   const hubPaths = readdirSync(new URL('../hub/', import.meta.url)).sort()
-    .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `hub/${name}`)
+    .filter(name => (/\.(ts|js|mjs|py)$/.test(name) && !/\.test\./.test(name)) || name === 'simulatorVersions.json').map(name => `hub/${name}`)
   const paths = [...hubPaths, ...reachableShared(hubPaths)]
   const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) } as Record<string, string>
   const markdown = new URL('../', import.meta.resolve('@tanstack/markdown'))

@@ -189,6 +189,8 @@ export class Runtime {
   /** A move to another computer is in progress, so the chat accepts no turns. */
   chatMoving: (threadId: string) => boolean = () => false
   chatMoves: () => import("../src/shared/chatMove.ts").ChatMoveView[] = () => []
+  simulatorBindings: () => import("../src/shared/simulator.ts").SimulatorChatBinding[] = () => []
+  simulatorRunEnded: (runId: string) => void = () => {}
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   /** Describes the delegated work that a stop interrupted, for the turn that resumes the stopped response. */
   stoppedDelegations: (runId: string) => string = () => ""
@@ -467,6 +469,7 @@ export class Runtime {
       this.turnSnapshots.delete(run)
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
+      this.simulatorRunEnded(run.id)
     }
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
@@ -509,7 +512,7 @@ export class Runtime {
       ? [{ runId: run.id, pid: run.runtimePid, directory: run.executionDirectory ?? run.request.directory }] : [])
   }
 
-  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { removedTrees: this.removedTrees(), setups: this.setup?.view(), worktrees: this.chatWorktrees(), moves: this.chatMoves(), simulators: this.simulatorBindings(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1159,7 +1162,7 @@ export class Runtime {
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
-    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
+    return { deviceKind, simulators: true, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       // Keep the catalog field for CATALOG_VERSION compatibility.
       removedAccounts: [] }
   }
@@ -1708,7 +1711,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_delegation_discard: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_attach: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_delegation_discard: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_attach: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" }, helios_device_list: { approval_mode: "approve" }, helios_device_open: { approval_mode: "approve" }, helios_device_screenshot: { approval_mode: "approve" }, helios_device_act: { approval_mode: "approve" }, helios_device_close: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"

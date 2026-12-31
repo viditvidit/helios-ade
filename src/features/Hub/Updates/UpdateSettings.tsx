@@ -12,6 +12,7 @@ import type { HubClient } from "../client"
 import type { Controls } from "../Agents/RuntimeControls"
 import { installRegistryAgent } from "../Agents/AcpSetup"
 import { AntigravityUpdate } from "./AntigravityUpdate"
+import { SimulatorUpdate } from "./SimulatorUpdate"
 import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 
 export function UpdateSettings({ client, controls, terminals, focusHost }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[]; focusHost?: { id: string; nonce: number } }) {
@@ -118,6 +119,7 @@ export function UpdateSettings({ client, controls, terminals, focusHost }: { cli
           {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <>
             <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
             <AntigravityUpdate agent="claude" client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
+            <SimulatorUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} />
             {catalog.accounts.filter(account => account.registryId && (account.hostId ?? "local") === id).map(account =>
               <SettingRow key={account.id} title={<span className="flex items-center gap-2"><AgentIcon agent="acp" identity={account.registryId} size={16} />{account.name}</span>} description={`ACP Registry · Installed ${account.registryVersion}`}>
                 <Button size="sm" variant="outline" disabled={Boolean(busy || pending || view.runs.some(run => run.accountId === account.id && activeRun(run.state)))}

@@ -329,6 +329,70 @@ export class HubClient implements WorkspaceRunner {
     keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
     dismiss: id => this.moveAction({ action: "dismiss", id }),
   }
+  private openSocket() {
+    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
+    socket.onerror = () => socket.close()
+    return socket
+  }
+  simulatorBinding: NonNullable<WorkspaceRunner["simulatorBinding"]> = threadId =>
+    this.runtime.simulators?.find(binding => binding.threadId === threadId)
+  private readonly simulatorInputs = new Map<string, Promise<void>>()
+  simulator: import("@/shared/simulator").SimulatorClient = {
+    list: computerId => this.api(computerId ? `/simulator/list?computerId=${encodeURIComponent(computerId)}` : "/simulator/list", undefined, AbortSignal.timeout(30_000)),
+    setEnabled: (enabled, computerId) => this.api("/simulator/enabled", { enabled, computerId }, AbortSignal.timeout(30_000)),
+    installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(680_000)),
+    boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(160_000)),
+    shutdown: async (computerId, deviceId, platform) => { await this.api("/simulator/shutdown", { computerId, deviceId, platform }, AbortSignal.timeout(30_000)) },
+    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(680_000)),
+    closeStream: async ticketId => { await this.api("/simulator/stream/close", { ticketId }, AbortSignal.timeout(15_000)) },
+    connectInput: (ticketId, onReady, onError, onClose) => {
+      const socket = this.openSocket()
+      socket.onmessage = event => {
+        if (socket.readyState !== WebSocket.OPEN) return
+        const message = JSON.parse(event.data)
+        if (message.type === "hello") socket.send(JSON.stringify({ type: "subscribe", channel: "simulator", ticketId }))
+        else if (message.type === "ready") onReady(message.screen)
+        else if (message.type === "error") onError(message.message)
+      }
+      socket.onclose = onClose
+      return {
+        send: action => {
+          if (socket.readyState !== WebSocket.OPEN) throw new Error("Simulator input disconnected.")
+          socket.send(JSON.stringify(action))
+        },
+        close: () => {
+          socket.onclose = socket.onmessage = null
+          socket.close()
+        },
+      }
+    },
+    sendInput: async (computerId, deviceId, platform, action) => {
+      const key = JSON.stringify([computerId, platform, deviceId])
+      const previous = this.simulatorInputs.get(key) ?? Promise.resolve()
+      const pending = previous.catch(() => {}).then(() =>
+        this.api<void>("/simulator/input", { computerId, deviceId, platform, action }, AbortSignal.timeout(45_000)))
+      this.simulatorInputs.set(key, pending)
+      try { await pending }
+      finally { if (this.simulatorInputs.get(key) === pending) this.simulatorInputs.delete(key) }
+    },
+    screenshot: async (computerId, deviceId, platform) => {
+      const { base64, mimeType } = await this.api<{ base64: string; mimeType: string }>("/simulator/screenshot", { computerId, deviceId, platform }, AbortSignal.timeout(25_000))
+      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+      return new Blob([bytes], { type: mimeType || "image/png" })
+    },
+    repairIosInput: async (computerId, deviceId) => { await this.api("/simulator/repair-input", { computerId, deviceId }, AbortSignal.timeout(30_000)) },
+    setAgentControl: async (threadId, allowed, device) => {
+      const binding = await this.api<import("@/shared/simulator").SimulatorChatBinding>("/simulator/control", { threadId, allowed, device }, AbortSignal.timeout(15_000))
+      await this.refreshRuntime()
+      return binding
+    },
+    takeControl: async threadId => {
+      const binding = await this.api<import("@/shared/simulator").SimulatorChatBinding>("/simulator/control", { threadId, action: "take" }, AbortSignal.timeout(15_000))
+      await this.refreshRuntime()
+      return binding
+    },
+  }
   private async moveAction<T = void>(input: object) {
     const result = await this.api<T>("/chats/move", input, AbortSignal.timeout(600_000))
     await this.refreshRuntime()
@@ -457,7 +521,7 @@ export class HubClient implements WorkspaceRunner {
       this.polling = false
       // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
       const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
-        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+        (["approvals", "queued", "delegations", "worktrees", "setups", "removedTrees", "moves", "simulators"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
       if (changed) this.notifyRuntimeListeners()
     }
   }
@@ -507,13 +571,12 @@ export class HubClient implements WorkspaceRunner {
   }
   private connectRuntime() {
     if (!this.listeners.size || this.socket) return
-    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    const socket = this.openSocket()
     this.socket = socket
     const stream = new RunStream()
     let watchdog: ReturnType<typeof setTimeout>
     const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
     resetWatchdog()
-    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
     socket.onmessage = event => {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
       resetWatchdog()
@@ -535,7 +598,6 @@ export class HubClient implements WorkspaceRunner {
         }
       } catch { socket.close() }
     }
-    socket.onerror = () => socket.close()
     socket.onclose = () => {
       clearTimeout(watchdog)
       if (this.socket !== socket) return
