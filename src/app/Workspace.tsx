@@ -16,6 +16,7 @@ import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub"
 import { hideWindowBrowsers, useGitHubPrefetch, Workbench, type ProjectScratchpadsStore } from "@/features/Workbench"
 import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
+import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit, SidebarMedia, TurnReview } from "@/features/Sessions"
@@ -110,7 +111,8 @@ type WorkspaceProps = {
   sendCompare?: import("@/shared/runner").SendCompare
   keepCompare?: (taskId: string) => Promise<void>
   judgeCompare?: (groupId: string, modelId: string) => Promise<void>
-  editFrom: (turnId: string, prompt: string) => Promise<void>
+  editFrom: (turnId: string, prompt: string, attachments?: ChatAttachment[]) => Promise<void>
+  emptyNotice?: ReactNode
   stop: () => void
   closeTerminal: () => void
   showChanges: (review?: TurnReview, chatId?: string) => void
@@ -141,7 +143,7 @@ export function isWorkbenchOpen(
   return Boolean(chatId && hasTabs && (preferences.chatContextVisible?.[chatId] ?? preferences.contextVisible) && splitFits)
 }
 
-export function Workspace({ runScript, customScripts, computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, movesCode, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ runScript, customScripts, computer, switchingComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, splitFits, chatNotice, emptyNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, movesCode, chooseComputer, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const tabs = workbenchTabs(session, sideChats)
   const hasTabs = tabs.length > 0
   const sidePane = usePreference(state => isWorkbenchOpen(state.preferences, session.id, hasTabs, splitFits))
@@ -194,8 +196,8 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
   const openPlan = useCallback((markdown: string) => {
     openTabAndShow({ id: uid(), kind: "plan", markdown })
   }, [])
-  const openMedia = useCallback((item: SidebarMedia) => {
-    openTabAndShow({ id: uid(), kind: "media", ...item })
+  const openMedia = useCallback((gallery: SidebarMedia[], selected: number) => {
+    openTabAndShow({ id: uid(), kind: "media", gallery, selected, ...gallery[selected] })
   }, [])
   const openFile = useCallback((path: string, fileDirectory?: string, root?: FileRoot) => {
     openTabAndShow({ id: uid(), kind: "file", path, directory: fileDirectory, root })
@@ -339,7 +341,7 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
         openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
         loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
         running={running} updatingFiles={switchingComputer || trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-        runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} movesCode={movesCode} chooseComputer={chooseComputer} /></PreviewLinks.Provider></ComposerSlot.Provider>
+        runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} emptyNotice={emptyNotice} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} movesCode={movesCode} chooseComputer={chooseComputer} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
       </SplitPaneContent>
       {swipePane === "primary" && <SwipeIndicator />}
@@ -350,7 +352,8 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
     <section data-chat-pane="secondary" tabIndex={-1} aria-label="Secondary chat pane"
       data-active={split.activePane === "secondary" || undefined}
       onPointerDownCapture={event => {
-        if (!event.currentTarget.contains(document.activeElement) && event.target instanceof Element &&
+        if (event.target instanceof Element && event.currentTarget.contains(event.target) &&
+            !event.currentTarget.contains(document.activeElement) &&
             !event.target.closest("button, a, input, textarea, select, [contenteditable]")) {
           event.currentTarget.focus({ preventScroll: true })
         }

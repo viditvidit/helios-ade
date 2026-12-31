@@ -1,6 +1,6 @@
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { createReadStream, readFileSync, writeFileSync, renameSync } from "node:fs"
+import { createReadStream, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
@@ -18,7 +18,8 @@ import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
 import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
+import { acquireHubLock, connectionPath, hubToken, releaseHubLock, writePrivateJson } from "./hubConnection.ts"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict, ChatDeletionBusy, DuplicateProjectFolders } from "./store.ts"
 import { LegacyWorkspaceBlocked } from "./legacyWorkspaceUpgrade.ts"
@@ -39,6 +40,8 @@ import { WorktreeSetup } from "./worktreeSetup.ts"
 import { defaults, launch } from "./setupTerminal.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
 import { ChatMoves } from "./chatMoves.ts"
+import { moveRunning } from "../src/shared/chatMove.ts"
+import { KeepAwake } from "./keepAwake.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
@@ -64,28 +67,47 @@ import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
 const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
+const startedAt = Date.now()
+const release = process.env.HELIOS_HUB_RELEASE ?? ""
+const launchd = process.env.HELIOS_HUB_SUPERVISOR === "launchd"
+const desktopManaged = !launchd && process.env.HELIOS_DESKTOP_MANAGED === "1"
 const autoStart = process.env.HELIOS_DEVICE_SYSTEMD === "1"
 if (autoStart) {
   const connection = JSON.parse(readFileSync(process.env.HELIOS_DEVICE_CONNECTION!, "utf8"))
   process.env.HELIOS_HUB_TOKEN = connection.token
   process.env.HELIOS_HUB_PORT = String(connection.port)
 }
-const token = process.env.HELIOS_HUB_TOKEN
+const token = process.env.HELIOS_HUB_TOKEN ?? (launchd ? hubToken(directory) : undefined)
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
+const startupErrorPath = join(directory, "startup-error.json")
+function startupBlocked(code: "port_in_use" | "upgrade_blocked", message: string): never {
+  writePrivateJson(startupErrorPath, { code, message, pid: process.pid, at: Date.now() })
+  process.exit(0) // launchd only restarts unsuccessful exits.
+}
+
+mkdirSync(directory, { recursive: true, mode: 0o700 })
+// Devices have their own service manager, and their database already refuses a second runtime.
+try { if (process.env.HELIOS_DEVICE !== "1") acquireHubLock(directory, startedAt) }
+catch (error) {
+  console.error(error instanceof Error ? error.message : error)
+  process.exit(1)
+}
+process.on("exit", () => releaseHubLock(directory))
 const store = (() => {
   try { return new Store(directory) }
   catch (error) {
-    if (process.env.HELIOS_DESKTOP_MANAGED === "1" && error instanceof LegacyWorkspaceBlocked) {
+    if (launchd && error instanceof LegacyWorkspaceBlocked) startupBlocked("upgrade_blocked", error.message)
+    if (desktopManaged && error instanceof LegacyWorkspaceBlocked) {
       process.stdout.write(`HELIOS_HUB_UPGRADE_BLOCKED ${error.message.replace(/[\r\n]/g, " ")}\n`)
     }
     throw error
   }
 })()
-if (process.env.HELIOS_DESKTOP_MANAGED === "1") await adoptLoginPath()
+if (launchd || desktopManaged) await adoptLoginPath()
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
@@ -123,9 +145,8 @@ if (scratchpads) {
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
 const environment = runtime.environment = deviceTerminals.environment = new ProjectEnvironment(store, directory)
-const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
 const setup = new WorktreeSetup(store, runtime, deviceTerminals)
-const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged ? "a" : process.send ? "d" : undefined)
+const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
@@ -185,15 +206,18 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
   if (devices.connection(hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
   return devices.call(hostId, "/device/github", { directory: folder, read, write, refresh })
 }
-function deviceUpdateBlockers() {
+const activeHubRuns = () => runtime.recordedRuns().filter(run => activeRun(run.state))
+function stopBlockers(runs = activeHubRuns()) {
   const blockers: string[] = []
   const openTerminals = deviceTerminals.openTerminals()
   const terminals = openTerminals.length
   if (terminals) blockers.push(`Close ${terminals} open Helios terminal${terminals === 1 ? "" : "s"} on this device.`)
-  const protectedWork = deviceService.busy() || projectCommandRunner.busy()
-  if (protectedWork) blockers.push("Finish or reconcile pending workspace operations.")
+  // A restart would leave a chat move or a worktree's setup command with an unknown outcome.
+  const preparing = runtime.chatMoves().some(move => moveRunning(move.state)) || setup.view().some(job => job.state === "checking" || job.state === "running")
+  if (preparing) blockers.push("Wait for chat moves and worktree setup to finish.")
+  const protectedWork = preparing || deviceService.busy() || projectCommandRunner.busy()
+  if (deviceService.busy() || projectCommandRunner.busy()) blockers.push("Finish or reconcile pending workspace operations.")
   if (runtime.signingIn) blockers.push("Finish agent sign-in or installation.")
-  const runs = runtime.recordedRuns().filter(run => activeRun(run.state))
   if (runs.length) blockers.push("Finish or reconcile active agent runs.")
   return { blockers, openTerminals, canStopForUpdate: !protectedWork && !runtime.signingIn && !runs.some(run => run.state === "uncertain") }
 }
@@ -288,8 +312,18 @@ const server = createServer(async (request, response) => {
     if (updatingDevice && request.method === "POST") throw new Error("The device runtime is restarting for an update.")
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/device/health") {
-      const update = deviceUpdateBlockers()
+    if (request.method === "GET" && url.pathname === "/hub/health") {
+      const runs = activeHubRuns()
+      const uncertainRuns = runs.filter(run => run.state === "uncertain").length
+      const { blockers, canStopForUpdate } = stopBlockers(runs)
+      result = {
+        pid: process.pid, startedAt, uptimeMs: Date.now() - startedAt, dataDir: directory, release,
+        supervisor: launchd ? "launchd" : desktopManaged ? "desktop" : "manual",
+        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate
+      }
+    }
+    else if (request.method === "GET" && url.pathname === "/device/health") {
+      const update = stopBlockers()
       let resources
       // Only background polls scan mounts. A stalled scan must not consume another worker on each poll.
       if (url.searchParams.has("resources") || url.searchParams.has("path")) {
@@ -514,7 +548,7 @@ const server = createServer(async (request, response) => {
             break
           case "/device/shutdown": {
             if (process.env.HELIOS_DEVICE !== "1") throw new Error("Only a device runtime can be updated over SSH")
-            const { blockers } = deviceUpdateBlockers()
+            const { blockers } = stopBlockers()
             if (blockers.length) throw new Error(blockers.join(" "))
             if (deviceRequests) throw new Error("A device request is still in progress. Check again in a moment.")
             updatingDevice = true
@@ -673,9 +707,14 @@ const server = createServer(async (request, response) => {
 })
 // A large file upload is one long request. Every request is still authenticated before its body is read.
 server.requestTimeout = 6 * 3_600_000
-if (desktopManaged) {
+if (launchd || desktopManaged) {
   delete process.env.HELIOS_DESKTOP_MANAGED
+  delete process.env.HELIOS_HUB_SUPERVISOR
   server.on("error", (error: NodeJS.ErrnoException) => {
+    if (launchd) {
+      if (error.code === "EADDRINUSE") startupBlocked("port_in_use", error.message)
+      throw error
+    }
     if (error.code === "EADDRINUSE") process.stdout.write("HELIOS_HUB_PORT_IN_USE\n", () => process.exit(1))
     else process.exit(1)
   })
@@ -690,11 +729,11 @@ server.on("upgrade", (request, socket, head) => {
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
   process.env.HELIOS_HUB_PORT = String(actualPort)
-  if (process.env.HELIOS_DEVICE_CONNECTION) {
-    const path = process.env.HELIOS_DEVICE_CONNECTION
-    writeFileSync(path + ".next", JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
-    renameSync(path + ".next", path)
+  rmSync(startupErrorPath, { force: true })
+  if (launchd || desktopManaged) {
+    writePrivateJson(connectionPath(directory), { token, port: actualPort, pid: process.pid, release, startedAt })
   }
+  if (process.env.HELIOS_DEVICE_CONNECTION) writePrivateJson(process.env.HELIOS_DEVICE_CONNECTION, { token, port: actualPort })
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   void phones?.start()
   if (process.connected) process.send?.("ready")
@@ -703,10 +742,17 @@ server.listen(port, "127.0.0.1", () => {
   if (process.env.HELIOS_DEVICE !== "1") devices.startHealthPolling()
   deviceRuns.reconcile()
 })
+const keepAwake = launchd ? new KeepAwake(directory) : undefined
+// A run on a device or one waiting for an answer needs nothing from this Mac until the desktop is open.
+const holdAwake = () => keepAwake?.update(setup.view().some(job => job.computerId === "local" && job.state === "running") ||
+  runtime.recordedRuns().some(run => (run.state === "starting" || run.state === "running") && !run.runtimeHostId && !runtime.awaitingAnswer(run.id)))
+const awakeTimer = keepAwake && setInterval(holdAwake, 10_000)
 let closing = false
 async function shutdown() {
   if (closing) return
   closing = true
+  clearInterval(awakeTimer)
+  keepAwake?.update(false)
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
@@ -726,7 +772,9 @@ async function shutdown() {
   hosts.close()
   await runtime.close()
   await stopped
-  store.close(); process.exit(0)
+  store.close()
+  releaseHubLock(directory)
+  process.exit(0)
 }
 if (desktopManaged) {
   process.stdin.on("end", shutdown)

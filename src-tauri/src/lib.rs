@@ -2,6 +2,7 @@ mod browser;
 mod browser_profiles;
 mod chat_media;
 mod chat_windows;
+mod background_hub;
 mod managed_hub;
 #[cfg(target_os = "macos")]
 mod navigation_swipe;
@@ -35,7 +36,17 @@ async fn set_high_refresh_rate(webview: tauri::Webview, enabled: bool) -> Result
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_keep_awake(enabled: bool) -> Result<(), &'static str> {
+fn set_keep_awake(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    hold_awake(enabled)?;
+    // The background hub follows the same preference after the desktop quits.
+    match background_hub::Bundle::new(&app) {
+        Ok(bundle) => bundle.save_keep_awake(enabled).map_err(|error| error.to_string()),
+        Err(_) => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hold_awake(enabled: bool) -> Result<(), &'static str> {
     extern "C" {
         fn helios_set_keep_awake(enabled: bool) -> bool;
     }
@@ -112,6 +123,7 @@ pub fn run() {
             chat_windows::chat_window_handoff,
             chat_windows::chat_windows,
             chat_windows::focus_chat_window,
+            chat_windows::sync_window_chats,
             chat_windows::return_chat_window,
             preview_pick::browser_pick,
             browser::open_external_url,
@@ -126,7 +138,8 @@ pub fn run() {
             browser_profiles::browser_profile_delete,
             browser_profiles::browser_search_suggestions,
             dev_hub_token,
-            managed_hub::managed_hub_token,
+            background_hub::managed_hub_token,
+            background_hub::background_hub,
             project::project_files,
             project::listeners::project_listeners,
             project::project_file,
@@ -155,10 +168,10 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
-                let _ = set_keep_awake(false);
+                let _ = hold_awake(false);
                 app.state::<terminal::Terminals>().shutdown();
-                let hub = app.state::<managed_hub::ManagedHub>();
-                hub.stop();
+                // Ends only a hub this desktop started. A background hub keeps running.
+                app.state::<managed_hub::ManagedHub>().stop();
             }
         });
 }

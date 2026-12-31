@@ -211,7 +211,12 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   // Formatting chosen with nothing selected applies to the next typed text, so no empty `****` ever shows.
   const pendingFormat = useRef<{ delimiter: string; caret: number; value: string }>(undefined)
 
-  useLayoutEffect(() => { if (autoFocus) field.current?.focus() }, [autoFocus, field])
+  useLayoutEffect(() => {
+    if (!autoFocus || !field.current) return
+    field.current.focus()
+    if (rendered.current?.text === value) placeCaret(field.current, value.length)
+    else if (nextCaret.current === null) nextCaret.current = value.length
+  }, [autoFocus, field])
   useLayoutEffect(() => {
     const editor = field.current!
     if (composing.current || (nextCaret.current === null && rendered.current?.text === value && rendered.current.tokenDeps === tokenDeps)) return

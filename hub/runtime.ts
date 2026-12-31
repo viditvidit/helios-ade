@@ -204,6 +204,7 @@ export class Runtime {
     const runs = threadId === undefined ? this.runs.values() : this.runsByThread.get(threadId) ?? []
     return [...runs]
   }
+  awaitingAnswer(runId: string) { return [...this.approvals.values()].some(approval => approval.runId === runId) }
   hasApproval(id: string, runId: string) { return this.approvals.get(id)?.runId === runId }
   hasQueuedFollowUps(threadId: string) { return this.followUps.hasThread(threadId) }
   recordedTurns(threadId: string) { return this.recordedRuns(threadId).filter(run => !run.assignmentId).map(run => run.turn) }
@@ -1305,13 +1306,14 @@ export class Runtime {
     if (lock === "uncertain") throw new UncertainWorkError(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
     if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
   }
-  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string, delegationParentId?: string) {
+  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string, operation?: "delegation") {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     const checkout = hostId ? directory : realpathSync(directory)
     return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
-      !(delegationParentId && run.state !== "uncertain" && !run.assignmentId && (run.id === delegationParentId || run.parentRunId === delegationParentId)) &&
+      // Delegated worktrees branch from a resolved commit, so ordinary chats can keep editing the source.
+      (operation !== "delegation" || run.state === "uncertain" || run.assignmentId) &&
       // A bridge command may use its own reserved sibling checkout. Other runs and checkout operations still conflict.
       !(run.id === requestingRunId && run.state === "running" && !run.stopRequested && run.request.permission === "workspace-auto" &&
         projectWritesAllowed(run) && run.workspaceRoots?.includes(checkout) &&
