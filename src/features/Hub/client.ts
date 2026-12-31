@@ -329,6 +329,12 @@ export class HubClient implements WorkspaceRunner {
     keepOriginal: id => this.moveAction({ action: "keepOriginal", id }),
     dismiss: id => this.moveAction({ action: "dismiss", id }),
   }
+  private openSocket() {
+    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
+    socket.onerror = () => socket.close()
+    return socket
+  }
   simulatorBinding: NonNullable<WorkspaceRunner["simulatorBinding"]> = threadId =>
     this.runtime.simulators?.find(binding => binding.threadId === threadId)
   private readonly simulatorInputs = new Map<string, Promise<void>>()
@@ -556,12 +562,6 @@ export class HubClient implements WorkspaceRunner {
   private notifyRuntimeListeners() {
     this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
-  }
-  private openSocket() {
-    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
-    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
-    socket.onerror = () => socket.close()
-    return socket
   }
   private connectRuntime() {
     if (!this.listeners.size || this.socket) return

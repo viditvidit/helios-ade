@@ -54,11 +54,6 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message.trim() ? error.message : fallback
 }
 
-function withCacheBust(url: string, nonce: number) {
-  if (url.startsWith("data:") || url.startsWith("blob:")) return url
-  return `${url}${url.includes("?") ? "&" : "?"}t=${nonce}`
-}
-
 function patchHost(hosts: SimulatorHostCapabilities[], next: SimulatorHostCapabilities) {
   const index = hosts.findIndex(host => host.computerId === next.computerId)
   if (index === -1) return [...hosts, next]
@@ -119,6 +114,7 @@ export function useSimulator({
   const imgRef = useRef<HTMLImageElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [failedVideo, setFailedVideo] = useState<string>()
+  const video = useRef<ReturnType<typeof playSimulatorVideo>>(undefined)
   const [input, setInput] = useState<SimulatorInputConnection>()
   const [screen, setScreen] = useState<SimulatorScreen>()
   const [inputDisconnected, setInputDisconnected] = useState(false)
@@ -128,7 +124,6 @@ export function useSimulator({
   const [repairing, setRepairing] = useState(false)
   const [updatingAgentControl, setUpdatingAgentControl] = useState(false)
   const [takingControl, setTakingControl] = useState(false)
-  const [userTookControl, setUserTookControl] = useState(false)
   const [localBinding, setLocalBinding] = useState<SimulatorChatBinding>()
 
   const visibleHosts = useMemo(() => applyPendingShutdowns(hosts, pendingShutdowns), [hosts, pendingShutdowns])
@@ -156,17 +151,22 @@ export function useSimulator({
     setLocalBinding(undefined)
   }, [binding])
 
-  useEffect(() => {
-    setUserTookControl(false)
-  }, [threadId, selectionKey])
-
   const effectiveBinding = localBinding ?? binding
 
   useEffect(() => {
     if (typeof document === "undefined") return
-    const onVisibility = () => setDocumentHidden(document.hidden)
+    let hide: number | undefined
+    const onVisibility = () => {
+      window.clearTimeout(hide)
+      // Brief window occlusion should not tear down both transports.
+      if (document.hidden) hide = window.setTimeout(() => setDocumentHidden(true), 500)
+      else setDocumentHidden(false)
+    }
     document.addEventListener("visibilitychange", onVisibility)
-    return () => document.removeEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.clearTimeout(hide)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
   }, [])
 
   const refreshHosts = useCallback(async (background = false) => {
@@ -211,6 +211,9 @@ export function useSimulator({
   const hostOffline = Boolean(selectedHost && !selectedHost.online)
   const selectBootedDevice = useEffectEvent((device: SimulatorDevice) => onSelect(selectionFor(device)))
 
+  const openedByAgent = useEffectEvent(() => Boolean(selection && binding?.openedByAgentAt &&
+    binding.computerId === selection.computerId && binding.deviceId === selection.deviceId && binding.agentDriving))
+
   // Open stream when a device is selected (booting first if needed), and close it on unmount/switch without powering off.
   useEffect(() => {
     setInput(undefined)
@@ -229,7 +232,10 @@ export function useSimulator({
     let cancelled = false
     let connection: SimulatorInputConnection | undefined
     let ticketId: string | undefined
+    let retry: number | undefined
     let renew: number | undefined
+    let failures = 0
+    let connecting = false
     const { computerId, deviceId, platform } = selection
     setStream(undefined)
     setStreamError(undefined)
@@ -241,7 +247,7 @@ export function useSimulator({
       const known = hostsRef.current
         .find(host => host.computerId === computerId)
         ?.devices.find(device => device.id === deviceId)
-      if (!known || known.state !== "booted") {
+      if (known?.state !== "booted" && !openedByAgent()) {
         setStreamPhase("booting")
         try {
           const booted = await client.boot(computerId, deviceId, platform)
@@ -257,29 +263,63 @@ export function useSimulator({
         }
       }
       setStreamPhase("connecting")
+      await connect()
+    }
+
+    const attachInput = (id: string) => {
+      let readyAt = 0
+      const disconnected = () => {
+        if (cancelled || id !== ticketId) return
+        setInput(undefined)
+        setRotateToLandscape(undefined)
+        if (connecting) return
+        if (readyAt && Date.now() - readyAt > 5000) failures = 0
+        // First keep the running video. A restarted hub needs a fresh ticket as well.
+        failures++
+        if (failures === 1) retry = window.setTimeout(() => attachInput(id), 200)
+        else if (failures === 2) retry = window.setTimeout(connect, 1000)
+        else setInputDisconnected(platform === "ios")
+      }
+      try {
+        connection = client.connectInput(id, config => {
+          if (cancelled || id !== ticketId) return
+          readyAt ||= Date.now()
+          setScreen(config)
+          setInput(connection)
+          setInputDisconnected(false)
+        }, setActionError, disconnected)
+      } catch { disconnected() }
+    }
+
+    // Replace a lost or expiring ticket without rebooting, replaying input or clearing the canvas.
+    const connect = async () => {
+      if (cancelled) return
+      window.clearTimeout(retry)
+      connecting = true
       try {
         const opened = await client.openStream(computerId, deviceId, platform, threadId)
         if (cancelled) {
           void client.closeStream(opened.ticketId).catch(() => {})
           return
         }
+        connection?.close()
+        if (ticketId) void client.closeStream(ticketId).catch(() => {})
         ticketId = opened.ticketId
-        if (opened.helperRunning && !opened.inputBlocked) {
-          connection = client.connectInput(ticketId, config => {
-            setScreen(config)
-            setInput(connection)
-          }, setActionError, () => {
-            setInput(undefined)
-            setInputDisconnected(platform === "ios")
-            setRotateToLandscape(undefined)
-          })
-        }
-        // Continuous video makes no further HTTP requests to refresh the ticket.
-        renew = window.setTimeout(() => setStreamRetry(count => count + 1), 25 * 60_000)
+        setInput(undefined)
+        setMjpegFailed(false)
         setStream(opened)
         setStreamPhase("ready")
+        window.clearTimeout(renew)
+        renew = window.setTimeout(connect, 25 * 60_000)
+        connecting = false
+        if (opened.helperRunning && !opened.inputBlocked) attachInput(ticketId)
       } catch (error) {
+        connecting = false
         if (cancelled) return
+        if (ticketId && ++failures <= 2) {
+          retry = window.setTimeout(connect, 1000)
+          return
+        }
         setStreamPhase("error")
         setStreamError(errorMessage(error, "Could not connect to simulator stream."))
       }
@@ -288,6 +328,7 @@ export function useSimulator({
     void start()
     return () => {
       cancelled = true
+      window.clearTimeout(retry)
       window.clearTimeout(renew)
       connection?.close()
       if (ticketId) void client.closeStream(ticketId).catch(() => {})
@@ -296,47 +337,57 @@ export function useSimulator({
 
   const videoUrl = typeof VideoDecoder === "function" && stream?.h264Url !== failedVideo ? stream?.h264Url : undefined
   useEffect(() => {
-    if (videoUrl && canvasRef.current) return playSimulatorVideo(canvasRef.current, videoUrl, () => setFailedVideo(videoUrl))
+    if (!videoUrl || !canvasRef.current) return
+    video.current = playSimulatorVideo(canvasRef.current, videoUrl, () => setFailedVideo(videoUrl))
+    return () => {
+      video.current?.stop()
+      video.current = undefined
+    }
   }, [videoUrl])
+  useEffect(() => {
+    if (effectiveBinding?.lastAction && effectiveBinding.lastAction.kind !== "snapshot" &&
+        effectiveBinding.deviceId === selection?.deviceId && effectiveBinding.computerId === selection.computerId) {
+      video.current?.expectFrame()
+    }
+  }, [effectiveBinding?.lastAction?.id, effectiveBinding?.agentDriving, effectiveBinding?.deviceId, effectiveBinding?.computerId, selection?.deviceId, selection?.computerId])
+
   const useMjpeg = Boolean(!videoUrl && stream?.mjpegUrl && !mjpegFailed)
   const shouldPollFrames = Boolean(visible && !documentHidden && stream?.frameUrl && !videoUrl && !useMjpeg && streamPhase === "ready")
 
-  // WebKit-safe PNG polling: preload each frame offscreen before swapping to avoid blank flashes.
+  // A frame URL takes a new screenshot on every request, even for the same URL.
   useEffect(() => {
     if (!shouldPollFrames || !stream?.frameUrl) return
-    let active = true
-    let timer: number | undefined
+    const controller = new AbortController()
     const url = stream.frameUrl
-
+    let timer: number | undefined
     let failures = 0
-    const tick = () => {
-      if (!active) return
-      const nextUrl = withCacheBust(url, Date.now())
-      const img = new Image()
-      img.onload = () => {
-        if (!active) return
+    const tick = async () => {
+      try {
+        const response = await fetch(url, { signal: controller.signal, cache: "no-store" })
+        if (!response.ok) throw new Error("Screenshot unavailable.")
+        const blob = await response.blob()
+        if (controller.signal.aborted) return
+        setFrameSrc(URL.createObjectURL(blob))
         failures = 0
-        setFrameSrc(nextUrl)
-        timer = window.setTimeout(tick, FRAME_POLL_INTERVAL_MS)
-      }
-      img.onerror = () => {
-        if (!active) return
+      } catch {
+        if (controller.signal.aborted) return
         if (++failures >= 3) {
           setStreamError("The simulator stopped sending frames. Retry to reconnect.")
           setStreamPhase("error")
           return
         }
-        timer = window.setTimeout(tick, FRAME_POLL_INTERVAL_MS)
       }
-      img.src = nextUrl
+      timer = window.setTimeout(tick, FRAME_POLL_INTERVAL_MS)
     }
-
-    tick()
+    void tick()
     return () => {
-      active = false
-      if (timer !== undefined) window.clearTimeout(timer)
+      controller.abort()
+      window.clearTimeout(timer)
     }
   }, [shouldPollFrames, stream?.frameUrl])
+  useEffect(() => {
+    if (frameSrc) return () => URL.revokeObjectURL(frameSrc)
+  }, [frameSrc])
 
   const enableHost = useCallback(async (computerId: string) => {
     if (!client) return
@@ -368,8 +419,7 @@ export function useSimulator({
         setHosts(current => patchDevice(current, boot.computerId, boot.id, () => booted))
         next = selectionFor(booted)
       }
-      if (next) await client.setAgentControl(threadId, false, next)
-      else if (effectiveBinding) await client.takeControl(threadId)
+      if (!next && effectiveBinding?.agentDriving && selection?.deviceId === effectiveBinding.deviceId && selection.computerId === effectiveBinding.computerId) await client.takeControl(threadId)
       if (op !== selectionOpRef.current) return
       setLocalBinding(undefined)
       onSelect(next)
@@ -380,7 +430,7 @@ export function useSimulator({
     } finally {
       if (boot && op === selectionOpRef.current) setBootingDeviceKey(undefined)
     }
-  }, [client, pendingShutdowns, effectiveBinding, threadId, onSelect])
+  }, [client, pendingShutdowns, effectiveBinding, selection, threadId, onSelect])
 
   const shutdown = useCallback(async () => {
     if (!client || !selection || shuttingDown) return
@@ -418,6 +468,7 @@ export function useSimulator({
   const sendInput = useCallback(async (action: SimulatorInputAction | SimulatorGesture) => {
     if (!client || !computerId || !deviceId || !platform) return
     try {
+      video.current?.expectFrame()
       if (action.kind === "touch" || action.kind === "scroll") {
         input?.send(action)
         return
@@ -492,7 +543,6 @@ export function useSimulator({
     try {
       const updated = await client.setAgentControl(threadId, allowed, selection)
       setLocalBinding(updated)
-      if (allowed) setUserTookControl(false)
     } catch (error) {
       setActionError(errorMessage(error, "Could not update agent control setting."))
     } finally {
@@ -507,7 +557,6 @@ export function useSimulator({
     try {
       const updated = await client.takeControl(threadId)
       setLocalBinding(updated)
-      setUserTookControl(true)
     } catch (error) {
       setActionError(errorMessage(error, "Could not take control from agent."))
     } finally {
@@ -559,7 +608,6 @@ export function useSimulator({
     repairing,
     updatingAgentControl,
     takingControl,
-    userTookControl,
     effectiveBinding,
     refreshHosts,
     enableHost,

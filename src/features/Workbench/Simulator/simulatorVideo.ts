@@ -54,53 +54,85 @@ async function decode(url: string, signal: AbortSignal, decoder: VideoDecoder, s
         if (tag !== 2) continue
         decoder.configure({ codec: codec(data, false), optimizeForLatency: true })
       }
-      if (decoder.decodeQueueSize > 12) throw new Error("Video decoder stalled.")
+      // A network chunk can contain a whole burst. Let the decoder drain before reading more.
+      if (decoder.decodeQueueSize >= 6) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Video decoder stalled.")), 1000)
+          decoder.addEventListener("dequeue", () => { window.clearTimeout(timer); resolve() }, { once: true })
+        })
+        if (signal.aborted) return
+      }
       decoder.decode(new EncodedVideoChunk({ type: tag === 2 ? "key" : "delta", timestamp: Math.round(performance.now() * 1000), data }))
     }
   }
 }
 
 export function playSimulatorVideo(canvas: HTMLCanvasElement, url: string, fallback: () => void) {
-  const controller = new AbortController()
   const context = canvas.getContext("2d", { alpha: false, desynchronized: true })
-  if (!context) return fallback()
-  const timeout = window.setTimeout(fail, 5000)
-  let decoder: VideoDecoder | undefined
-  function stop() {
-    window.clearTimeout(timeout)
-    controller.abort()
-    if (decoder && decoder.state !== "closed") decoder.close()
-  }
-  function fail() {
-    if (controller.signal.aborted) return
-    stop()
+  if (!context) {
     fallback()
+    return
   }
-  try {
-    decoder = new VideoDecoder({
-      error: fail,
-      output(frame) {
+  let cancel: () => void
+  let timeout: number | undefined
+  let lastRestart = -Infinity
+  let waiting = true
+  const start = () => {
+    const controller = new AbortController()
+    let decoder: VideoDecoder | undefined
+    waiting = true
+    cancel = () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+      if (decoder && decoder.state !== "closed") decoder.close()
+    }
+    const fail = () => {
+      if (controller.signal.aborted) return
+      waiting = true
+      cancel()
+      // Preserve the last frame across a transient stream or decoder failure.
+      if (performance.now() - lastRestart < 10_000) return fallback()
+      lastRestart = performance.now()
+      timeout = window.setTimeout(start, 150)
+    }
+    timeout = window.setTimeout(fail, 5000)
+    try {
+      decoder = new VideoDecoder({
+        error: fail,
+        output(frame) {
+          try {
+            if (controller.signal.aborted) return
+            if (decoder && decoder.decodeQueueSize > 1 && performance.now() - frame.timestamp / 1000 > 40) return
+            if (canvas.width !== frame.displayWidth) canvas.width = frame.displayWidth
+            if (canvas.height !== frame.displayHeight) canvas.height = frame.displayHeight
+            context.drawImage(frame, 0, 0)
+            if (waiting) window.clearTimeout(timeout)
+            waiting = false
+          } catch { fail() } finally { frame.close() }
+        },
+      })
+      void decode(url, controller.signal, decoder, image => {
         try {
-          if (controller.signal.aborted) return
-          window.clearTimeout(timeout)
-          if (canvas.width !== frame.displayWidth) canvas.width = frame.displayWidth
-          if (canvas.height !== frame.displayHeight) canvas.height = frame.displayHeight
-          context.drawImage(frame, 0, 0)
-        } finally {
-          frame.close()
-        }
-      },
-    })
-    void decode(url, controller.signal, decoder, image => {
-      try {
-        if (controller.signal.aborted || canvas.width) return
-        canvas.width = image.width
-        canvas.height = image.height
-        context.drawImage(image, 0, 0)
-      } finally {
-        image.close()
-      }
-    }).then(fail, fail)
-  } catch { fail() }
-  return stop
+          if (controller.signal.aborted || canvas.width) return
+          canvas.width = image.width
+          canvas.height = image.height
+          context.drawImage(image, 0, 0)
+        } finally { image.close() }
+      }).then(fail, fail)
+    } catch { fail() }
+  }
+  start()
+  return {
+    stop: () => cancel(),
+    // A static screen can legitimately go quiet. Only probe for stalls after interaction.
+    expectFrame() {
+      if (waiting || performance.now() - lastRestart < 10_000) return
+      waiting = true
+      timeout = window.setTimeout(() => {
+        cancel()
+        lastRestart = performance.now()
+        start()
+      }, 1200)
+    },
+  }
 }

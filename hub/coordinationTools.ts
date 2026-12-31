@@ -130,7 +130,7 @@ export const deviceListTool = {
 
 export const deviceOpenTool = {
   name: "helios_device_open",
-  description: "Boot (if needed) and open an iOS Simulator or Android Emulator in this chat's Simulator tab so you and the user can watch and drive it. Requires the user to enable Allow agent control in the Simulator tab.",
+  description: "Boot (if needed) and open an iOS Simulator or Android Emulator in this chat's Simulator tab so you and the user can watch and drive it. Agent control is on by default for write-capable turns on this computer. Respect a user opt-out.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["deviceId"],
     properties: {
@@ -155,7 +155,7 @@ export const deviceScreenshotTool = {
 
 export const deviceActTool = {
   name: "helios_device_act",
-  description: "Inspect or drive the open simulator in this chat: read an accessibility snapshot, tap (normalized 0..1 coordinates or accessibility label), swipe, type text, press keys or hardware buttons, rotate, launch an app, or open a URL. Requires Allow agent control to be enabled in the Simulator tab.",
+  description: "Inspect or drive the open simulator in this chat: read an accessibility snapshot, tap (normalized 0..1 coordinates or accessibility label), swipe, type text, press keys or hardware buttons, rotate, launch an app, or open a URL. Open a device first with helios_device_open. Stop if the user takes control.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["action"],
     properties: {

@@ -4,6 +4,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { ActionIconButton } from "@/components/ActionIconButton"
 import { IconButton } from "@/components/IconButton"
+import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
@@ -12,12 +13,14 @@ import type { SimulatorDevice, SimulatorHostCapabilities, SimulatorInputAction }
 import { selectionFor, simulatorGroups, simulatorVersion, type SimulatorSelection } from "./useSimulator"
 
 export function SimulatorToolbar({
-  selection, hosts, agentControlAllowed, updatingAgentControl, shuttingDown, controlsDisabled, inputDisabled, rotating,
+  selection, hosts, agentControlAllowed, agentDriving, onTakeControl, updatingAgentControl, shuttingDown, controlsDisabled, inputDisabled, rotating,
   onBackToDevices, onSelectDevice, onAction, onRotate, onAttachScreenshot, onToggleAgentControl, onShutdown,
 }: {
   selection: SimulatorSelection
   hosts: SimulatorHostCapabilities[]
   agentControlAllowed: boolean
+  agentDriving: boolean
+  onTakeControl: () => void
   updatingAgentControl: boolean
   shuttingDown: boolean
   controlsDisabled: boolean
@@ -85,12 +88,21 @@ export function SimulatorToolbar({
     </div>
 
     <div className="ms-auto flex items-center gap-3 @max-[260px]:mx-auto">
-      <label htmlFor={switchId} className="flex cursor-pointer items-center gap-2 select-none" title="Allow agent control in this chat">
-        <span className="whitespace-nowrap first-letter:uppercase"><span className="@max-[420px]:hidden">Allow </span>agent control</span>
-        <Switch id={switchId} size="sm" aria-label="Allow agent control" checked={agentControlAllowed}
-          className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring after:inset-x-0"
-          disabled={updatingAgentControl} onCheckedChange={onToggleAgentControl} />
-      </label>
+      {agentDriving ? (
+        <Button type="button" variant="ghost" size="xs" className="text-(--running)" title="Agent is driving this simulator"
+          disabled={updatingAgentControl} onClick={onTakeControl}>
+          <span role="status" className="sr-only">Agent is driving this simulator</span>
+          {updatingAgentControl ? <Spinner className="size-3" /> : <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />}
+          Take control
+        </Button>
+      ) : (
+        <label htmlFor={switchId} className="flex cursor-pointer items-center gap-2 select-none" title="Allow agent control in this chat">
+          <span className="whitespace-nowrap first-letter:uppercase"><span className="@max-[420px]:hidden">Allow </span>agent control</span>
+          <Switch id={switchId} size="sm" aria-label="Allow agent control" checked={agentControlAllowed}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring after:inset-x-0"
+            disabled={updatingAgentControl} onCheckedChange={onToggleAgentControl} />
+        </label>
+      )}
       <IconButton label="Power off simulator" title="Power off simulator" disabled={shuttingDown}
         className="hover:text-destructive!" onClick={onShutdown}>
         {shuttingDown ? <Spinner className="size-3" /> : <Icon icon={ShutDownIcon} />}

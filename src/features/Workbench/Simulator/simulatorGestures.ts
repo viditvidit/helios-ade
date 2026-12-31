@@ -24,7 +24,7 @@ export function simulatorGestures(
   live: boolean,
   send: (action: SimulatorGesture | SimulatorInputAction) => Promise<void>,
 ) {
-  let drag: { id: number; point: Point; start: PointerEvent } | undefined
+  let drag: { id: number; point: Point; start: PointerEvent; moving?: boolean } | undefined
   let scroll: Point | undefined
   let scrollEnd: number | undefined
   let frame: number | undefined
@@ -97,7 +97,10 @@ export function simulatorGestures(
       dx: (wheel?.dx ?? 0) + event.deltaX * (page ? 1 : unit / rect.width),
       dy: (wheel?.dy ?? 0) + event.deltaY * (page ? 1 : unit / rect.height),
     }
-    if (!sendingSwipe && frame === undefined) frame = requestAnimationFrame(flushWheel)
+    if (sendingSwipe || frame !== undefined) return
+    // Send the first wheel delta immediately. Combine any more that arrive before paint.
+    if (live) flushWheel()
+    frame = requestAnimationFrame(flushWheel)
   }, { passive: false, signal })
 
   element.addEventListener("pointerdown", event => {
@@ -110,16 +113,19 @@ export function simulatorGestures(
   }, { signal })
   element.addEventListener("pointermove", event => {
     if (!live || drag?.id !== event.pointerId) return
+    if (!drag.moving && Math.hypot(event.clientX - drag.start.clientX, event.clientY - drag.start.clientY) < 3) return
+    drag.moving = true
     drag.point = point(event)
     void send({ kind: "touch", phase: "move", ...drag.point })
   }, { signal })
   element.addEventListener("pointerup", event => {
     if (drag?.id !== event.pointerId) return
-    const { point: origin, start } = drag
+    const { point: origin, start, moving } = drag
     drag = undefined
-    const end = point(event)
+    const distance = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY)
+    const end = !moving && distance < 3 ? origin : point(event)
     if (live) void send({ kind: "touch", phase: "end", ...end })
-    else if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) {
+    else if (distance > 10) {
       void send({ kind: "swipe", ...origin, endX: end.x, endY: end.y, durationMs: event.timeStamp - start.timeStamp })
     } else void send({ kind: "tap", ...end })
   }, { signal })

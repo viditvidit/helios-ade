@@ -36,7 +36,6 @@ export class Push {
 
   attach(socket: WebSocketPeer) {
     const peer: Peer = { socket, authed: false }
-    let closeInput: (() => void) | undefined
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
       const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown; ticketId?: unknown }
@@ -48,8 +47,10 @@ export class Push {
         return
       }
       if (!peer.subscription && message.type === "subscribe" && message.channel === "simulator" && typeof message.ticketId === "string") {
-        closeInput = this.options.simulatorInput(socket, message.ticketId)
-        if (!closeInput) socket.close()
+        const closeInput = this.options.simulatorInput(socket, message.ticketId)
+        if (!closeInput) return socket.close()
+        const detach = socket.onClose
+        socket.onClose = () => { detach(); closeInput() }
         return
       }
       if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
@@ -63,7 +64,6 @@ export class Push {
     }
     socket.onClose = () => {
       clearTimeout(deadline)
-      closeInput?.()
       this.peers.delete(peer)
       if (!this.peers.size) { clearInterval(this.heartbeat); this.heartbeat = undefined }
     }

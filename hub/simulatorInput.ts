@@ -60,6 +60,8 @@ export function connectSimulatorInput(endpoint: DeviceHubEndpoint, ticket: Strea
   const error = (message: string) => peer.send(JSON.stringify({ type: "error", message }))
   let screen: ScreenConfig | undefined
   let admitted = false
+  let drain: NodeJS.Timeout | undefined
+  let nextCheck = 0
   ticket.input = peer
   peer.onMessage = text => {
     if ((!android && !screen) || socket.readyState !== WebSocket.OPEN || Date.now() >= ticket.expiresAt) return peer.close()
@@ -76,6 +78,12 @@ export function connectSimulatorInput(endpoint: DeviceHubEndpoint, ticket: Strea
       return
     }
     void sendInput(socket, action, screen).catch(reason => error(reason.message))
+    // A live video connection does not imply responsive input. Probe after interaction, never on an idle device.
+    if (!drain && Date.now() >= nextCheck && (action.kind !== "touch" || action.phase === "end")) {
+      socket.send(Uint8Array.of(17))
+      drain = setTimeout(() => peer.close(), 2000)
+      nextCheck = Date.now() + 1000
+    }
   }
   if (android) socket.onopen = () => {
     clearTimeout(timeout)
@@ -88,6 +96,12 @@ export function connectSimulatorInput(endpoint: DeviceHubEndpoint, ticket: Strea
       return
     }
     const bytes = Buffer.from(event.data)
+    if (bytes[0] === 145) {
+      clearTimeout(drain)
+      drain = undefined
+      if (bytes[1] !== 1) peer.close()
+      return
+    }
     if (bytes[0] === 131) admitted = true
     if (!admitted || bytes[0] !== 130) return
     try {
@@ -102,25 +116,42 @@ export function connectSimulatorInput(endpoint: DeviceHubEndpoint, ticket: Strea
   return () => {
     clearTimeout(timeout)
     clearTimeout(expiry)
+    clearTimeout(drain)
     ticket.input = undefined
     socket.close()
   }
 }
 
+function waitForPacket(socket: WebSocket, tag: number) {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Simulator input timed out.")), 10_000)
+    socket.onmessage = event => {
+      const packet = new Uint8Array(event.data)
+      if (packet[0] !== tag) return
+      clearTimeout(timer)
+      resolve(packet)
+    }
+    socket.onerror = socket.onclose = () => { clearTimeout(timer); reject(new Error("Simulator input unavailable. Reconnect the preview.")) }
+  })
+}
+
 // One-off agent actions can run without an open workbench.
-export async function iosInput(endpoint: DeviceHubEndpoint, id: string, action: SimulatorInputAction) {
+export async function iosInput(endpoint: DeviceHubEndpoint, id: string, action: SimulatorInputAction, check?: () => void) {
   const socket = openInput(endpoint, id)
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Simulator input timed out.")), 10_000)
-      socket.onmessage = event => {
-        if (new Uint8Array(event.data)[0] === 131) { clearTimeout(timer); resolve() }
-      }
-      socket.onerror = socket.onclose = () => { clearTimeout(timer); reject(new Error("Simulator input unavailable. Reconnect the preview.")) }
-    })
-    await sendInput(socket, action)
-    await pause(40)
+    await waitForPacket(socket, 131)
+    check?.()
+    await sendInput(socket, action, undefined, check)
     if (socket.readyState !== WebSocket.OPEN) throw new Error("Simulator input disconnected.")
+    if (action.kind === "button" || action.kind === "rotate") {
+      // Hardware actions are outside the helper's ordered input queue.
+      await pause(40)
+      if (socket.readyState !== WebSocket.OPEN) throw new Error("Simulator input disconnected.")
+    } else {
+      // Closing a socket discards queued touches and keys. Ask for a drain (17) and await its result (145).
+      socket.send(Uint8Array.of(17))
+      if ((await waitForPacket(socket, 145))[1] !== 1) throw new Error("Simulator input was not accepted.")
+    }
   } finally {
     socket.close()
   }
@@ -134,7 +165,7 @@ function validTouch(action: Extract<SimulatorGesture, { kind: "touch" }>) {
   return validPoint(action) && ["begin", "move", "end"].includes(action.phase)
 }
 
-async function sendInput(socket: WebSocket, action: SimulatorInputAction | SimulatorGesture, screen?: ScreenConfig) {
+async function sendInput(socket: WebSocket, action: SimulatorInputAction | SimulatorGesture, screen?: ScreenConfig, check?: () => void) {
   const send = (code: number, event: object) => socket.send(Buffer.concat([Buffer.from([code]), Buffer.from(JSON.stringify(event))]))
   if (action.kind === "touch") {
     const { phase, x, y } = action
@@ -157,6 +188,7 @@ async function sendInput(socket: WebSocket, action: SimulatorInputAction | Simul
       const steps = Math.ceil(duration / 16)
       for (let step = 1; step <= steps; step++) {
         await pause(duration / steps)
+        check?.()
         send(3, { type: "move", x: x + (endX - x) * step / steps, y: y + (endY - y) * step / steps })
       }
     } else await pause(40)
@@ -174,6 +206,7 @@ async function sendInput(socket: WebSocket, action: SimulatorInputAction | Simul
   } else if (action.kind === "key" || action.kind === "type") {
     const events = action.kind === "key" ? [{ usage: { Enter: 40, Escape: 41, Backspace: 42, Tab: 43, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82 }[action.key], shift: false }] : Array.from(action.text, characterKey)
     for (const { usage, shift } of events) {
+      check?.()
       if (!Number.isInteger(usage)) throw new Error("Unsupported simulator key.")
       if (shift) send(6, { type: "down", usage: 225 })
       send(6, { type: "down", usage })

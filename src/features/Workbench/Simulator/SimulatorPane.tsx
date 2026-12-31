@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react"
 import type { KeyboardEvent } from "react"
 import {
   Alert02Icon,
-  StopIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -88,7 +87,7 @@ export function SimulatorPane({
   }
 
   const agentDriving = Boolean(bindingForDevice?.agentDriving)
-  const agentControlAllowed = Boolean(bindingForDevice?.agentControlAllowed)
+  const agentControlAllowed = sim.effectiveBinding?.agentControlAllowed ?? true
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (inputDisabled || event.key === "Tab" || event.metaKey || event.ctrlKey || event.altKey) return
     if (KEY_MAP.has(event.key as SpecialKey)) {
@@ -116,7 +115,9 @@ export function SimulatorPane({
         selection={selection}
         hosts={sim.hosts}
         agentControlAllowed={agentControlAllowed}
-        updatingAgentControl={sim.updatingAgentControl}
+        agentDriving={agentDriving}
+        updatingAgentControl={sim.updatingAgentControl || sim.takingControl}
+        onTakeControl={() => void sim.takeControl()}
         shuttingDown={sim.shuttingDown}
         controlsDisabled={controlsDisabled}
         inputDisabled={inputDisabled}
@@ -131,44 +132,6 @@ export function SimulatorPane({
       />
 
       <div className="flex max-h-[45%] flex-col gap-1.5 overflow-y-auto px-2 pt-2 empty:hidden [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring">
-        {agentDriving ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border/30 bg-(--running-background) px-3 py-1.5 text-xs text-(--running)"
-          >
-            <span className="flex min-w-0 items-center gap-2 font-medium">
-              <span className="size-2 shrink-0 rounded-full bg-current animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-              <span className="truncate">
-                Agent is driving
-                {lastAction?.label ? ` · ${lastAction.label}` : ""}
-              </span>
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={sim.takingControl}
-              onClick={() => void sim.takeControl()}
-            >
-              {sim.takingControl ? <Spinner className="size-3" /> : <Icon icon={StopIcon} size={12} />}
-              Take control
-            </Button>
-          </div>
-        ) : sim.userTookControl && !agentControlAllowed ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border/30 bg-(--settings-surface) px-3 py-1.5 text-[12px] text-muted-foreground">
-            <span>You took control of this simulator.</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={sim.updatingAgentControl}
-              onClick={() => void sim.setAgentControl(true)}
-            >
-              Let agent continue
-            </Button>
-          </div>
-        ) : null}
-
         {inputBlocked && (
           <Alert variant="warning" className="items-center py-2">
             <Icon icon={Alert02Icon} size={15} />

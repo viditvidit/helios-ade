@@ -134,7 +134,6 @@ export class SimulatorManager {
     if (existing) {
       if (existing.computerId !== device.computerId || existing.deviceId !== device.deviceId || existing.platform !== device.platform) {
         existing.epoch++
-        existing.agentControlAllowed = false
         existing.agentDriving = false
         existing.activeRunId = undefined
         existing.deviceName = undefined
@@ -153,7 +152,7 @@ export class SimulatorManager {
       platform: device.platform,
       deviceId: device.deviceId,
       deviceName: device.deviceName,
-      agentControlAllowed: false,
+      agentControlAllowed: true,
       agentDriving: false,
       epoch: 1,
     }
@@ -190,6 +189,13 @@ export class SimulatorManager {
     return this.binding(threadId)!
   }
 
+  private forgetDevice(binding: ChatBindingRecord) {
+    // Powering off invalidates the current target without changing the chat's opt-out.
+    if (!binding.agentControlAllowed) return
+    this.bindings.delete(binding.threadId)
+    this.notify()
+  }
+
   /** Releases any agent driving claim when a run finishes, stops, or fails. Leaves the simulator booted. */
   releaseRun(runId: string) {
     let changed = false
@@ -212,7 +218,7 @@ export class SimulatorManager {
     this.enabled = enabled
     if (!enabled) {
       for (const binding of this.bindings.values()) {
-        if (binding.computerId === "local") this.takeControl(binding.threadId)
+        if (binding.computerId === "local") this.forgetDevice(binding)
       }
       await this.stopDeviceHub()
     }
@@ -435,7 +441,7 @@ export class SimulatorManager {
     const id = validateDeviceId(deviceId)
     this.tickets.revokeForDevice(computerId, id)
     for (const binding of this.bindings.values()) {
-      if (binding.computerId === computerId && binding.deviceId === id) this.takeControl(binding.threadId)
+      if (binding.computerId === computerId && binding.deviceId === id) this.forgetDevice(binding)
     }
     if (computerId !== "local") {
       if (!this.devices) throw new Error("Remote devices are unavailable.")
@@ -581,6 +587,7 @@ export class SimulatorManager {
     deviceId: string,
     platform: SimulatorPlatform,
     action: SimulatorInputAction,
+    check?: () => void,
   ): Promise<void> {
     const id = validateDeviceId(deviceId)
     if (computerId !== "local") {
@@ -600,7 +607,7 @@ export class SimulatorManager {
       }
       const endpoint = await this.startDeviceHub()
       if (!endpoint) throw new Error("Simulators are turned off in Settings → Devices.")
-      return iosInput(endpoint, id, action)
+      return iosInput(endpoint, id, action, check)
     }
 
     // Android input via adb shell input (works out of the box even without expo-device-hub)
@@ -652,7 +659,7 @@ export class SimulatorManager {
     return caller.runtimeHostId ?? caller.hostId ?? "local"
   }
 
-  private assertAgentControl(caller: StoredRun, requestedComputerId?: string): ChatBindingRecord {
+  private agentBinding(caller: StoredRun, requestedComputerId?: string) {
     if (!projectWritesAllowed(caller)) {
       throw new Error("Plan and read-only modes cannot control simulators. Only helios_device_list and helios_device_screenshot are allowed.")
     }
@@ -662,10 +669,16 @@ export class SimulatorManager {
       throw new Error(`This turn runs on "${callerHost}", but the simulator is on "${targetHost}". Cross-computer simulator driving is not supported yet; run the turn on "${targetHost}" or pick a simulator on "${callerHost}".`)
     }
     const binding = this.bindings.get(caller.threadId)
-    if (!binding || !binding.agentControlAllowed) {
+    if (binding && !binding.agentControlAllowed) {
       throw new Error("Agent control is off for this chat. Ask the user to enable \"Allow agent control\" in the Simulator tab before driving the device.")
     }
-    if (binding.computerId !== callerHost) throw new Error("Select a simulator on the computer running this turn.")
+    if (binding && binding.computerId !== callerHost) throw new Error("Select a simulator on the computer running this turn.")
+    return binding
+  }
+
+  private assertAgentControl(caller: StoredRun, requestedComputerId?: string) {
+    const binding = this.agentBinding(caller, requestedComputerId)
+    if (!binding) throw new Error("Open a simulator with helios_device_open first. Allow agent control is on by default.")
     return binding
   }
 
@@ -680,22 +693,23 @@ export class SimulatorManager {
   }
 
   async agentOpen(caller: StoredRun, args: Record<string, unknown> = {}) {
-    if (!projectWritesAllowed(caller)) {
-      throw new Error("Plan and read-only modes cannot open or boot simulators.")
-    }
     const deviceId = validateDeviceId(args.deviceId)
     const callerHost = this.callerComputer(caller)
     const computerId = typeof args.computerId === "string" ? args.computerId : callerHost
-    const existing = this.assertAgentControl(caller, computerId)
-    const epoch = existing.epoch
+    const existing = this.agentBinding(caller, computerId)
+    const epoch = existing?.epoch
     const check = () => {
-      if (caller.state !== "running" || caller.stopRequested || existing.epoch !== epoch || !existing.agentControlAllowed || existing.activeRunId !== caller.id ||
-          this.bindings.get(caller.threadId) !== existing) throw new Error("Simulator control ended while opening the device.")
+      if (caller.state !== "running" || caller.stopRequested || this.bindings.get(caller.threadId) !== existing ||
+          (existing && (existing.epoch !== epoch || !existing.agentControlAllowed || existing.activeRunId !== caller.id))) {
+        throw new Error("Simulator control ended while opening the device.")
+      }
+      if (computerId === "local" && !this.enabled) throw new Error("Simulators are turned off in Settings → Devices.")
     }
-    existing.activeRunId = caller.id
-    const hosts = await this.list(computerId)
+    if (existing) existing.activeRunId = caller.id
+    const host = (await this.list(computerId)).find(item => item.computerId === computerId)
     check()
-    const device = hosts.flatMap(host => host.devices).find(item => item.id === deviceId)
+    if (!host?.online || !host.enabled) throw new Error("Simulator host is offline or disabled.")
+    const device = host.devices.find(item => item.id === deviceId)
     if (!device) throw new Error(`Simulator "${deviceId}" was not found on "${computerId}". Call helios_device_list first.`)
     const booted = device.state === "booted" ? device : await this.boot(computerId, device.id, device.platform)
     check()
@@ -705,7 +719,6 @@ export class SimulatorManager {
       deviceId: booted.id,
       deviceName: booted.name,
     })
-    binding.agentControlAllowed = true
     binding.agentDriving = true
     binding.activeRunId = caller.id
     binding.openedByAgentAt = Date.now()
@@ -801,11 +814,12 @@ export class SimulatorManager {
 
     const checkNotRevoked = () => {
       const current = this.bindings.get(caller.threadId)
-      if (!current || !current.agentControlAllowed || current.epoch !== epoch) {
+      if (current !== binding || !current.agentControlAllowed || current.epoch !== epoch || current.activeRunId !== caller.id || caller.stopRequested || caller.state !== "running") {
         throw new Error("The user took control of the simulator.")
       }
     }
 
+    const send = (input: SimulatorInputAction) => this.sendInput(targetComputer, deviceId, platform, input, checkNotRevoked)
     binding.agentDriving = true
     binding.activeRunId = caller.id
     this.notify()
@@ -830,13 +844,13 @@ export class SimulatorManager {
     } else if (action === "tap") {
       markerX = clamp01(args.x, "x")
       markerY = clamp01(args.y, "y")
-      await this.sendInput(targetComputer, deviceId, platform, { kind: "tap", x: markerX, y: markerY })
+      await send({ kind: "tap", x: markerX, y: markerY })
     } else if (action === "swipe") {
       markerX = clamp01(args.x, "x")
       markerY = clamp01(args.y, "y")
       markerEndX = clamp01(args.endX, "endX")
       markerEndY = clamp01(args.endY, "endY")
-      await this.sendInput(targetComputer, deviceId, platform, {
+      await send({
         kind: "swipe",
         x: markerX,
         y: markerY,
@@ -847,24 +861,24 @@ export class SimulatorManager {
     } else if (action === "type") {
       if (typeof args.text !== "string") throw new Error("Provide text to type.")
       markerLabel = args.text.slice(0, 40)
-      await this.sendInput(targetComputer, deviceId, platform, { kind: "type", text: args.text })
+      await send({ kind: "type", text: args.text })
     } else if (action === "key") {
       const key = String(args.key ?? "") as Extract<SimulatorInputAction, { kind: "key" }>["key"]
       if (!["Backspace", "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) {
         throw new Error("Unsupported key name.")
       }
       markerLabel = key
-      await this.sendInput(targetComputer, deviceId, platform, { kind: "key", key })
+      await send({ kind: "key", key })
     } else if (action === "button") {
       const button = String(args.button ?? "") as Extract<SimulatorInputAction, { kind: "button" }>["button"]
       if (!["home", "back", "recents", "lock", "shake"].includes(button)) throw new Error("Unsupported hardware button.")
       markerLabel = button
-      await this.sendInput(targetComputer, deviceId, platform, { kind: "button", button })
+      await send({ kind: "button", button })
     } else if (action === "rotate") {
       const orientation = String(args.orientation ?? "portrait") as Extract<SimulatorInputAction, { kind: "rotate" }>["orientation"]
       if (!["portrait", "landscape-left", "landscape-right"].includes(orientation)) throw new Error("Unsupported orientation.")
       markerLabel = orientation
-      await this.sendInput(targetComputer, deviceId, platform, { kind: "rotate", orientation })
+      await send({ kind: "rotate", orientation })
     } else {
       throw new Error(`Unsupported simulator action "${action}".`)
     }
