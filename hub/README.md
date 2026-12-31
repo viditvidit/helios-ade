@@ -39,24 +39,25 @@ Runtime updates use authenticated WebSockets from the desktop to the hub and fro
 
 ## Background mode
 
-With `HELIOS_HUB_SUPERVISOR=launchd`, the hub loads the PATH of an interactive login shell, so folders that installers add in `~/.zshrc` are found too, and keeps running when stdin closes. Leave the token out of the plist. Unless `HELIOS_HUB_TOKEN` is set, the hub reuses its saved token or generates one. After binding to loopback, both launchd and desktop-managed hubs publish the token, port, PID, release and start time in the data directory’s private `connection.json`. Use its bearer token with `GET /hub/health` to verify the running process and check run counts and update blockers.
+With `HELIOS_HUB_SUPERVISOR=launchd`, the hub loads the PATH of an interactive login shell, so folders that installers add in `~/.zshrc` are found too, and keeps running when stdin closes. It saves that PATH in `login-path.json`, starts with the saved one next time, and reads the shell again alongside. Leave the token out of the plist. Unless `HELIOS_HUB_TOKEN` is set, the hub reuses its saved token or generates one. After binding to loopback, both launchd and desktop-managed hubs publish the token, port, PID, release and start time in the data directory’s private `connection.json`. Use its bearer token with `GET /hub/health` to verify the running process and check run counts and update blockers.
 
-Every hub takes `hub.lock` before opening storage. SIGTERM shuts down cleanly and releases the lock. A new process can reclaim a lock whose owner is gone, including when another program has its pid after a reboot. Paired devices skip this lock; their service manager and database already prevent a second runtime. [keepAwake.ts](keepAwake.ts) prevents idle sleep while local runs or worktree setup are working, unless the desktop’s keep-awake setting is off. Running chat moves and worktree setup block a stop or restart. Under launchd, an occupied port or blocked workspace upgrade writes `startup-error.json` and exits successfully to prevent a restart loop. Resolve the reported issue and start the hub again. A successful listen clears the error. Launchd directs output to `logs/hub.log`.
+Every hub takes `hub.lock` before opening storage. SIGTERM shuts down cleanly and releases the lock. A new process can reclaim a lock whose owner is gone, including when another program has its pid after a reboot. Paired devices skip this lock; their service manager and database already prevent a second runtime. [keepAwake.ts](keepAwake.ts) prevents idle sleep while local runs or worktree setup are working, unless the desktop’s keep-awake setting is off. Running chat moves and worktree setup block a stop or restart. Under launchd, an occupied port or blocked workspace upgrade writes `startup-error.json` and exits successfully to prevent a restart loop. Resolve the reported issue and start the hub again. A successful listen clears the error. Launchd directs output to `logs/hub.log`, which moves to `hub.log.1` past 5 MB.
+
+With no desktop connected, the hub does little on its own. Device health checks pause, preview ports are scanned only while a run is active, and both resume when a desktop connects. The queue scheduler runs every half second only while something is queued or delegated, and otherwise every ten seconds or when a change wakes it. Codex app-servers unused for ten minutes close ([codexIdle.ts](codexIdle.ts)) unless they still have a command or a user’s MCP server running, and start again on the next use.
 
 ## Command line
 
-On macOS, install the background hub from a staged release, then link the command into a directory on your PATH. From the stage root, run
+The packaged macOS app installs the background hub and links `helios` in `~/.local/bin`. To install from a staged release instead, run from the stage root
 
 ```sh
-./helios-node service/hub/cli.js hub ensure --source service --node ./helios-node --run-at-load true
-./helios cli install --dir "$HOME/.local/bin"
+"./helios background service" service/hub/cli.js hub ensure --source service --node "./helios background service" --run-at-load true
 helios hub status --json
 ```
 
-The link follows the current release under `~/.helios/runtime/hub`. Run `helios open` to open the app. Chat links are unavailable.
+[hubCommand.ts](hubCommand.ts) owns the link, which follows the current release under `~/.helios/runtime/hub`. Installing by default never replaces another `helios`. `helios cli install [--dir <folder>]` links it elsewhere and can take over a link, but not a file. Run `helios open` to open the app. Chat links are unavailable.
 
 - `helios hub start`, `stop`, and `restart` control the per-user launch agent. `start` and `restart` wait up to 15 seconds for the new hub to answer `/hub/health`.
-- `helios hub install --source … --node … [--run-at-load true|false]` copies the release and rewrites the plist without stopping a running hub; launchd reads the new plist at the next login or restart. Because `KeepAlive.SuccessfulExit` implies `RunAtLoad`, the plist lives in `~/Library/LaunchAgents` only when Start at login is on; otherwise it sits beside the runtime in `~/.helios/runtime/hub` and is bootstrapped on demand. To update, run `helios hub restart --source service --node ./helios-node` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
+- `helios hub install --source … --node … [--run-at-load true|false]` copies the release and rewrites the plist without stopping a running hub; launchd reads the new plist at the next login or restart. Because `KeepAlive.SuccessfulExit` implies `RunAtLoad`, the plist lives in `~/Library/LaunchAgents` only when Start at login is on; otherwise it sits beside the runtime in `~/.helios/runtime/hub` and is bootstrapped on demand. To update, run `helios hub restart --source service --node "./helios background service"` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
 - `helios hub logs -f` follows the log. JSON mode returns a snapshot of the last 100 lines.
 - `helios hub uninstall` removes the launch agent and keeps the runtime and data.
 
@@ -70,7 +71,7 @@ The link follows the current release under `~/.helios/runtime/hub`. Run `helios 
 
 A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
 
-All commands accept `--json`. The desktop uses `hub ensure --source service --node ./helios-node --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
+All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
 ## Storage
 
