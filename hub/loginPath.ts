@@ -9,7 +9,8 @@ let refreshed: Promise<string[] | undefined> | undefined
 
 const launchd = process.env.HELIOS_HUB_SUPERVISOR === "launchd"
 const directoryFlag = process.argv.indexOf("--data-dir")
-const saved = launchd && directoryFlag >= 0 ? join(process.argv[directoryFlag + 1], "login-path.json") : undefined
+const directory = directoryFlag >= 0 ? process.argv[directoryFlag + 1] : undefined
+const saved = launchd && directory ? join(directory, "login-path.json") : undefined
 
 async function shellPath(flags: string, timeout: number) {
   const shell = process.env.SHELL || "/bin/sh"

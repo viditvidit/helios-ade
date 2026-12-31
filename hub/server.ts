@@ -152,8 +152,8 @@ const setup = new WorktreeSetup(store, runtime, deviceTerminals)
 const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews,
-  // With no desktop open, only a running agent could reach a newly started server.
-  wanted: () => push.watching || runtime.recordedRuns().some(run => activeRun(run.state)) })
+  // With no desktop open, only a running agent could reach a newly started server. An uncertain run may wait days for the user.
+  wanted: () => push.watching || runtime.recordedRuns().some(run => run.state === "starting" || run.state === "running") })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
 const replyMedia = new ReplyMediaFiles(store, runtime, devices)
