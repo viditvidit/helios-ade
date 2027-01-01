@@ -92,6 +92,8 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 
 ## UI rules
 
+- Local Web is an explicit standalone hub mode. Bind to loopback, check the actual host and origin, and keep browser credentials separate from hub, device and agent access. Redeem a one-time launch code, restore the session within the tab, and close its runtime sockets on sign-out. Route browser file, Git and terminal actions through the hub on the original checkout. Open previews on separate origins.
+
 - On macOS, **Settings → Appearance → High refresh rate** defaults to on in standard builds. Apply changes live to the main and detached chat webviews. Leave previews and website popups on WebKit defaults.
 - On macOS, **Settings → General → Keep Mac awake while Helios is running** defaults to on. Hold one idle system sleep activity per app process until disabled or the app quits. The background hub follows the same setting and holds sleep off only while local runs or worktree setup are working, not while they wait for an answer. Allow display sleep and locking.
 

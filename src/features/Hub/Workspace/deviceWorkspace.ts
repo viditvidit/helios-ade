@@ -4,6 +4,7 @@ import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from '../client'
 
 export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string; projectId?: string }, hostId: string, identity: string): WorkspaceAccess {
+  const prefix = hostId === "local" ? "/web" : "/devices"
   const polls = new Map<string, { owner: number; stop: () => void }>()
   const attaching = new Map<string, number>()
   const folderKey = scope.projectFolder && terminalFolderKey(scope.projectFolder)
@@ -30,7 +31,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
         const emit = (text: string) => output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode(text)] })
         attaching.set(sessionId, owner)
         try {
-          const { ended } = await client.api<{ ended?: { gap: boolean; bytes: string | number[]; code: number | null } }>('/devices/terminal/attach', { ...args, ...scope, sessionId, output: undefined })
+          const { ended } = await client.api<{ ended?: { gap: boolean; bytes: string | number[]; code: number | null } }>(prefix + "/terminal/attach", { ...args, ...scope, sessionId, output: undefined })
           if (attaching.get(sessionId) !== owner) return undefined as T
           if (ended) {
             if (ended.gap) emit("\r\n[Earlier output unavailable]\r\n")
@@ -51,7 +52,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
           while (polls.get(sessionId)?.owner === owner) {
             const started = Date.now()
             try {
-              const result = await client.api<{ events: { sequence: number; type: string }[]; gap: boolean }>('/devices/terminal/read', { sessionId, owner, after, wait: 20_000 },
+              const result = await client.api<{ events: { sequence: number; type: string }[]; gap: boolean }>(prefix + "/terminal/read", { sessionId, owner, after, wait: 20_000 },
                 AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]))
               if (polls.get(sessionId)?.owner !== owner) return
               if (disconnected) emit('\r\n[Device reconnected]\r\n')
@@ -83,10 +84,10 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
       if (command === 'terminal_control') {
         const action = args.action as { kind: string }, poll = polls.get(sessionId)
         if (poll && poll.owner === args.owner && ['detach', 'close'].includes(action.kind)) { poll.stop(); polls.delete(sessionId) }
-        return client.api<T>('/devices/terminal/control', { ...args, sessionId, id: crypto.randomUUID() })
+        return client.api<T>(prefix + "/terminal/control", { ...args, sessionId, id: crypto.randomUUID() })
       }
-      if (command === 'terminal_status') return client.api<T>('/devices/terminal/status', { sessionId, owner: args.owner })
-      return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) }, command === 'project_save_file' ? null : undefined)
+      if (command === 'terminal_status') return client.api<T>(prefix + "/terminal/status", { sessionId, owner: args.owner })
+      return client.api<T>(prefix + "/workspace", { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) }, command === 'project_save_file' ? null : undefined)
     },
   }
 }

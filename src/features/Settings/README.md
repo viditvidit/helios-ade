@@ -1,5 +1,7 @@
 # Settings
 
+In [Local Web](../../../hub/README.md#local-web), **General → Sign out** revokes the tab’s session. Native browser and editor controls are available in the desktop app.
+
 Project-specific views live in [Projects](Projects), with shared settings rows and headings in [components](components).
 
 On the macOS desktop, **General → Keep Mac awake while Helios is running** defaults to on, including on battery. [The main window](../../shared/useMacPreference.ts) applies the saved preference to the local Mac even with detached chats open. The display can still sleep and lock. Turning it off or quitting releases the sleep prevention request.

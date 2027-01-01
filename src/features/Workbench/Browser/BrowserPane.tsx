@@ -43,6 +43,7 @@ const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
+  if (!isTauri()) return Promise.resolve(null)
   if (action.kind === "close") {
     devices.delete(tabId)
     pagePreferences.delete(tabId)
@@ -290,7 +291,50 @@ export function BrowserPane(props: BrowserProps) {
     }
     shown.current = { tabId, profile: props.profile }
   }
+  if (!isTauri()) return <WebPreview {...props} />
   return <BrowserView key={tabId} {...props} tabId={tabId} />
+}
+
+// Project pages run in a separate tab and never share the workspace origin.
+function WebPreview({ url, preview, root, profile, launcher, fullViewButton, composerButton, onUrl, resolvePreview }: BrowserProps) {
+  const [address, setAddress] = useState(preview?.url ?? url ?? "")
+  const [error, setError] = useState("")
+  const search = usePreference(state => state.preferences.browserSearch)
+  async function open(value = address) {
+    setError("")
+    let tab: Window | null = null
+    try {
+      const resolved = resolveBrowserAddress(value, search)
+      const route = root && previewLoopback(new URL(resolved)) ? { ...root, url: resolved } : undefined
+      tab = window.open("about:blank", "_blank")
+      if (!tab) throw new Error("Allow pop-ups for Helios to open a preview.")
+      tab.opener = null
+      let target = resolved
+      if (route && route.computerId !== "local") {
+        if (!resolvePreview) throw new Error("Reconnect the original computer to open this preview.")
+        target = await resolvePreview(route)
+      }
+      const destination = new URL(target)
+      if (!["http:", "https:"].includes(destination.protocol) || destination.origin === location.origin) {
+        throw new Error("Choose a web address outside this Helios hub.")
+      }
+      tab.location.replace(destination.href)
+      setAddress(resolved)
+      onUrl(resolved, route)
+    } catch (cause) {
+      tab?.close()
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+  return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-slot="browser-pane">
+    <div className="flex justify-end gap-1 p-2">{composerButton}{fullViewButton}</div>
+    <div className="mx-auto my-auto grid w-full max-w-xl gap-4 px-5 pb-12">
+      <BrowserAddress address={address} setAddress={setAddress} navigate={open} navigation={{ loading: null, canGoBack: null, canGoForward: null }} ready profile={profile} />
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {address.trim() && <Button variant="outline" onClick={() => void open()}>Open in a new tab</Button>}
+      {launcher}
+    </div>
+  </div>
 }
 
 function BrowserView({ visible, openSettings, attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {

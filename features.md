@@ -12,6 +12,14 @@ On macOS, **Settings → General → Keep Mac awake while Helios is running** is
 2. In **Settings → Agents**, select the computer and check the accounts Helios detected. Use **Add agent** to set up another identity, add a **Claude Code (API key)** account billed to your Anthropic API account, or connect an existing local Codex home. [Provider setup](docs/user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 3. Choose **Open project**, add folders from this computer or a connected SSH device (or choose **Clone repository** to clone a Git URL or `owner/repo` into a new local folder), and start a chat. If a provider has several accounts, select its badged account icon before choosing a model and mode. Open the workbench to inspect the resulting changes. [Project setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders) · [Modes and permissions](docs/user/agents-and-chats.md#choose-a-mode)
 
+## Local Web sessions
+
+You can also [run the local web workspace from source](hub/README.md#local-web). Open the one-time link on the same computer or enter its code on the connection page. It expires in two minutes. Helios opens the project matching the launch folder or offers to create one. Use **Browse** to select a different folder. Choose an agent in **Settings → Agents**, send a prompt and answer requests in the chat. Refresh the tab to reconnect while work continues.
+
+The browser can use files, Changes, Git and the terminal dock. Local shells require Python 3 and Bash. Close a terminal tab to end that shell. Open previews in a separate browser tab, including previews forwarded from a connected device. Native window controls, editor launching and embedded browser tools remain desktop features.
+
+**Settings → General → Sign out** ends the browser session. Closing the page leaves the hub, work and shells running. The session expires after 12 hours or when the hub stops. Request another launch code to reconnect. Drafts and layout belong to the browser address, so keep the same port to retain them.
+
 ## Chats, handoffs, and review
 
 Hover or focus the ring beside the model to see how much of the current session’s context is in use. The meter appears when the agent reports usage. A count alone means the agent did not report a limit. At 80% the ring turns amber. When the chat is idle and writable, choose **Compact** if available or **Start fresh session** to send a handoff acknowledgement request in a new session while keeping the conversation and draft. Nothing runs automatically.
