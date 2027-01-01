@@ -73,6 +73,12 @@ A chat argument is a chat ID, a unique ID prefix, or a unique part of its title.
 
 All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
+## Browser launcher
+
+[webLauncher.ts](webLauncher.ts) is the `helios` command of the [npm package](../npm/README.md). It is separate from the desktop's [cli.ts](cli.ts), whose command names it refuses. It starts `server.ts --web <built UI> --data-dir ~/.helios/hub-web` on a free loopback port, or the one given with `--port`, and waits for the listening line. It then checks that `/hub/health` reports `web: true`, trades the folder for a one-time code at `POST /web/launch`, and opens `/#code=…`. The hub's own token never reaches the browser or the terminal.
+
+The launcher owns the hub it starts. Ctrl+C, SIGTERM and SIGHUP send the hub one SIGTERM and wait for its normal shutdown. If the launcher dies, the closed IPC channel stops the hub. While the hub runs, the launcher keeps its address in the profile's private `connection.json`. A second `helios` checks that address against `hub.lock`, opens another browser session in the same hub and exits, leaving the first terminal in control.
+
 ## Storage
 
 Editing or retrying a sent message records a replacement turn under the same managed chat ID. A retry can reuse the original attachments, including a message sent with attachments alone. The visible transcript and shared context keep the prefix before the replaced message. The hub opens a fresh native session for that revision and retains earlier run receipts for recovery.

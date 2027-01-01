@@ -1,0 +1,14 @@
+{
+  "name": "@helios/cli",
+  "description": "Open a project in Helios, a workspace for coding agents, in your browser.",
+  "license": "MIT",
+  "homepage": "https://github.com/viditvidit/helios-ade#readme",
+  "bugs": "https://github.com/viditvidit/helios-ade/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/viditvidit/helios-ade.git", "directory": "npm" },
+  "type": "module",
+  "bin": { "helios": "helios.js" },
+  "files": ["helios.js", "runtime", "web"],
+  "engines": { "node": ">=24" },
+  "os": ["darwin", "linux"],
+  "publishConfig": { "access": "public" }
+}
