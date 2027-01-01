@@ -180,6 +180,7 @@ const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const simulators = new SimulatorManager(store, directory, hosts, devices)
 runtime.simulatorBindings = () => simulators.views()
+runtime.simulatorContext = (run, mode) => simulators.agentContext(run, mode)
 runtime.simulatorRunEnded = runId => simulators.releaseRun(runId)
 const push = new Push({
   token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined,
@@ -730,7 +731,9 @@ const server = createServer(async (request, response) => {
             break
           case "/simulator/stream/open": {
             const actualPort = (server.address() as { port: number } | null)?.port ?? Number(process.env.HELIOS_HUB_PORT ?? 1421)
-            result = await simulators.openStream(`http://127.0.0.1:${actualPort}`, String(input.computerId ?? "local"), input.deviceId, input.platform, typeof input.threadId === "string" ? input.threadId : undefined)
+            result = await simulators.openStream(`http://127.0.0.1:${actualPort}`, String(input.computerId ?? "local"), input.deviceId, input.platform,
+              typeof input.threadId === "string" ? input.threadId : undefined,
+              typeof input.deviceName === "string" ? input.deviceName : undefined)
             break
           }
           case "/simulator/stream/close":

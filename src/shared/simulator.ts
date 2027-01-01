@@ -131,7 +131,7 @@ export interface SimulatorClient {
   installTools(computerId?: string, tool?: "expo-device-hub" | "agent-device"): Promise<SimulatorHostCapabilities>
   boot(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<SimulatorDevice>
   shutdown(computerId: string, deviceId: string, platform: SimulatorPlatform): Promise<void>
-  openStream(computerId: string, deviceId: string, platform: SimulatorPlatform, threadId?: string): Promise<SimulatorStreamInfo>
+  openStream(computerId: string, deviceId: string, platform: SimulatorPlatform, threadId?: string, deviceName?: string): Promise<SimulatorStreamInfo>
   closeStream(ticketId: string): Promise<void>
   connectInput(ticketId: string, onReady: (screen?: SimulatorScreen) => void, onError: (message: string) => void, onClose: () => void): SimulatorInputConnection
   sendInput(computerId: string, deviceId: string, platform: SimulatorPlatform, action: SimulatorInputAction): Promise<void>

@@ -344,7 +344,7 @@ export class HubClient implements WorkspaceRunner {
     installTools: (computerId, tool) => this.api("/simulator/install", { computerId, tool }, AbortSignal.timeout(680_000)),
     boot: (computerId, deviceId, platform) => this.api("/simulator/boot", { computerId, deviceId, platform }, AbortSignal.timeout(160_000)),
     shutdown: async (computerId, deviceId, platform) => { await this.api("/simulator/shutdown", { computerId, deviceId, platform }, AbortSignal.timeout(30_000)) },
-    openStream: (computerId, deviceId, platform, threadId) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId }, AbortSignal.timeout(680_000)),
+    openStream: (computerId, deviceId, platform, threadId, deviceName) => this.api("/simulator/stream/open", { computerId, deviceId, platform, threadId, deviceName }, AbortSignal.timeout(680_000)),
     closeStream: async ticketId => { await this.api("/simulator/stream/close", { ticketId }, AbortSignal.timeout(15_000)) },
     connectInput: (ticketId, onReady, onError, onClose) => {
       const socket = this.openSocket()

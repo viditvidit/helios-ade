@@ -297,7 +297,7 @@ export function useSimulator({
       window.clearTimeout(retry)
       connecting = true
       try {
-        const opened = await client.openStream(computerId, deviceId, platform, threadId)
+        const opened = await client.openStream(computerId, deviceId, platform, threadId, selection.deviceName)
         if (cancelled) {
           void client.closeStream(opened.ticketId).catch(() => {})
           return

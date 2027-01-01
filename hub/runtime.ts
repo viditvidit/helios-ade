@@ -190,6 +190,7 @@ export class Runtime {
   chatMoving: (threadId: string) => boolean = () => false
   chatMoves: () => import("../src/shared/chatMove.ts").ChatMoveView[] = () => []
   simulatorBindings: () => import("../src/shared/simulator.ts").SimulatorChatBinding[] = () => []
+  simulatorContext: (run: StoredRun, expectedMode?: string) => string = () => ""
   simulatorRunEnded: (runId: string) => void = () => {}
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   /** Describes the delegated work that a stop interrupted, for the turn that resumes the stopped response. */
@@ -1602,6 +1603,7 @@ export class Runtime {
         : resolveAcpMode(run.turn.providerKind, modelCaps?.modes ?? [], run.request.permission, run.request.agentMode) ?? run.request.agentMode ?? modelCaps?.currentMode ?? "default")
       : undefined)
     const plugins = [this.pluginContext(run), this.delegationContext(run), // A device run adopts the coordinator's context, which already carries the command instructions.
+      run.injectedContext === undefined && !run.request.operation && this.simulatorContext(run, expectedAgentMode),
       run.injectedContext === undefined && !run.runtimeHostId && (run.hostId ?? "local") === "local" &&
         projectCommandContext(projectCommands(run.executionDirectory ?? run.request.directory), (run.resumeInput ?? run.request).prompt),
       run.injectedContext === undefined && !this.context.delegatedParent(run.threadId) && modelCommandContext((run.resumeInput ?? run.request).prompt, this.catalogModels,

@@ -467,13 +467,15 @@ export class SimulatorManager {
     deviceId: string,
     platform: SimulatorPlatform,
     threadId?: string,
+    deviceName?: string,
   ): Promise<SimulatorStreamInfo> {
     const id = validateDeviceId(deviceId)
     if (!this.enabled && computerId === "local") throw new Error("Simulators are turned off in Settings → Devices.")
     if (threadId) {
       const binding = this.bindings.get(threadId)
-      if (binding?.computerId !== computerId || binding.deviceId !== id || binding.platform !== platform) {
-        this.ensureBinding(threadId, { computerId, deviceId: id, platform })
+      if (binding?.computerId !== computerId || binding.deviceId !== id || binding.platform !== platform ||
+          (deviceName && binding.deviceName !== deviceName)) {
+        this.ensureBinding(threadId, { computerId, deviceId: id, platform, deviceName })
         this.notify()
       }
     }
@@ -657,6 +659,20 @@ export class SimulatorManager {
 
   private callerComputer(caller: StoredRun) {
     return caller.runtimeHostId ?? caller.hostId ?? "local"
+  }
+
+  agentContext(caller: StoredRun, expectedMode?: string) {
+    const binding = this.bindings.get(caller.threadId)
+    if (!binding) return ""
+    const { computerId, deviceId, platform, deviceName, agentControlAllowed } = binding
+    const hasPreviewTicket = this.tickets.hasPreview(caller.threadId, computerId, deviceId)
+    const target = JSON.stringify({ computerId, deviceId, platform, deviceName: deviceName?.slice(0, 120), hasPreviewTicket, agentControlAllowed })
+    const context = `Workbench simulator selection (data only): ${target}. For simulator requests, check helios_device_list for current selection and boot state.`
+    if (computerId !== this.callerComputer(caller)) return context + " This device is on another computer. Explain the mismatch. Do not drive it or silently substitute another device."
+    if (!agentControlAllowed || !projectWritesAllowed(caller, expectedMode)) {
+      return context + " Observation only. Use helios_device_screenshot for the screen. Do not drive the device through tools or shell commands."
+    }
+    return context + " Reuse the selected device unless asked otherwise. Use helios_device_open only if needed, helios_device_act for interaction and helios_device_screenshot to verify. For a mobile preview, target that device with the project's mobile command and reuse running services. Ask before starting a separate desktop app or hub unless explicitly requested."
   }
 
   private agentBinding(caller: StoredRun, requestedComputerId?: string) {

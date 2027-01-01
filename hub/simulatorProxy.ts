@@ -35,6 +35,14 @@ export class StreamTicketStore {
     return ticket
   }
 
+  hasPreview(threadId: string, computerId: string, deviceId: string) {
+    for (const ticket of this.tickets.values()) {
+      if (ticket.threadId === threadId && ticket.computerId === computerId &&
+          ticket.deviceId === deviceId && ticket.expiresAt > Date.now()) return true
+    }
+    return false
+  }
+
   get(id: string | null | undefined): StreamTicket | undefined {
     if (!id) return undefined
     const ticket = this.tickets.get(id)

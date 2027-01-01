@@ -155,7 +155,7 @@ export const deviceScreenshotTool = {
 
 export const deviceActTool = {
   name: "helios_device_act",
-  description: "Inspect or drive the open simulator in this chat: read an accessibility snapshot, tap (normalized 0..1 coordinates or accessibility label), swipe, type text, press keys or hardware buttons, rotate, launch an app, or open a URL. Open a device first with helios_device_open. Stop if the user takes control.",
+  description: "Inspect or drive the open simulator in this chat: read an accessibility snapshot, tap (normalized 0..1 coordinates or accessibility label), swipe, type text, press keys or hardware buttons, rotate, launch an app, or open a URL. Reuse the chat’s selected device. Check helios_device_list and use helios_device_open if needed. Stop if the user takes control.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["action"],
     properties: {
