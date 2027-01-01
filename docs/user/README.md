@@ -20,5 +20,5 @@ Follow this order to start with one agent, then use several agents and computers
 | Run two writers or integrate a completed task | [Delegate and review work](collaboration.md#run-independent-work) |
 | Inspect files, stage changes, or run a preview | [Project tools](../../features.md#project-tools) · [Preview tunnels](../../features.md#preview-tunnels-for-cross-device-testing) |
 | Inspect a page, check a phone layout or capture a screenshot | [Browser tools on macOS](browser-tools.md) |
-| Connect an outside assistant (Claude Desktop, Claude Code, Cursor, Codex) to Helios | [Helios MCP server](mcp-server.md) |
+| Connect an outside MCP client to Helios | [Helios MCP server](mcp-server.md) |
 | Find out what happened after a device stopped responding | [Recover a run](../operations/hub-and-recovery.md#recover-a-run) |

@@ -3,9 +3,10 @@
 import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { basename } from "node:path"
-import { accountDevice, modelRunsOn, type DeviceCatalog, type DeviceWorkspace } from "../src/shared/devices.ts"
+import { cursorAgentMode, resolveAcpMode } from "../src/shared/acpMode.ts"
+import { accountDevice, modelRunsOn, type Device, type DeviceCatalog, type DeviceWorkspace } from "../src/shared/devices.ts"
 import { projectVisible, type HubSnapshot, type ProjectFolder, type SavedProject, type SavedThread, type SavedTurn, type WorkspaceProject } from "../src/shared/hub.ts"
-import { resolveReasoningEffort, type ChatPermission, type Mode, type Model, type TurnFileChange } from "../src/shared/runner.ts"
+import { modelTurnSettings, type ChatPermission, type Mode, type Model, type TurnFileChange } from "../src/shared/runner.ts"
 import { activeRun, isAcpKind, runsByThread, turnPermission, type Catalog, type QueuedTurnSettings, type RunRequest, type RuntimeView, type RunView } from "../src/shared/runtime.ts"
 import { chatRuns, delegatedTasks, replyText, stateOf, type State } from "./cliChats.ts"
 import { readConnection } from "./hubConnection.ts"
@@ -35,6 +36,21 @@ type HubHealth = {
   uncertainRuns: number
 }
 
+type ResolvedModeSettings = {
+  mode: Mode
+  permission?: ChatPermission
+  agentMode?: string
+}
+
+type ResolvedChatTurn = ResolvedModeSettings & {
+  model: Model
+  computerId: string
+  projectFolder?: string
+  participantId?: string
+  reasoningEffort?: string
+  serviceTier?: "priority" | "default"
+}
+
 const HUB_UNREACHABLE = "The Helios hub is not answering. Start Helios or check it with: helios hub status"
 const MAX_MESSAGE_CHARS = 100_000
 const MAX_PROMPT_EXCERPT = 16_000
@@ -42,6 +58,7 @@ const MAX_TOOL_OUTPUT_CHARS = 2_000
 const MAX_READ_RESPONSE_CHARS = 100_000
 const MAX_TOTAL_PATCH_CHARS = 65_536
 const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.npmrc|\.pypirc|\.netrc|\.mcp\.json|\.git\/config|\.(?:ssh|cursor|claude|codex|agents|gemini|antigravity)(?:\/|$)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks))$/i
+const BYPASS_AGENT_MODE = /^(?:bypasspermissions|dontask|full|turbo|yolo)$/i
 
 class HubHttpError extends Error {
   readonly status: number
@@ -137,6 +154,14 @@ const canonicalLocalPath = (value: string) => {
   try { return realpathSync(normalized) } catch { return normalized }
 }
 
+function sameFolderPath(computerId: string, a?: string, b?: string): boolean {
+  if (!a || !b) return false
+  const normA = normalizePath(a)
+  const normB = normalizePath(b)
+  if (normA === normB) return true
+  return computerId === "local" && canonicalLocalPath(normA) === canonicalLocalPath(normB)
+}
+
 const projectName = (project: SavedProject) => project.name ?? basename(project.directory)
 
 function projectFoldersOf(project: SavedProject, workspaces: DeviceWorkspace[]): ProjectFolder[] {
@@ -154,13 +179,7 @@ function projectMatchesSelector(project: SavedProject, folders: ProjectFolder[],
   if (project.id === trimmed) return true
   if (projectName(project).toLowerCase() === trimmed.toLowerCase()) return true
   if (trimmed.startsWith("/")) {
-    const target = normalizePath(trimmed)
-    const canonicalTarget = canonicalLocalPath(trimmed)
-    return folders.some(folder => {
-      const candidate = normalizePath(folder.directory)
-      if (candidate === target) return true
-      return folder.hostId === "local" && canonicalLocalPath(candidate) === canonicalTarget
-    })
+    return folders.some(folder => sameFolderPath(folder.hostId, folder.directory, trimmed))
   }
   return false
 }
@@ -215,79 +234,296 @@ function checkoutOf(project: SavedProject, view: RuntimeView, chatId: string) {
   return { computerId: project.hostId, directory: project.directory, branch: undefined }
 }
 
-function safePermission(model: Model | undefined, saved?: ChatPermission): ChatPermission {
-  // Never inherit or escalate to `auto` or `full`; approvals stay in Helios.
-  const clamped: ChatPermission = saved === "workspace-auto" ? "workspace-auto" : "ask"
-  return turnPermission(model, clamped)
+function assertComputerAvailable(
+  computerId: string,
+  devices: Device[],
+  allowedComputers: Set<string>,
+  pinnedComputerId?: string,
+) {
+  if (pinnedComputerId && computerId !== pinnedComputerId) {
+    throw new Error(`This chat is pinned to computer "${pinnedComputerId}" and cannot run on "${computerId}".`)
+  }
+  if (!allowedComputers.has(computerId)) {
+    throw new Error(`Computer "${computerId}" does not have a registered folder in this project.`)
+  }
+  if (computerId !== "local") {
+    const device = devices.find(item => item.hostId === computerId)
+    if (!device || device.status !== "connected") {
+      throw new Error(`Computer "${computerId}" is unavailable. Reconnect it in Helios Settings → Devices.`)
+    }
+  }
 }
 
 function resolveModelForProject(
   catalog: Catalog,
+  devices: Device[],
   project: SavedProject,
   folders: ProjectFolder[],
-  options: { requestedModelId?: string; chatModelId?: string; lastModelId?: string; pinnedComputerId?: string },
+  options: {
+    requestedModelId?: string
+    recordedModelId?: string
+    recordedComputerId?: string
+    pinnedComputerId?: string
+  },
 ): { model: Model; computerId: string } {
   const allowedComputers = new Set(folders.map(folder => folder.hostId))
-  if (options.pinnedComputerId && !allowedComputers.has(options.pinnedComputerId)) {
-    allowedComputers.add(options.pinnedComputerId)
-  }
-  const eligible = (model: Model) => {
-    const computerId = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
-    if (options.pinnedComputerId && computerId !== options.pinnedComputerId) return false
-    return allowedComputers.has(computerId)
-  }
-  const find = (id?: string) => {
-    if (!id) return undefined
-    const model = catalog.models.find(item => item.id === id)
-    if (!model) return undefined
-    const computerId = accountDevice(model.id.split("/")[0])?.hostId ?? "local"
-    return eligible(model) ? { model, computerId } : undefined
+  if (options.pinnedComputerId) allowedComputers.add(options.pinnedComputerId)
+
+  const requireExactModel = (modelId: string, label: string, expectedComputerId?: string) => {
+    const computerId = accountDevice(modelId.split("/")[0])?.hostId ?? "local"
+    if (expectedComputerId && computerId !== expectedComputerId) {
+      throw new Error(`${label} "${modelId}" runs on "${computerId}", not the recorded computer "${expectedComputerId}".`)
+    }
+    assertComputerAvailable(computerId, devices, allowedComputers, options.pinnedComputerId)
+    const model = catalog.models.find(item => item.id === modelId)
+    if (!model) {
+      throw new Error(`${label} "${modelId}" is unavailable in Helios. Select an available model or reconnect its account in Helios Settings → Agents.`)
+    }
+    return { model, computerId }
   }
 
   if (options.requestedModelId) {
-    const match = find(options.requestedModelId)
-    if (match) return match
-    const exists = catalog.models.some(item => item.id === options.requestedModelId)
-    if (!exists) throw new Error(`Model "${options.requestedModelId}" is not available in Helios.`)
-    throw new Error(options.pinnedComputerId
-      ? `Model "${options.requestedModelId}" does not run on this chat's pinned computer (${options.pinnedComputerId}).`
-      : `Model "${options.requestedModelId}" does not run on any computer registered for this project.`)
+    return requireExactModel(options.requestedModelId, "Model")
   }
 
-  const fromHistory = find(options.lastModelId) ?? find(options.chatModelId)
-  if (fromHistory) return fromHistory
+  if (options.recordedModelId) {
+    return requireExactModel(options.recordedModelId, "This chat's recorded model", options.recordedComputerId)
+  }
 
+  const fixedComputer = options.pinnedComputerId ?? options.recordedComputerId
   const defaults = project.agentDefaults ?? {}
-  const preferredComputers = options.pinnedComputerId
-    ? [options.pinnedComputerId]
-    : ["local", ...[...allowedComputers].filter(id => id !== "local")]
-  for (const computerId of preferredComputers) {
-    const defaultModel = find(defaults[computerId])
-    if (defaultModel && modelRunsOn(defaultModel.model.id, computerId)) return defaultModel
+  if (fixedComputer) {
+    assertComputerAvailable(fixedComputer, devices, allowedComputers, options.pinnedComputerId)
+    if (defaults[fixedComputer]) {
+      return requireExactModel(defaults[fixedComputer], "This project's default model", fixedComputer)
+    }
+    const model = catalog.models.find(item => modelRunsOn(item.id, fixedComputer))
+    if (!model) {
+      throw new Error(`No authenticated agent model is available on computer "${fixedComputer}". Connect an agent in Helios Settings → Agents.`)
+    }
+    return { model, computerId: fixedComputer }
   }
 
-  for (const computerId of preferredComputers) {
-    const fallback = catalog.models.find(model => modelRunsOn(model.id, computerId) && eligible(model))
-    if (fallback) return { model: fallback, computerId }
+  const candidateComputers = ["local", ...[...allowedComputers].filter(id => id !== "local")]
+    .filter(id => allowedComputers.has(id))
+  for (const computerId of candidateComputers) {
+    if (defaults[computerId]) {
+      return requireExactModel(defaults[computerId], "This project's default model", computerId)
+    }
   }
 
+  let sawUnavailableDevice = false
+  for (const computerId of candidateComputers) {
+    if (computerId !== "local" && devices.find(item => item.hostId === computerId)?.status !== "connected") {
+      sawUnavailableDevice = true
+      continue
+    }
+    const model = catalog.models.find(item => modelRunsOn(item.id, computerId))
+    if (model) return { model, computerId }
+  }
+
+  if (sawUnavailableDevice) {
+    throw new Error("The remote computer for this project is unavailable. Reconnect it in Helios Settings → Devices.")
+  }
   throw new Error("No authenticated agent model is available for this project. Connect an agent in Helios Settings → Agents.")
 }
 
-function resolveModeAndPermission(model: Model, requestedMode: Mode, savedPermission?: ChatPermission): {
-  mode: Mode
-  permission?: ChatPermission
-  agentMode?: string
-} {
-  if (requestedMode === "plan") {
-    if (model.capabilities?.readOnlyPlan) return { mode: "plan" }
-    if (isAcpKind(model.providerKind)) {
-      const planMode = model.capabilities?.modes?.find(mode => mode.id.toLowerCase() === "plan" || mode.name.toLowerCase() === "plan")
-      if (planMode) return { mode: "build", agentMode: planMode.id, permission: "ask" }
+function safeBuildPermission(
+  model: Model,
+  savedPermission: ChatPermission | undefined,
+  strictRequestedPermission?: "ask" | "workspace-auto",
+): ChatPermission {
+  if (strictRequestedPermission === "workspace-auto") {
+    if (model.providerKind === "acp") {
+      throw new Error(`Model "${model.name}" does not support "workspace-auto". Use permission "ask".`)
     }
-    throw new Error(`Model "${model.name}" does not support plan mode. Use mode "build" or choose a model that supports plan mode.`)
+    if (isAcpKind(model.providerKind) && model.capabilities?.modes?.length &&
+        !resolveAcpMode(model.providerKind, model.capabilities.modes, "workspace-auto")) {
+      throw new Error(`Model "${model.name}" does not advertise a compatible workspace-auto mode. Use permission "ask".`)
+    }
+    return "workspace-auto"
   }
-  return { mode: "build", permission: safePermission(model, savedPermission) }
+  if (strictRequestedPermission === "ask") return "ask"
+
+  // Never inherit or escalate to `auto` or `full`; approvals stay in Helios.
+  const clamped: ChatPermission = savedPermission === "workspace-auto"
+    ? "workspace-auto"
+    : savedPermission === "auto-review" && !isAcpKind(model.providerKind) && model.capabilities?.autoReview
+      ? "auto-review"
+      : "ask"
+  const resolved = turnPermission(model, clamped)
+  if (resolved === "workspace-auto" && isAcpKind(model.providerKind) && model.providerKind !== "acp" &&
+      model.capabilities?.modes?.length && !resolveAcpMode(model.providerKind, model.capabilities.modes, "workspace-auto")) {
+    return "ask"
+  }
+  return resolved
+}
+
+function resolveModeSettings(
+  model: Model,
+  options: {
+    requestedMode?: Mode
+    savedMode: Mode
+    savedPermission?: ChatPermission
+    strictRequestedPermission?: "ask" | "workspace-auto"
+    recordedAgentMode?: string
+    sameModel: boolean
+    sameProvider: boolean
+  },
+): ResolvedModeSettings {
+  if (isAcpKind(model.providerKind)) {
+    const modes = model.capabilities?.modes ?? []
+    const advertised = (id: string) => modes.some(mode => mode.id === id)
+    const findPlanMode = () => modes.find(mode => mode.id.toLowerCase() === "plan" || mode.name.toLowerCase() === "plan")
+
+    if (options.requestedMode === "plan") {
+      const planMode = findPlanMode()
+      if (!planMode) {
+        throw new Error(`Model "${model.name}" does not advertise a plan mode. Use mode "build" or choose a model that supports plan mode.`)
+      }
+      return { mode: "build", agentMode: planMode.id, permission: "ask" }
+    }
+
+    const recorded = options.recordedAgentMode
+    if (options.requestedMode === undefined && recorded) {
+      if (BYPASS_AGENT_MODE.test(recorded)) {
+        throw new Error(`This chat's recorded native mode "${recorded}" bypasses Helios approvals and cannot be used via MCP. Pass mode "build" or "plan" explicitly.`)
+      }
+      const compatible = modes.length ? advertised(recorded) : options.sameProvider
+      if (compatible) {
+        const permission: ChatPermission = model.providerKind === "acp"
+          ? "ask"
+          : model.providerKind === "cursor"
+            ? (options.savedPermission === "workspace-auto" && recorded === cursorAgentMode(modes) ? "workspace-auto" : "ask")
+            : (recorded === "auto" || recorded === "acceptEdits" ? "workspace-auto" : "ask")
+        return { mode: "build", agentMode: recorded, permission }
+      }
+      if (options.sameModel) {
+        throw new Error(`Model "${model.name}" no longer advertises agent mode "${recorded}". Pass mode "build" or "plan" explicitly.`)
+      }
+    }
+
+    const effectiveMode = options.requestedMode ?? options.savedMode
+    if (effectiveMode === "plan") {
+      const planMode = findPlanMode()
+      if (!planMode) {
+        throw new Error(`Model "${model.name}" does not advertise a plan mode. Use mode "build" or choose a model that supports plan mode.`)
+      }
+      return { mode: "build", agentMode: planMode.id, permission: "ask" }
+    }
+
+    const permission = safeBuildPermission(model, options.savedPermission, options.strictRequestedPermission)
+    const keepBuildAgentMode = recorded &&
+      !BYPASS_AGENT_MODE.test(recorded) &&
+      !/^(?:plan|ask)$/i.test(recorded) &&
+      !(permission === "ask" && (recorded === "auto" || recorded === "acceptEdits")) &&
+      (modes.length ? advertised(recorded) : options.sameProvider)
+      ? recorded
+      : undefined
+    return {
+      mode: "build",
+      permission,
+      ...(keepBuildAgentMode ? { agentMode: keepBuildAgentMode } : {}),
+    }
+  }
+
+  // Codex / non-ACP model: never send `agentMode`.
+  const effectiveMode: Mode = options.requestedMode
+    ?? (options.recordedAgentMode && /^plan$/i.test(options.recordedAgentMode) ? "plan" : options.savedMode)
+  if (effectiveMode === "plan") {
+    if (!model.capabilities?.readOnlyPlan) {
+      throw new Error(`Model "${model.name}" does not support read-only plan mode. Use mode "build" or choose a model that supports plan mode.`)
+    }
+    return { mode: "plan" }
+  }
+  return {
+    mode: "build",
+    permission: safeBuildPermission(model, options.savedPermission, options.strictRequestedPermission),
+  }
+}
+
+function resolveChatTurn(
+  catalog: Catalog,
+  devices: Device[],
+  project: SavedProject,
+  folders: ProjectFolder[],
+  chat: SavedThread,
+  view: RuntimeView,
+  ownRuns: RunView[],
+  allRuns: RunView[],
+  options: { requestedMode?: Mode; requestedModelId?: string },
+): ResolvedChatTurn {
+  const last = ownRuns.at(-1)
+  const latestAny = allRuns.at(-1)
+  const delegation = view.delegations?.find(task => task.child.id === chat.id)
+  const worktree = view.worktrees?.find(tree => tree.threadId === chat.id)
+  const pinnedComputerId = delegation?.computerId ?? worktree?.computerId
+  // Undefined hostId on a recorded run means "local".
+  const recordedComputerId = last ? (last.hostId ?? "local") : pinnedComputerId
+  const recordedModelId = last?.modelId ?? latestAny?.modelId ?? chat.modelId
+
+  const { model, computerId } = resolveModelForProject(catalog, devices, project, folders, {
+    requestedModelId: options.requestedModelId,
+    recordedModelId,
+    recordedComputerId,
+    pinnedComputerId,
+  })
+
+  const computerFolders = folders.filter(folder => folder.hostId === computerId).map(folder => folder.directory)
+  let projectFolder: string | undefined
+  let sameCheckout = true
+  if (last && (last.hostId ?? "local") === computerId) {
+    const recordedDir = last.executionDirectory ?? last.projectDirectory
+    if (recordedDir) {
+      const matched = computerFolders.find(folder => sameFolderPath(computerId, folder, recordedDir))
+      if (matched) {
+        projectFolder = matched
+      } else if (worktree && sameFolderPath(computerId, recordedDir, worktree.directory)) {
+        projectFolder = computerFolders.find(folder => sameFolderPath(computerId, folder, worktree.checkout))
+      } else if (delegation && sameFolderPath(computerId, recordedDir, delegation.directory)) {
+        projectFolder = delegation.projectFolder && computerFolders.find(folder => sameFolderPath(computerId, folder, delegation.projectFolder))
+      } else {
+        throw new Error(`This chat's recorded checkout ("${recordedDir}") is no longer registered on "${computerId}".`)
+      }
+    }
+  } else if (last) {
+    sameCheckout = false
+  }
+
+  const targetAccountId = model.id.split("/")[0]
+  const sameModel = !options.requestedModelId || options.requestedModelId === recordedModelId
+  const sameProvider = !last || (last.providerKind === model.providerKind && last.accountId === targetAccountId)
+
+  let participantId: string | undefined
+  if (last?.participantId && last.accountId === targetAccountId && (last.hostId ?? "local") === computerId &&
+      (!isAcpKind(model.providerKind) || sameCheckout)) {
+    participantId = last.participantId
+  } else if (!last && chat.participantId && (!options.requestedModelId || options.requestedModelId === chat.modelId)) {
+    participantId = chat.participantId
+  }
+
+  const modeSettings = resolveModeSettings(model, {
+    requestedMode: options.requestedMode,
+    savedMode: chat.mode ?? project.defaultMode ?? "build",
+    savedPermission: chat.permission,
+    recordedAgentMode: last?.agentMode ?? chat.agentMode,
+    sameModel,
+    sameProvider,
+  })
+  const { reasoningEffort, serviceTier } = modelTurnSettings(model, {
+    reasoningEffort: last?.reasoningEffort ?? chat.reasoningEffort,
+    fast: chat.fast,
+  })
+
+  return {
+    model,
+    computerId,
+    ...(projectFolder ? { projectFolder } : {}),
+    ...(participantId ? { participantId } : {}),
+    ...modeSettings,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(serviceTier ? { serviceTier } : {}),
+  }
 }
 
 const READ_TOOLS: ToolDefinition[] = [
@@ -377,7 +613,7 @@ const WRITE_TOOLS: ToolDefinition[] = [
         project: { type: "string", description: "Project ID, name, or registered directory within allowed scope." },
         title: { type: "string", description: "Optional chat title (up to 120 characters)." },
         mode: { type: "string", enum: ["build", "plan"], description: "Chat mode (defaults to project default or build)." },
-        permission: { type: "string", enum: ["ask", "workspace-auto"], description: "Approval policy (default ask). Full access is never granted via MCP." },
+        permission: { type: "string", enum: ["ask", "workspace-auto"], description: "Approval policy for build mode (default ask). Full access is never granted via MCP." },
         modelId: { type: "string", description: "Optional Helios model ID (accountId/model) available on a project computer." },
       },
     },
@@ -420,12 +656,12 @@ export function mcpTools(readOnly: boolean): ToolDefinition[] {
   return readOnly ? READ_TOOLS : [...READ_TOOLS, ...WRITE_TOOLS]
 }
 
-async function fetchSnapshotAndWorkspaces(request: HubClient) {
+async function fetchSnapshotAndDevices(request: HubClient) {
   const [snapshot, deviceCatalog] = await Promise.all([
     request<HubSnapshot>("/snapshot?history=0"),
     request<DeviceCatalog>("/devices").catch(() => ({ devices: [], workspaces: [] } as DeviceCatalog)),
   ])
-  return { snapshot, workspaces: deviceCatalog.workspaces ?? [] }
+  return { snapshot, devices: deviceCatalog.devices ?? [], workspaces: deviceCatalog.workspaces ?? [] }
 }
 
 function formatTurn(turn: SavedTurn, includeTools: boolean, includeReasoning: boolean) {
@@ -472,7 +708,7 @@ function formatTurn(turn: SavedTurn, includeTools: boolean, includeReasoning: bo
 
 async function handleListProjects(request: HubClient, args: Record<string, unknown>, options: McpOptions) {
   const query = optionalString(args, "query")?.trim().toLowerCase()
-  const { snapshot, workspaces } = await fetchSnapshotAndWorkspaces(request)
+  const { snapshot, workspaces } = await fetchSnapshotAndDevices(request)
   const projects = scopedProjects(snapshot, workspaces, options.projects)
     .filter(({ project, folders }) => !query ||
       project.id.toLowerCase().includes(query) ||
@@ -500,7 +736,7 @@ async function handleListChats(request: HubClient, args: Record<string, unknown>
   const includeDelegated = optionalBoolean(args, "includeDelegated") ?? false
   const limit = optionalInt(args, "limit", 1, 200, 50)
   const [{ snapshot, workspaces }, view] = await Promise.all([
-    fetchSnapshotAndWorkspaces(request),
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
   ])
   const delegated = new Set(view.delegations?.map(item => item.child.id))
@@ -541,7 +777,7 @@ async function handleReadChat(request: HubClient, args: Record<string, unknown>,
   const includeTools = optionalBoolean(args, "includeTools") ?? false
   const includeReasoning = optionalBoolean(args, "includeReasoning") ?? false
   const [{ snapshot, workspaces }, view] = await Promise.all([
-    fetchSnapshotAndWorkspaces(request),
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
   ])
   const { chat, project } = resolveScopedChat(scopedProjects(snapshot, workspaces, options.projects), chatIdQuery)
@@ -605,20 +841,37 @@ async function handleCreateChat(request: HubClient, args: Record<string, unknown
   if (requestedMode !== undefined && requestedMode !== "build" && requestedMode !== "plan") {
     throw new Error('mode must be "build" or "plan".')
   }
-  const requestedPermission = optionalString(args, "permission")
+  const requestedPermission = optionalString(args, "permission") as "ask" | "workspace-auto" | undefined
   if (requestedPermission !== undefined && requestedPermission !== "ask" && requestedPermission !== "workspace-auto") {
     throw new Error('permission must be "ask" or "workspace-auto". Full access is not permitted via MCP.')
+  }
+  if (requestedMode === "plan" && requestedPermission !== undefined) {
+    throw new Error('permission cannot be set when mode is "plan".')
   }
   const requestedModelId = optionalString(args, "modelId")?.trim() || undefined
   const catalog = requestedModelId ? await request<Catalog>("/catalog") : undefined
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { snapshot, workspaces } = await fetchSnapshotAndWorkspaces(request)
+    const { snapshot, devices, workspaces } = await fetchSnapshotAndDevices(request)
     const { project, folders } = resolveProject(scopedProjects(snapshot, workspaces, options.projects), projectQuery)
-    const mode: Mode = requestedMode ?? project.defaultMode ?? "build"
-    const permission: ChatPermission = (requestedPermission as ChatPermission | undefined) ?? "ask"
+    const savedMode: Mode = requestedMode ?? project.defaultMode ?? "build"
+    if (savedMode === "plan" && requestedPermission !== undefined) {
+      throw new Error('permission cannot be set when the chat mode is "plan".')
+    }
+    let resolved: ResolvedModeSettings = {
+      mode: savedMode,
+      ...(savedMode === "build" ? { permission: requestedPermission ?? "ask" } : {}),
+    }
     if (requestedModelId && catalog) {
-      resolveModelForProject(catalog, project, folders, { requestedModelId })
+      const { model } = resolveModelForProject(catalog, devices, project, folders, { requestedModelId })
+      resolved = resolveModeSettings(model, {
+        requestedMode: savedMode,
+        savedMode,
+        savedPermission: requestedPermission ?? "ask",
+        strictRequestedPermission: requestedPermission,
+        sameModel: true,
+        sameProvider: true,
+      })
     }
     const chatId = `mcp-${randomUUID()}`
     const title = rawTitle || "New session"
@@ -626,8 +879,9 @@ async function handleCreateChat(request: HubClient, args: Record<string, unknown
       id: chatId,
       title,
       ...(rawTitle ? { titleRenamed: true as const } : {}),
-      mode,
-      permission,
+      mode: resolved.mode,
+      ...(resolved.permission ? { permission: resolved.permission } : {}),
+      ...(resolved.agentMode ? { agentMode: resolved.agentMode } : {}),
       ...(requestedModelId ? { modelId: requestedModelId } : {}),
       turns: [],
       files: [],
@@ -652,8 +906,9 @@ async function handleCreateChat(request: HubClient, args: Record<string, unknown
         title,
         projectId: project.id,
         projectName: projectName(project),
-        mode,
-        permission,
+        mode: resolved.mode,
+        ...(resolved.permission ? { permission: resolved.permission } : {}),
+        ...(resolved.agentMode ? { agentMode: resolved.agentMode } : {}),
         ...(requestedModelId ? { modelId: requestedModelId } : {}),
       }
     } catch (error) {
@@ -676,9 +931,10 @@ async function handleSendMessage(request: HubClient, args: Record<string, unknow
   const requestedModelId = optionalString(args, "modelId")?.trim() || undefined
   const requestedWorktree = optionalBoolean(args, "worktree")
 
-  const [{ snapshot, workspaces }, view] = await Promise.all([
-    fetchSnapshotAndWorkspaces(request),
+  const [{ snapshot, devices, workspaces }, view, catalog] = await Promise.all([
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
+    request<Catalog>("/catalog"),
   ])
   const { chat, project, folders } = resolveScopedChat(scopedProjects(snapshot, workspaces, options.projects), chatIdQuery)
   if (chat.importInfo?.continuation === "history-only") {
@@ -699,111 +955,70 @@ async function handleSendMessage(request: HubClient, args: Record<string, unknow
 
   const ownRuns = chatRuns(view, chat.id)
   const last = ownRuns.at(-1)
-  const runId = `mcp-${randomUUID()}`
-
   if (state === "working") {
     if (!last) throw new Error("This chat is still preparing its first turn. Wait until it is ready before sending another message.")
     if (requestedWorktree !== undefined) throw new Error("worktree can only be set on a chat's first message.")
-    const unsafeSavedPermission = chat.permission === "full" || chat.permission === "auto"
-    if (requestedMode === undefined && requestedModelId === undefined && !unsafeSavedPermission) {
-      await request("/runs/queue", { id: runId, runId: last.id, prompt: message })
-      return {
-        chatId: chat.id,
-        title: chat.title,
-        runId,
-        status: "queued",
-        state: "working",
-        note: "Queued on the chat's saved route. Approvals and questions stay in Helios.",
-      }
-    }
-    const catalog = await request<Catalog>("/catalog")
-    const worktree = view.worktrees?.find(tree => tree.threadId === chat.id)
-    const delegation = view.delegations?.find(task => task.child.id === chat.id)
-    const pinnedComputerId = delegation?.computerId ?? worktree?.computerId
-    const { model, computerId } = resolveModelForProject(catalog, project, folders, {
-      requestedModelId,
-      lastModelId: last.modelId,
-      chatModelId: chat.modelId,
-      pinnedComputerId,
-    })
-    const { mode, permission, agentMode } = resolveModeAndPermission(model, requestedMode ?? chat.mode ?? project.defaultMode ?? "build", chat.permission)
-    const computerFolders = folders.filter(folder => folder.hostId === computerId).map(folder => folder.directory)
-    const lastDir = last.hostId === computerId ? last.executionDirectory : undefined
-    const projectFolder = lastDir && computerFolders.includes(lastDir) ? lastDir : undefined
-    const reasoningEffort = resolveReasoningEffort(model, chat.reasoningEffort)
-    const settings: QueuedTurnSettings = {
-      computerId,
-      modelId: model.id,
-      mode,
-      ...(projectFolder ? { projectFolder } : {}),
-      ...(permission ? { permission } : {}),
-      ...(agentMode ? { agentMode } : {}),
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-    }
-    await request("/runs/queue", { id: runId, runId: last.id, prompt: message, settings })
-    return {
-      chatId: chat.id,
-      title: chat.title,
-      runId,
-      status: "queued",
-      state: "working",
-      modelId: model.id,
-      computerId,
-      mode,
-      ...(permission ? { permission } : {}),
-      note: "Queued on a safe approval policy. Approvals and questions stay in Helios.",
-    }
-  }
-
-  // Idle chat: dispatch directly via POST /runs so brand-new and settled chats both work.
-  if (allRuns.length > 0 && requestedWorktree === true) {
+  } else if (allRuns.length > 0 && requestedWorktree === true) {
     throw new Error("worktree can only be set on a chat's first message.")
   }
-  const catalog = await request<Catalog>("/catalog")
-  const worktree = view.worktrees?.find(tree => tree.threadId === chat.id)
-  const delegation = view.delegations?.find(task => task.child.id === chat.id)
-  const pinnedComputerId = delegation?.computerId ?? worktree?.computerId
-  const { model, computerId } = resolveModelForProject(catalog, project, folders, {
-    requestedModelId,
-    lastModelId: last?.modelId ?? allRuns.at(-1)?.modelId,
-    chatModelId: chat.modelId,
-    pinnedComputerId,
-  })
-  const { mode, permission, agentMode } = resolveModeAndPermission(model, requestedMode ?? chat.mode ?? project.defaultMode ?? "build", chat.permission)
-  const computerFolders = folders.filter(folder => folder.hostId === computerId).map(folder => folder.directory)
-  const lastDir = last?.hostId === computerId ? last.executionDirectory : undefined
-  const projectFolder = lastDir && computerFolders.includes(lastDir) ? lastDir : undefined
-  const reasoningEffort = resolveReasoningEffort(model, chat.reasoningEffort)
-  const useWorktree = allRuns.length === 0 ? (requestedWorktree ?? project.defaultWorktree ?? false) : false
 
-  const payload: RunRequest & { worktree?: boolean } = {
-    id: runId,
-    threadId: chat.id,
-    directory: project.directory,
-    prompt: message,
-    mode,
-    modelId: model.id,
-    computerId,
-    visualReplies: "off",
-    ...(projectFolder ? { projectFolder } : {}),
-    ...(permission ? { permission } : {}),
-    ...(agentMode ? { agentMode } : {}),
-    ...(reasoningEffort ? { reasoningEffort } : {}),
-    ...(useWorktree ? { worktree: true } : {}),
+  const route = resolveChatTurn(catalog, devices, project, folders, chat, view, ownRuns, allRuns, {
+    requestedMode,
+    requestedModelId,
+  })
+  const runId = `mcp-${randomUUID()}`
+
+  if (state === "working") {
+    // Always supply explicit settings so a queued turn never inherits `auto` or `full` from a previous run.
+    const settings: QueuedTurnSettings = {
+      computerId: route.computerId,
+      modelId: route.model.id,
+      mode: route.mode,
+      ...(route.projectFolder ? { projectFolder: route.projectFolder } : {}),
+      ...(route.permission ? { permission: route.permission } : {}),
+      ...(route.agentMode ? { agentMode: route.agentMode } : {}),
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+      ...(route.serviceTier ? { serviceTier: route.serviceTier } : {}),
+    }
+    await request("/runs/queue", { id: runId, runId: last!.id, prompt: message, settings })
+  } else {
+    const useWorktree = allRuns.length === 0 ? (requestedWorktree ?? project.defaultWorktree ?? false) : false
+    const payload: RunRequest & { worktree?: boolean } = {
+      id: runId,
+      threadId: chat.id,
+      directory: project.directory,
+      prompt: message,
+      mode: route.mode,
+      modelId: route.model.id,
+      computerId: route.computerId,
+      visualReplies: "off",
+      ...(route.participantId ? { participantId: route.participantId } : {}),
+      ...(route.projectFolder ? { projectFolder: route.projectFolder } : {}),
+      ...(route.permission ? { permission: route.permission } : {}),
+      ...(route.agentMode ? { agentMode: route.agentMode } : {}),
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+      ...(route.serviceTier ? { serviceTier: route.serviceTier } : {}),
+      ...(useWorktree ? { worktree: true } : {}),
+    }
+    await request("/runs", payload)
   }
-  await request("/runs", payload)
+
+  const useWorktree = state !== "working" && allRuns.length === 0 && (requestedWorktree ?? project.defaultWorktree ?? false)
   return {
     chatId: chat.id,
     title: chat.title,
     runId,
-    status: "started",
+    status: state === "working" ? "queued" : "started",
     state: "working",
-    modelId: model.id,
-    computerId,
-    mode,
-    ...(permission ? { permission } : {}),
+    modelId: route.model.id,
+    computerId: route.computerId,
+    mode: route.mode,
+    ...(route.permission ? { permission: route.permission } : {}),
+    ...(route.agentMode ? { agentMode: route.agentMode } : {}),
     ...(useWorktree ? { worktree: true } : {}),
-    note: "Run started. Approvals and questions stay in Helios.",
+    note: state === "working"
+      ? "Message queued with safe approvals. Approvals and questions stay in Helios."
+      : "Run started. Approvals and questions stay in Helios.",
   }
 }
 
@@ -811,7 +1026,7 @@ async function handleGetStatus(request: HubClient, args: Record<string, unknown>
   const chatIdQuery = optionalString(args, "chatId")?.trim()
   if (chatIdQuery) {
     const [{ snapshot, workspaces }, view] = await Promise.all([
-      fetchSnapshotAndWorkspaces(request),
+      fetchSnapshotAndDevices(request),
       request<RuntimeView>("/runtime"),
     ])
     const { chat, project } = resolveScopedChat(scopedProjects(snapshot, workspaces, options.projects), chatIdQuery)
@@ -885,7 +1100,7 @@ async function handleGetStatus(request: HubClient, args: Record<string, unknown>
 
   const [health, { snapshot, workspaces }, view] = await Promise.all([
     request<HubHealth>("/hub/health"),
-    fetchSnapshotAndWorkspaces(request),
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
   ])
   const delegated = new Set(view.delegations?.map(item => item.child.id))
@@ -945,7 +1160,7 @@ async function handleGetChanges(request: HubClient, args: Record<string, unknown
   const includePatches = optionalBoolean(args, "includePatches") ?? false
 
   const [{ snapshot, workspaces }, view] = await Promise.all([
-    fetchSnapshotAndWorkspaces(request),
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
   ])
   const { chat, project } = resolveScopedChat(scopedProjects(snapshot, workspaces, options.projects), chatIdQuery)
@@ -1072,7 +1287,7 @@ async function handleStopRun(request: HubClient, args: Record<string, unknown>, 
   const requestedRunId = optionalString(args, "runId")?.trim() || undefined
 
   const [{ snapshot, workspaces }, view] = await Promise.all([
-    fetchSnapshotAndWorkspaces(request),
+    fetchSnapshotAndDevices(request),
     request<RuntimeView>("/runtime"),
   ])
   const { chat } = resolveScopedChat(scopedProjects(snapshot, workspaces, options.projects), chatIdQuery)
