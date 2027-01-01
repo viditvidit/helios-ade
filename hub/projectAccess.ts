@@ -1,6 +1,3 @@
-import { execFile } from "node:child_process"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
 import { projectRelativePath } from "../src/shared/projectReference.ts"
 import type { ProjectFolder } from "../src/shared/hub.ts"
 import type { Devices } from "./devices.ts"
@@ -10,8 +7,6 @@ import type { Store } from "./store.ts"
 import { record } from "./acp.ts"
 
 const commands = { list: "project_files", search: "project_search", file: "project_file", changes: "project_changes", diff: "project_diff" } as const
-const execute = promisify(execFile)
-const script = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
 
 export class ProjectAccess {
   private store: Store
@@ -94,13 +89,6 @@ export class ProjectAccess {
       (operation === "search" && (typeof query !== "string" || !query.trim() || query.length > 1000))) throw new Error("Choose a read operation and enter a valid relative path or search")
     const request = { directory: target.directory, command, path, query, contents: input.contents === true,
       staged: input.staged === true, untracked: input.untracked === true, restrictRoot: true }
-    if (target.hostId !== "local") return this.hosts.at(target, request)
-    const { stdout } = await execute(process.execPath, [script, Buffer.from(JSON.stringify(request)).toString("base64")],
-      { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 }).catch((error: { stdout?: string }) => {
-      let message = "Couldn't read the selected local folder"
-      try { message = JSON.parse(error.stdout ?? "").error ?? message } catch { /* No helper response. */ }
-      throw new Error(message)
-    })
-    return JSON.parse(stdout).result
+    return this.hosts.at(target, request)
   }
 }
