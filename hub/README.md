@@ -68,6 +68,7 @@ helios hub status --json
 - `helios chats [--project <name>] [--attention]` lists top-level chats, newest first, with their state: working, needs input (an approval or question is waiting), needs attention (a held follow-up or a run to reconcile), or idle. Side chats and delegated chats are left out.
 - `helios send <chat> "<message>"` queues the message on the chat's saved route, the same way a PR watch wakes a chat: the account, model, computer, checkout and mode of its latest turn. It runs once the chat is idle. A chat that has never run refuses, because it has no route yet.
 - `helios watch <chat>` prints the reply as it streams over the hub WebSocket, reconnects for up to 20 seconds if the hub restarts, and returns when the chat's queued and running work settles. Exit codes: 0 completed, 1 failed or stopped, 2 needs input, 3 needs attention.
+- `helios mcp [--project <id|name|dir>] [--read-only] [--data-dir <path>]` (or standalone `node hub/mcp.ts`) runs the local stdio MCP server ([mcp.ts](mcp.ts), [mcpTools.ts](mcpTools.ts)) exposing scoped `list_projects`, `list_chats`, `read_chat`, `create_chat`, `send_message`, `get_status`, `get_changes`, and `stop_run` tools while keeping approvals, reconciliation, and credentials in Helios. See [Helios MCP setup](../docs/user/mcp-server.md).
 
 A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
 
