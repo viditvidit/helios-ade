@@ -1,8 +1,8 @@
 // Scoped local MCP tool handlers backed by the running Helios hub's loopback HTTP API.
 // Approvals, questions, and account credentials remain owned by Helios.
 import { randomUUID } from "node:crypto"
-import { realpathSync } from "node:fs"
-import { basename } from "node:path"
+import { readFileSync, realpathSync } from "node:fs"
+import { basename, join } from "node:path"
 import { cursorAgentMode, resolveAcpMode } from "../src/shared/acpMode.ts"
 import { accountDevice, modelRunsOn, type Device, type DeviceCatalog, type DeviceWorkspace } from "../src/shared/devices.ts"
 import { projectVisible, type HubSnapshot, type ProjectFolder, type SavedProject, type SavedThread, type SavedTurn, type WorkspaceProject } from "../src/shared/hub.ts"
@@ -71,6 +71,11 @@ class HubHttpError extends Error {
 function resolveHubEndpoint(dataDir: string): { port: number; token: string } {
   const connection = readConnection(dataDir)
   if (connection) return { port: connection.port, token: connection.token }
+  // Tauri dev publishes only its token, on a fixed port (see vite.config.ts).
+  try {
+    const token = readFileSync(join(dataDir, ".env.helios-dev"), "utf8").trim()
+    if (token) return { port: 1421, token }
+  } catch {}
   // Fallback for standalone `npm run hub` sessions that do not write connection.json.
   const envToken = process.env.HELIOS_HUB_TOKEN
   if (envToken && envToken.length >= 32) {
@@ -708,7 +713,11 @@ function formatTurn(turn: SavedTurn, includeTools: boolean, includeReasoning: bo
 
 async function handleListProjects(request: HubClient, args: Record<string, unknown>, options: McpOptions) {
   const query = optionalString(args, "query")?.trim().toLowerCase()
-  const { snapshot, workspaces } = await fetchSnapshotAndDevices(request)
+  const [{ snapshot, workspaces }, view] = await Promise.all([
+    fetchSnapshotAndDevices(request),
+    request<RuntimeView>("/runtime"),
+  ])
+  const delegated = new Set(view.delegations?.map(item => item.child.id))
   const projects = scopedProjects(snapshot, workspaces, options.projects)
     .filter(({ project, folders }) => !query ||
       project.id.toLowerCase().includes(query) ||
@@ -722,7 +731,7 @@ async function handleListProjects(request: HubClient, args: Record<string, unkno
       folders,
       defaultMode: project.defaultMode ?? "build",
       defaultWorktree: Boolean(project.defaultWorktree),
-      chatCount: project.sessions.filter(chat => chatVisible(chat) && !chat.parentThreadId).length,
+      chatCount: project.sessions.filter(chat => chatVisible(chat) && !chat.parentThreadId && !delegated.has(chat.id)).length,
     }))
   return { scoped: options.projects.length > 0, projects }
 }

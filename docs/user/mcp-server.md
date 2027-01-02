@@ -15,7 +15,7 @@ Helios provides a local stdio MCP server so outside MCP clients can inspect proj
 
 | Tool | Access | Purpose |
 | --- | --- | --- |
-| `list_projects` | Read | List visible projects in scope with registered folders and chat counts. |
+| `list_projects` | Read | List visible projects in scope with registered folders and chat counts, leaving out side and delegated chats. |
 | `list_chats` | Read | List scoped chats with state (`idle`, `working`, `needs input`, `needs attention`). |
 | `read_chat` | Read | Read paginated turns from a scoped chat (tool outputs and reasoning omitted by default). |
 | `get_status` | Read | Inspect one chat's run, pending Helios approvals, queue, and delegations, or a scoped hub summary when `chatId` is omitted. |
@@ -94,7 +94,7 @@ Pass `--read-only` (or set `HELIOS_MCP_READ_ONLY=1`) when you only want an outsi
 | `--read-only` | `HELIOS_MCP_READ_ONLY=1` | Expose only `list_projects`, `list_chats`, `read_chat`, `get_status`, and `get_changes`. |
 | `--data-dir <path>` | `HELIOS_HUB_DATA_DIR` | Hub data directory containing `connection.json` (defaults to `~/.helios/hub`). |
 
-When using a standalone `npm run hub` process that does not write `connection.json`, the server falls back to `HELIOS_HUB_TOKEN` and `HELIOS_HUB_PORT` (default `1421`) on `127.0.0.1`.
+When using a standalone `npm run hub` process that does not write `connection.json`, the server reads the Tauri dev token from the data directory if there is one. Otherwise it falls back to `HELIOS_HUB_TOKEN` and `HELIOS_HUB_PORT` (default `1421`) on `127.0.0.1`.
 
 ## Troubleshooting
 
