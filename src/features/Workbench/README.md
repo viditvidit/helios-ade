@@ -1,5 +1,7 @@
 # Workbench
 
+[Local Web](../../../hub/README.md#local-web) uses the hub for local file and Git access. The right sidebar opens Files when empty and omits the embedded Browser and New tab controls. HTTP and HTTPS previews open in separate tabs. Device URLs use the original checkout’s preview forward.
+
 In a continuous diff review, [CodeLines](Files/CodeLines.tsx) lets wide patches scroll sideways while vertical gestures continue to the review pane with `overscroll-y-auto`, without blocking scroll on a wheel listener.
 
 [Browser](Browser) owns address handling and page previews, [Files](Files) owns the file tree, search, and content previews, [Git](Git) owns change lists and repository controls, and [GitHub](GitHub) reads PRs, issues, and commits. The feature root composes tabs and holds their shared view state.

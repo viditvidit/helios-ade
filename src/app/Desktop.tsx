@@ -1,3 +1,6 @@
+import { openWebPreview } from "@/shared/previewLinks"
+import { localWeb } from "@/shared/localWeb"
+import { flushSync } from "react-dom"
 import { mentionedChatIds } from "@/shared/chatMentions"
 import { modelNameWithoutReasoning, recordedModelName } from "@/shared/recordedModel"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
@@ -60,7 +63,7 @@ import { SplitChatTab } from "./SplitChatHeader"
 import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane, type SplitSide } from "./useSplitView"
 import { useSplitChatDrag } from "./useSplitChatDrag"
 import { useSideChatRoute } from "./useSideChatRoute"
-import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
+import { type ChatWindowRequest, ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ComposerOperation, Mode, Model, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
@@ -212,10 +215,12 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
   </ResizableGroup>
 }
 
-export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, warningClient, connecting = false }: {
+export function Desktop({ runner, initialState, initialChatId, initialFolder, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, hubClient, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
-  persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
+  initialFolder?: string
+  initialChatId?: string
+  persistence?: { watchWorkspace?: HubClient["watchWorkspace"]; save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[], focusHost?: { id: string; nonce: number }) => SettingsPanels
@@ -225,7 +230,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   worktreeActivity?: (owns: (id: string) => boolean) => ReactNode
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   devices?: DeviceCatalog
-  warningClient?: Pick<HubClient, "api">
+  hubClient?: Pick<HubClient, "api">
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
@@ -291,9 +296,14 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
-  const [opening, setOpening] = useState(false)
+  const [folderDialog, setFolderDialog] = useState<{ initialFolder?: string } | undefined>(initialFolder ? { initialFolder } : undefined)
+  const opening = Boolean(folderDialog)
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
+  const [incomingChat, setIncomingChat] = useState<ChatWindowRequest | undefined>(() => initialChatId ? { select: initialChatId } : undefined)
+  const [confirmChat, setConfirmChat] = useState<ChatWindowRequest>()
+  // Commit the incoming revision before a pending autosave can use the previous project list.
+  useEffect(() => storage?.watchWorkspace?.(() => desktopRef.current, next => flushSync(() => setDesktop(next)), setStorageError, setIncomingChat), [storage])
   const [cleanupError, setCleanupError] = useState(false)
   usePublishNotices("desktop-workspace", [
     ...folderError ? [{ id: "workspace-project", tone: "error" as const, text: `Couldn’t open the project. ${folderError}`, dismiss: () => setFolderError("") }] : [],
@@ -316,10 +326,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
-  const chatWindows = useChatWindows({ desktopRef, setDesktop, persistence, onError: setStorageError, request: ({ select }) => {
-    const owner = select && desktopRef.current.projects.find(item => item.sessions.some(chat => chat.id === select))
-    if (select && owner) selectSession(select, owner)
-  } })
+  const chatWindows = useChatWindows({ desktopRef, setDesktop, persistence, onError: setStorageError, request: setIncomingChat })
   const { ensureHistory, loadOlder, loadComplete, getChat, isLoading } = useChatHistory(desktop, setDesktop, runner)
   const historyControls = useMemo(() => ({ ensureHistory, loadOlder, loadComplete, viewVisible: inHome }), [ensureHistory, loadOlder, loadComplete, inHome])
   const recentHistory = useRef<string[]>([])
@@ -1001,7 +1008,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       return
     }
     if (!open && !hasWorkbenchTabs) {
-      const tab = { id: uid(), kind: "browser" } as const
+      const tab = localWeb ? { id: "files", kind: "panel" } as const : { id: uid(), kind: "browser" } as const
       editCurrent(current => openWorkbenchTab(current, tab))
     }
     setSplitFeedback("")
@@ -1009,7 +1016,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   }, [editCurrent, hasWorkbenchTabs, readSidePane, setWorkbenchVisible, splitFits, splitVisible])
 
   const openWorkbenchBrowser = useCallback(() => {
-    if (!activeId || connecting || !inHome || searchOpen || chatDialog || opening) return false
+    if (localWeb || !activeId || connecting || !inHome || searchOpen || chatDialog || opening) return false
     if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [role="listbox"][data-state="open"]')) return false
     const tab = { id: uid(), kind: "browser" } as const
     editCurrent(current => openWorkbenchTab(current, tab))
@@ -1190,7 +1197,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (connecting || opening) return
     if (document.activeElement instanceof HTMLElement) projectReturnFocus.current = document.activeElement
     setFolderError("")
-    setOpening(true)
+    setFolderDialog({})
   }, [connecting, opening])
 
   async function registerProject(folders: ProjectFolder[], name: string, previous?: Project) {
@@ -1202,7 +1209,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (!previous || !projectVisible(previous)) await saveProject(next, previous)
     setSelection(undefined)
     setDesktop(state => ({ ...state, projectId: projectKey(next), draftProjectId: undefined }))
-    setOpening(false)
+    setFolderDialog(undefined)
     setDestination("home")
   }
 
@@ -1574,15 +1581,19 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     requestAnimationFrame(() => focusChatPane(pane))
   }
 
-  async function selectSession(id: string, target = project, forcePrimary = false) {
+  async function selectSession(id: string, target = project, forcePrimary = false, incoming?: ChatWindowRequest) {
     const selected = target?.sessions.find(chat => chat.id === id)
     if (!selected || !chatVisible(selected)) return
     const owner = workbenchParent(target, selected, delegations)?.id ?? id
     const request = ++selectRequest.current
-    if (await chatWindows.claim(owner)) return
+    if (await chatWindows.claim(owner, true, incoming)) return
     if (request !== selectRequest.current) {
       void chatWindows.sync(heldChatsRef.current)
       return
+    }
+    if (incoming?.requestId) {
+      setSearchOpen(false)
+      setConfirmChat(incoming)
     }
     if (selected.history === "none" && !selected.historyError) void ensureHistory(id).catch(error => setStorageError(String(error)))
     setSplitFeedback("")
@@ -1609,6 +1620,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       if (!chat || !chatVisible(chat)) return
       const parent = workbenchParent(target, chat, delegations)
       const openInWorkbench = parent && chatVisible(parent)
+      if (incoming && openInWorkbench && !splitFits) setSplit(undefined)
       if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       const idOfProject = projectKey(target)
       setDesktop(state => editProject({ ...state, projectId: idOfProject, draftProjectId: undefined }, idOfProject, current =>
@@ -1616,6 +1628,42 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     }
     setDestination("home")
   }
+
+  // A newly saved thread can arrive on the workspace stream just after its open request.
+  const openIncoming = useEffectEvent((request: ChatWindowRequest, owner: Project) => {
+    void selectSession(request.select, owner, false, request)
+  })
+  useEffect(() => {
+    if (!incomingChat || connecting) return
+    const owner = registeredProjects.find(item => item.sessions.some(chat => chat.id === incomingChat.select && chatVisible(chat)))
+    if (!owner) return
+    setIncomingChat(undefined)
+    openIncoming(incomingChat, owner)
+  }, [incomingChat, registeredProjects, connecting])
+  useEffect(() => {
+    if (!incomingChat && !confirmChat) return
+    const timer = setTimeout(() => { setIncomingChat(undefined); setConfirmChat(undefined) }, 30_000)
+    return () => clearTimeout(timer)
+  }, [incomingChat, confirmChat])
+
+  // Only the owning window can confirm, after the selected thread is actually on screen.
+  const primaryId = primaryChild?.id ?? visibleChatId
+  const secondaryId = splitVisible ? secondaryChild?.id ?? splitChat?.id : undefined
+  useEffect(() => {
+    if (!confirmChat || !inHome || !hubClient) return
+    const { select: chatId, requestId } = confirmChat
+    if (chatId !== visibleSideChatId && chatId !== primaryId && chatId !== secondaryId) return
+    if (chatId !== visibleSideChatId) focusChatPane(chatId === secondaryId ? "secondary" : "primary")
+    const frame = requestAnimationFrame(() => {
+      const matches = mainRef.current?.querySelectorAll<HTMLElement>(`[data-chat-workspace][data-chat-id="${CSS.escape(chatId)}"]`)
+      const chat = Array.from(matches ?? []).find(element => !element.closest("[inert]") && element.getClientRects().length)
+      if (!chat) return
+      chat.querySelector<HTMLElement>('form[aria-label="Prompt composer"] [role="textbox"]')?.focus({ preventScroll: true })
+      setConfirmChat(undefined)
+      void hubClient.api("/desktop/opened", { chatId, requestId }).catch(error => setStorageError(String(error)))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [confirmChat, inHome, hubClient, visibleSideChatId, primaryId, secondaryId])
 
   function openPullRequest(id: string, target: Project, url: string, root: FileRoot) {
     const ref = gitHubRefFromUrl(url)
@@ -2309,7 +2357,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     { id: "chat", label: "New chat", icon: <Icon icon={BubbleChatIcon} />, shortcut: chordLabel("mod+n"), pinned: true, run: () => runSpotlight("chat") },
     ...projectId ? [{ id: "temporary", label: "New temporary chat", icon: <Icon icon={Clock01Icon} />, shortcut: chordLabel("mod+shift+n"), keywords: ["temporary", "expiring"], pinned: true, run: () => runSpotlight("temporary") }] : [],
     ...inChat ? [
-      { id: "browser", label: "Open browser tab", icon: <Icon icon={GlobalIcon} />, shortcut: chordLabel("mod+t"), keywords: ["web", "preview", "url"], pinned: true, run: () => runSpotlight("browser") },
+      ...localWeb ? [] : [{ id: "browser", label: "Open browser tab", icon: <Icon icon={GlobalIcon} />, shortcut: chordLabel("mod+t"), keywords: ["web", "preview", "url"], pinned: true, run: () => runSpotlight("browser") }],
       { id: "terminal", label: "Toggle terminal", icon: <Icon icon={ComputerTerminal01Icon} />, shortcut: mac ? chordLabel("mod+j") : "Ctrl+`", keywords: ["shell"], run: () => runSpotlight("terminal") },
       { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
     ] : [],
@@ -2401,7 +2449,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const runScript = async (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
     const local = root.computerId === "local"
-    const ports = local ? () => localPorts(root.directory)
+    const ports = local && isTauri() ? () => localPorts(root.directory)
       : listDevicePorts && projectId ? () => listDevicePorts(projectId, root) : undefined
     const baseline = await ports?.().catch(() => undefined)
     if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
@@ -2413,6 +2461,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       showToast({
         tone: "success", title: `${script.name} is running on port ${port}`, description: local ? url : `${url} on ${tab.computer}`,
         actions: [{ label: "Open", run: () => {
+          if (localWeb) return openWebPreview({ ...root, url }, projectId, runner)
           editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url, ...local ? {} : { preview: { computerId: root.computerId, directory: root.directory, url } } }))
           setWorkbenchVisible(true)
         } }],
@@ -2435,7 +2484,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
       editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
     } },
     { id: "terminal", label: "Terminal", icon: ComputerTerminal01Icon, pressed: terminal, trailing: <QuickCount value={terminalTabs?.shells?.length} label="open terminals" />, run: toggleTerminal },
-    { id: "browser", label: "Browser", icon: Globe02Icon, trailing: <QuickCount value={tabs.filter(tab => tab.kind === "browser").length} label="open browser tabs" />, run: () => { openWorkbenchBrowser() } },
+    ...localWeb ? [] : [{ id: "browser", label: "Browser", icon: Globe02Icon, trailing: <QuickCount value={tabs.filter(tab => tab.kind === "browser").length} label="open browser tabs" />, run: () => { openWorkbenchBrowser() } }],
     { id: "scratchpad", label: "Scratchpad", icon: Note01Icon, trailing: <QuickCount value={mentionedScratchpads} label="scratchpads mentioned in this chat" />, run: () => { openNewScratchpad() } },
     ...draft || sideChatParent(project, session) ? [] : [sortedSideChats.length > 0 ? {
       id: "side-chat", label: "Side chat", icon: MessageMultiple01Icon,
@@ -2605,7 +2654,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   }
 
   return (
-    <LiveTurns.Provider value={live}><ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><DeviceWarningsProvider devices={devices} client={warningClient} computerName={computerName} resolveChat={resolveWarningChat} resolveTerminal={resolveWarningTerminal} openWorktrees={() => openSettings("worktrees")}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
+    <LiveTurns.Provider value={live}><ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><DeviceWarningsProvider devices={devices} client={hubClient} computerName={computerName} resolveChat={resolveWarningChat} resolveTerminal={resolveWarningTerminal} openWorktrees={() => openSettings("worktrees")}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -2817,8 +2866,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         if (trigger?.isConnected) trigger.focus()
         else mainRef.current?.focus()
       }} />
-      {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
-        close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
+      {folderDialog && <CreateProjectDialog initialFolder={folderDialog.initialFolder} projects={desktop.projects} client={projectFolderClient} save={registerProject}
+        close={() => setFolderDialog(undefined)} returnFocus={projectReturnFocus.current} />}
       {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={projectDialog.projectId}
         project={dialogProject} client={projectFolderClient} onGitSignIn={id => openSettings("devices", id)}
         update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}

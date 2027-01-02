@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "hub": "node hub/server.ts",
+    "web": "node hub/cli.ts web",
     "check:hub": "tsc -p hub/tsconfig.json",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:npm": "npm run build && node scripts/stageNpm.mjs",
     "tauri": "tauri",
     "generate:ui-guide": "node scripts/generateUiGuide.ts"
   },

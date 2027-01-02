@@ -11,12 +11,17 @@ import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
 import { ProjectsSettings, SettingRow } from "@/features/Settings"
 import { PluginsPage } from "./Plugins/PluginsPage"
 import { setAppLogoLoader } from "@/components/AppLogo"
+import { findProjectByFolders } from "./Projects/ProjectFoldersDialog"
+import { projectVisible } from "@/shared/hub"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
 import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
+import { DesktopWebSettings, DesktopWebPreferences } from "./DesktopWebSettings"
+import { localWeb } from "@/shared/localWeb"
+import { WebSession, type BrowserSession } from "./WebSession"
 import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
@@ -31,19 +36,54 @@ import { useStartupUpdates } from "./Updates/useStartupUpdates"
 import { listen } from "@tauri-apps/api/event"
 import { BackgroundHub } from "@/features/Settings"
 
-async function connectHub(token: string, port?: number) {
-  const client = new HubClient(token, port)
+async function connectHub(token: string, port?: number, browser?: BrowserSession) {
+  const client = new HubClient(token, port, browser?.disconnect)
+  client.chatLink = browser ? {
+    name: "app", open: chatId => client.api<void>("/web/app", { chatId }, AbortSignal.timeout(35_000)),
+  } : {
+    name: "web", open: async chatId => {
+      const result = await client.api<{ opened?: boolean }>("/web/launch", { chatId, open: true })
+      if (!result.opened) throw new Error("Could not open the browser. Get a code in Settings → General → Local Web.")
+    },
+  }
   // A chat window starts from the chat the main window handed it, in the main window's desktop session.
   const handoff = ownChatWindow ? await chatWindowHandoff() : undefined
-  return { client, state: await client.connect(handoff?.state ?? loadDesktop(), handoff?.startedAt) }
+  const state = await client.connect(handoff?.state ?? loadDesktop(), handoff?.startedAt)
+  let initialFolder = browser?.directory
+  if (browser?.projectId) {
+    const project = state.projects.find(item => item.id === browser.projectId && projectVisible(item))
+    if (browser.chatId && !project?.sessions.some(item => item.id === browser.chatId)) {
+      throw new Error("This chat is no longer available in the requested project.")
+    }
+    if (project) {
+      state.projectId = project.id
+      state.draftProjectId = undefined
+    }
+  }
+  if (initialFolder) {
+    const { workspaces } = await client.folderCatalog("")
+    const match = findProjectByFolders(state.projects, [{ hostId: "local", directory: initialFolder }], workspaces)
+    if (match && projectVisible(match)) {
+      state.projectId = projectKey(match)
+      state.draftProjectId = undefined
+      initialFolder = undefined
+    }
+  }
+  return { client, state, initialFolder }
 }
 
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
+  if (localWeb && !runner) return <WebSession>{browser => <ConnectedWorkspace browser={browser} />}</WebSession>
+  return <ConnectedWorkspace runner={runner} />
+}
+
+function ConnectedWorkspace({ runner, browser }: { runner?: WorkspaceRunner; browser?: BrowserSession }) {
+  const [initialFolder, setInitialFolder] = useState<string>()
   const devHub = import.meta.env.DEV && import.meta.env.MODE === "tauri"
   const automaticHub = isTauri() && !runner && (devHub || !import.meta.env.DEV && navigator.platform.startsWith("Mac"))
   const [client, setClient] = useState<HubClient>()
   const [initialState, setInitialState] = useState<DesktopState>()
-  const [starting, setStarting] = useState(automaticHub)
+  const [starting, setStarting] = useState(automaticHub || !!browser)
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -60,19 +100,19 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   }, [client])
 
   useEffect(() => {
-    if (!automaticHub) return
+    if (!automaticHub && !browser) return
     let cancelled = false
-    const connection = devHub
+    const connection = browser ? connectHub(browser.token, Number(location.port || 80), browser) : devHub
       ? invoke<string>("dev_hub_token").then(token => connectHub(token))
       : invoke<{ token: string; port: number }>("managed_hub_token").then(({ token, port }) => connectHub(token, port))
-    void connection.then(({ client, state }) => {
+    void connection.then(({ client, state, initialFolder }) => {
       if (cancelled) return
-      setInitialState(state); setClient(client)
+      setInitialFolder(initialFolder); setInitialState(state); setClient(client)
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (!cancelled) setStarting(false) })
     return () => { cancelled = true }
-  }, [automaticHub, devHub, attempt])
+  }, [automaticHub, devHub, attempt, browser])
 
   // The background hub restarted with a new connection, so start over with a fresh token.
   useEffect(() => {
@@ -90,13 +130,14 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" aria-label="Connecting to Helios hub" className="flex h-screen items-center justify-center"><HeliosMark cubesOnly size={64} decorative loading /></div>
 
-  if (automaticHub && !client && error) return <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
-    <p className="text-sm font-medium">The Helios hub did not start</p>
+  if ((automaticHub || browser) && !client && error) return <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+    <p className="text-sm font-medium">{browser ? "Could not connect to the local hub" : "The Helios hub did not start"}</p>
     <p className="max-w-md text-sm text-muted-foreground wrap-anywhere">{error}</p>
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
+    {browser && <Button variant="ghost" onClick={browser.disconnect}>Use another code</Button>}
   </div>
 
-  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} warningClient={client} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
+  const desktop = <Desktop initialChatId={browser?.chatId} initialFolder={initialFolder} pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} hubClient={client} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
     worktreeActivity={client && (owns => <WorktreeActivity view={controls.view} client={client} owns={owns} />)}
@@ -117,6 +158,10 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       },
     }) : undefined}
     settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals, focusHost) => ({
+      general: automaticHub && client ? <DesktopWebSettings client={client} state={state} /> : browser && client && <SettingRow title="Local browser session" description="Signing out leaves the hub and ongoing work running.">
+        <Button variant="outline" onClick={() => void client.api("/web/logout", {}).then(browser.disconnect).catch(() => setError("Could not sign out. Reconnect and try again."))}>Sign out</Button>
+        {error && <span role="alert">{error}</span>}
+      </SettingRow>,
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
@@ -149,6 +194,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     })} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>
     <PendingApprovals.Provider value={controls.pendingApprovals}>
+      {automaticHub && !ownChatWindow && <DesktopWebPreferences client={client} />}
       {automaticHub && !devHub ? <BackgroundHub client={client}>{desktop}</BackgroundHub> : desktop}
     </PendingApprovals.Provider>
   </WorkspaceAccessContext.Provider> : desktop

@@ -1,11 +1,14 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { setupProject } from './projectSetup.ts'
 import { cloneRepository } from "./projectClone.ts"
-import { createReadStream, mkdirSync, readFileSync, rmSync } from "node:fs"
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
+import { LocalWeb } from "./localWeb.ts"
 import { Push } from "./push.ts"
 import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
@@ -40,6 +43,7 @@ import { ChatWorktrees } from "./chatWorktrees.ts"
 import { ChatMoves } from "./chatMoves.ts"
 import { moveRunning } from "../src/shared/chatMove.ts"
 import { KeepAwake } from "./keepAwake.ts"
+import { hubAgent } from "./hubAgent.ts"
 import { linkedCommand } from "./hubCommand.ts"
 import { rotateLog } from "./hubLog.ts"
 import { loginShellPath, refreshedLoginPath } from "./loginPath.ts"
@@ -65,9 +69,10 @@ import { attachTool, discardDelegationTool } from "./coordinationTools.ts"
 import { compactCommands, wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
+const webFlag = process.argv.indexOf("--web")
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
-const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
+const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : join(homedir(), ".helios", webFlag >= 0 ? "hub-web" : "hub"))
 const startedAt = Date.now()
 const release = process.env.HELIOS_HUB_RELEASE ?? ""
 const launchd = process.env.HELIOS_HUB_SUPERVISOR === "launchd"
@@ -80,8 +85,14 @@ if (autoStart) {
 }
 const token = process.env.HELIOS_HUB_TOKEN ?? (launchd ? hubToken(directory) : undefined)
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
+if (webFlag >= 0 && (!process.argv[webFlag + 1] || process.env.HELIOS_DEVICE === "1" || launchd || desktopManaged)) {
+  throw new Error("Use --web <built UI directory> with a standalone hub.")
+}
+let localWeb = webFlag >= 0 ? new LocalWeb(process.argv[webFlag + 1]) : undefined
+// Browser terminals and helper processes must never inherit the launcher credential.
+delete process.env.HELIOS_HUB_TOKEN
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
-if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
+if (!Number.isInteger(port) || port < (localWeb || process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const startupErrorPath = join(directory, "startup-error.json")
@@ -108,6 +119,14 @@ const store = (() => {
     throw error
   }
 })()
+// A packaged desktop child has no LaunchAgent installer to supply the terminal command.
+if (desktopManaged) {
+  try {
+    const agent = hubAgent()
+    agent.installRuntime({ source: join(import.meta.dirname, ".."), node: process.execPath })
+    agent.prune()
+  } catch (error) { console.warn("Could not install the Helios command.", error) }
+}
 if (launchd || desktopManaged) await adoptLoginPath()
 // Pick up folders added to the shell since the last start.
 if (launchd) void refreshedLoginPath().then(paths => { if (paths) return adoptLoginPath() })
@@ -149,7 +168,7 @@ const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
 const environment = runtime.environment = deviceTerminals.environment = new ProjectEnvironment(store, directory)
 const setup = new WorktreeSetup(store, runtime, deviceTerminals)
-const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
+const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send && !localWeb ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews,
   // With no desktop open, only a running agent could reach a newly started server. An uncertain run may wait days for the user.
@@ -192,7 +211,12 @@ const push = new Push({ token, hubId: store.hubId, runtime, delegations, device:
   } })
 runtime.onChange = () => push.notify()
 runtime.watched = () => push.watching
-store.onSaved = () => runtime.touch()
+function workspaceChanged() {
+  if (!localWeb) return
+  push.workspaceRevision = store.revision()
+  push.notify()
+}
+store.onSaved = () => { workspaceChanged(); runtime.touch() }
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
@@ -213,7 +237,7 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
 }
 /** Where `helios` is linked, and whether the user's shell finds it. */
 async function terminalCommand() {
-  const path = linkedCommand(join(dirname(dirname(process.execPath)), "current/helios"))
+  const path = linkedCommand(join(hubAgent().current, "helios"))
   return path && { path, onPath: (await loginShellPath()).includes(dirname(path)) }
 }
 const activeHubRuns = () => runtime.recordedRuns().filter(run => activeRun(run.state))
@@ -298,12 +322,33 @@ runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
 let samplingResources = false
 let updatingDevice = false
+function requireLocalCheckout(folder: unknown) {
+  if (typeof folder === "string" && folder.startsWith("/") && (
+    store.registeredProjectId(undefined, folder) ||
+    store.db.prepare(`SELECT 1 FROM projects p, json_each(p.folders) f
+      WHERE COALESCE(p.registration,'added')='added' AND json_extract(f.value,'$.hostId')='local'
+        AND json_extract(f.value,'$.directory')=? LIMIT 1`).get(folder) ||
+    runtime.chatWorktrees().some(tree => tree.computerId === "local" && tree.directory === folder && tree.state === "ready") ||
+    delegations.list().some(task => task.computerId === "local" && task.directory === folder)
+  )) return
+  throw new Error("Choose a registered folder or its worktree.")
+}
+function chatProject(chatId: unknown) {
+  const row = typeof chatId === "string" && store.db.prepare(
+    "SELECT t.project_id FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND COALESCE(p.registration,'added')='added'"
+  ).get(chatId)
+  if (!row) throw new Error("Open a saved chat in a registered project first.")
+  return String(row.project_id)
+}
+
+const preferencesPath = join(directory, "desktop-preferences.json")
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
   response.setHeader("X-Helios-Device", store.hubId)
   response.setHeader("X-Content-Type-Options", "nosniff")
   const origin = request.headers.origin
-  if (origin && !origins.has(origin)) { response.writeHead(403); response.end(); return }
+  const web = localWeb?.accepts(request) ? localWeb : undefined
+  if (!web && (webFlag >= 0 || (origin && !origins.has(origin)))) { response.writeHead(403); response.end(); return }
   if (origin) { response.setHeader("Access-Control-Allow-Origin", origin); response.setHeader("Vary", "Origin") }
   if (request.method === "OPTIONS") {
     response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type")
@@ -311,7 +356,23 @@ const server = createServer(async (request, response) => {
     response.writeHead(204); response.end(); return
   }
   const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
-  if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
+  const authorization = request.headers.authorization ?? ""
+  const admin = timingSafeEqual(hash(authorization), hash(`Bearer ${token}`))
+  const session = authorization.startsWith("Bearer ") ? authorization.slice(7) : ""
+  const path = request.url?.split("?", 1)[0] ?? ""
+  if (web && request.method === "GET" && web.serve(path, response)) return
+  const exchange = web && request.method === "POST" && origin && path === "/web/exchange"
+  const browser = web && !admin && (request.method === "GET" || (request.method === "POST" && origin)) && web.session(session)
+  if (browser && !web.allows(path)) {
+    response.writeHead(403, { "Content-Type": "application/json" })
+    response.end(JSON.stringify({ error: "This action is unavailable in Local Web." }))
+    return
+  }
+  if (!admin && !exchange && !browser && !(contextRequest && (!web || !origin))) {
+    response.writeHead(401); response.end(); return
+  }
+  const desktopPost = admin && process.env.HELIOS_DEVICE !== "1" && (path === "/web/launch" || path === "/desktop/preferences" || path === "/desktop/opened")
+  const webPost = desktopPost || exchange || (browser && path.startsWith("/web/"))
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
   // Keep long Git operations within the move deadline even on clients with a shorter header timeout.
@@ -327,9 +388,9 @@ const server = createServer(async (request, response) => {
       const uncertainRuns = runs.filter(run => run.state === "uncertain").length
       const { blockers, canStopForUpdate } = stopBlockers(runs)
       result = {
-        pid: process.pid, startedAt, uptimeMs: Date.now() - startedAt, dataDir: directory, release,
+        web: localWeb ? true : undefined, pid: process.pid, startedAt, uptimeMs: Date.now() - startedAt, dataDir: directory, release,
         supervisor: launchd ? "launchd" : desktopManaged ? "desktop" : "manual",
-        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate, command: launchd ? await terminalCommand() : undefined
+        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate, command: launchd || desktopManaged ? await terminalCommand() : undefined
       }
     }
     else if (request.method === "GET" && url.pathname === "/device/health") {
@@ -422,7 +483,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const file = store.artifactPath(url.pathname.slice(11))
       const { size } = await stat(file)
-      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": "private, max-age=31536000, immutable" })
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": browser ? "no-store" : "private, max-age=31536000, immutable" })
       await pipeline(createReadStream(file), response).catch(() => response.destroy())
       return
     } else if (devicePost && url.pathname.startsWith("/device/moves/")) {
@@ -435,11 +496,11 @@ const server = createServer(async (request, response) => {
       return
     } else if (request.method === "POST" && url.pathname === "/devices/upload") {
       result = await deviceWorkbench.upload(JSON.parse(url.searchParams.get("input") ?? ""), request)
-    } else if (request.method === "POST" && ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && (webPost || ["/chats/move", "/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/download", "/devices/transfer", "/project/environment", "/desktop/environment", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/devices/terminal/stop", "/device/runs", "/device/queue", "/device/queue/withdraw", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/sign-in", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/compare", "/compare/keep", "/compare/judge-prompt", "/worktrees/list", "/worktrees/change", "/worktrees/setup", "/worktrees/preferences", "/device/setup", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname))) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
-        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
+        if (size > (exchange || contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
@@ -447,10 +508,58 @@ const server = createServer(async (request, response) => {
       else {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
+        if (browser && ["/web/workspace", "/web/terminal/attach", "/project/git", "/project/file-edit"].includes(path)) {
+          requireLocalCheckout(input.directory)
+          if (await realpath(input.directory) !== input.directory) throw new Error("The registered folder has moved.")
+        }
+        if (browser && path.startsWith("/web/terminal/")) {
+          if (typeof input.sessionId !== "string" || !/^[\w-]{1,112}$/.test(input.sessionId)) throw new Error("Invalid terminal ID")
+          input.sessionId = "web-" + input.sessionId
+        }
         switch (url.pathname) {
+          case "/web/app":
+            chatProject(input.chatId)
+            await push.openDesktopChat(input.chatId, launchd ? () => promisify(execFile)("/usr/bin/open", ["-b", "com.helios.desktop"]) : undefined)
+            result = {}
+            break
+          case "/desktop/opened":
+            push.desktopOpened(input.requestId, input.chatId)
+            result = {}
+            break
+          case "/desktop/preferences":
+            writePrivateJson(preferencesPath, input)
+            result = {}
+            break
+          case "/web/launch":
+            // Only an authenticated launcher enables the bundled UI. Never accept an asset path over HTTP.
+            if (!localWeb) {
+              if (!existsSync(join(import.meta.dirname, "../dist/index.html"))) throw new Error("Build the web app with npm run build first.")
+              localWeb = new LocalWeb(join(import.meta.dirname, "../dist"))
+              localWeb.bind(request.socket.localPort!)
+            }
+            if (input.chatId !== undefined) input.projectId = chatProject(input.chatId)
+            workspaceChanged()
+            result = await localWeb.launch(input)
+            break
+          case "/web/exchange": {
+            const session = web!.exchange(input.code)
+            const preferences = existsSync(preferencesPath) ? JSON.parse(readFileSync(preferencesPath, "utf8")) : undefined
+            result = { ...session, preferences }
+            break
+          }
+          case "/web/logout": web!.logout(session); result = {}; break
+          case "/web/workspace": result = await hosts.at({ hostId: "local", directory: input.directory }, input); break
+          case "/web/terminal/attach": result = await deviceTerminals.attach(input); break
+          case "/web/terminal/control": await deviceTerminals.control(input); result = {}; break
+          case "/web/terminal/status": result = await deviceTerminals.status(input.sessionId, input.owner); break
+          case "/web/terminal/read": result = await deviceTerminals.read(input.sessionId, input.owner, input.after, Number(input.wait ?? 0)); break
           case "/project/folder": {
-            if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
+            if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !((browser || input.hostId !== "local") && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
             if (input.list === true) {
+              if (browser && input.hostId === "local") {
+                result = await deviceService.workspace({ command: "listFolders", directory: input.directory })
+                break
+              }
               if (input.hostId === "local") throw new Error("Use the local folder picker")
               result = await devices.projectFolder(input.hostId, input.directory, "listFolders")
             } else if (input.hostId === "local") {
@@ -689,6 +798,7 @@ const server = createServer(async (request, response) => {
         }
       }
     } else { response.writeHead(404); response.end(); return }
+    if (request.method === "POST" && path.startsWith("/imports/")) workspaceChanged()
     // Runtime views returned by actions go to the desktop, so they are shaped like a snapshot. Device routes keep whole turns for the coordinating hub.
     if (request.method === "POST" && !url.pathname.startsWith("/device/")) result = wireRuntime(result, () => delegations.list())
     response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result))
@@ -720,12 +830,14 @@ if (launchd || desktopManaged) {
 // Clients receive runtime changes on this socket instead of asking for them.
 server.on("upgrade", (request, socket, head) => {
   const origin = request.headers.origin
-  if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws" || (origin && !origins.has(origin))) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
+  const web = localWeb?.accepts(request) ? localWeb : undefined
+  if (request.url?.split("?", 1)[0] !== "/ws" || (!web && (webFlag >= 0 || (origin && !origins.has(origin))))) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
   const peer = acceptWebSocket(request, socket)
-  if (peer) { push.attach(peer); if (head.length) socket.unshift(head) }
+  if (peer) { push.attach(peer, web && origin ? credential => web.attach(credential, peer) : undefined); if (head.length) socket.unshift(head) }
 })
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
+  localWeb?.bind(actualPort)
   process.env.HELIOS_HUB_PORT = String(actualPort)
   rmSync(startupErrorPath, { force: true })
   if (launchd || desktopManaged) {

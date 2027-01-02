@@ -31,11 +31,9 @@ export function hubAgent({
   dataDir = resolve(dataDir)
   runtimeRoot = resolve(runtimeRoot)
   const current = join(runtimeRoot, "current")
-  // KeepAlive.SuccessfulExit implies RunAtLoad, so launchd always starts a plist in LaunchAgents at login.
-  // Without Start at login, the plist lives beside the runtime and is bootstrapped only on demand.
+  // Keep an existing on-demand installation in place for users who opted out of login startup.
   const loginPlist = resolve(agentsDir, label + ".plist")
   const manualPlist = join(runtimeRoot, label + ".plist")
-  const plistFor = (runAtLoad: boolean) => runAtLoad ? loginPlist : manualPlist
   const installedPlist = () => [loginPlist, manualPlist].find(path => existsSync(path))
   const log = join(dataDir, "logs/hub.log")
   const domain = "gui/" + process.getuid!()
@@ -63,7 +61,7 @@ export function hubAgent({
       .every(path => statSync(join(root, release, path), { throwIfNoEntry: false })?.isFile())
   }
 
-  function install({ source, node, runAtLoad }: { source: string, node: string, runAtLoad?: boolean }) {
+  function installRuntime({ source, node }: { source: string, node: string }) {
     const release = releaseOf(source)
     const dir = join(runtimeRoot, release)
     mkdirSync(runtimeRoot, { recursive: true, mode: 0o700 })
@@ -85,10 +83,16 @@ export function hubAgent({
       rmSync(temp, { recursive: true, force: true })
     }
 
+    linkByDefault()
+    return release
+  }
+
+  function install(options: Parameters<typeof installRuntime>[0]) {
+    const release = installRuntime(options)
+    const dir = join(runtimeRoot, release)
     rotate()
-    runAtLoad ??= installedPlist() !== manualPlist
-    const plist = plistFor(runAtLoad)
-    mkdirSync(agentsDir, { recursive: true })
+    const plist = installedPlist() ?? loginPlist
+    if (plist === loginPlist) mkdirSync(agentsDir, { recursive: true })
     const config = {
       Label: label, ProgramArguments: [join(dir, serviceName), "--import", join(dir, "service/hub/loginPath.js"), join(dir, "service/hub/server.js"), "--data-dir", dataDir],
       EnvironmentVariables: { HELIOS_HUB_PORT: String(port), HELIOS_HUB_SUPERVISOR: "launchd", HELIOS_HUB_RELEASE: release },
@@ -97,7 +101,6 @@ export function hubAgent({
     }
     // launchd rereads the plist at login or on reload, so writing it never stops a running hub.
     execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", plist, "-"], { input: JSON.stringify(config) })
-    rmSync(plistFor(!runAtLoad), { force: true })
     return release
   }
 
@@ -132,6 +135,8 @@ export function hubAgent({
   }
 
   function prune() {
+    // A foreground web hub may still be serving assets from the previous desktop release.
+    if (lockOwner(join(homedir(), ".helios/hub-web"))) return
     const keep = realpathSync(current)
     const running = readConnection(dataDir)?.release
     for (const name of readdirSync(runtimeRoot)) {
@@ -142,5 +147,5 @@ export function hubAgent({
     }
   }
 
-  return { dataDir, port, current, binDir, installedPlist, log, complete, linkByDefault, install, reload, rotate, start, restart: () => start(true), stop, uninstall, prune }
+  return { dataDir, port, current, binDir, installedPlist, log, complete, installRuntime, install, reload, rotate, start, restart: () => start(true), stop, uninstall, prune }
 }

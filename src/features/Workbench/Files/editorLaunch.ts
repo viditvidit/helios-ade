@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useSyncExternalStore } from "react"
 import type { EditorLocation, WorkspaceAccess } from "@/shared/hosts"
 
@@ -22,6 +22,7 @@ export const canOpenRemotely = (editor: Editor) => "remote" in editor || "jetbra
 let installed: Promise<EditorId[]> | undefined
 /** Editors installed on this desktop. Probed once per launch because the probe searches the disk. */
 export function installedEditors() {
+  if (!isTauri()) return Promise.resolve([])
   installed ??= invoke<EditorId[]>("editor_apps").catch((error: unknown) => {
     console.error("Could not list installed editors", error)
     installed = undefined

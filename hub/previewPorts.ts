@@ -67,7 +67,9 @@ export class PreviewPorts {
   async listDevicePorts(id: unknown, computerId: string, directory: string) {
     const projectId = this.project(id)
     this.validateCheckout(projectId, computerId, directory)
-    return [...new Set((await this.readDeviceListeners(computerId)).filter(listener =>
+    const listeners = computerId === "local" && this.local
+      ? await this.local.discovery.list([directory]) : await this.readDeviceListeners(computerId)
+    return [...new Set(listeners.filter(listener =>
       normalize(listener.directory) === normalize(directory) && this.belongsToProject(projectId, computerId, listener)).map(listener => listener.port))]
   }
 

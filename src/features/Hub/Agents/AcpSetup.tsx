@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -191,7 +191,10 @@ export function AcpAccountSetup({ client, account, disabled, refresh, signIn }: 
         void save({ action: "acpKeys", method: method.id, keys })
       }}>
         {method.link && <Button className="self-start" type="button" size="sm" variant="ghost"
-          onClick={() => void invoke("open_external_url", { url: method.link }).catch(cause => setError(String(cause)))}>Open key setup</Button>}
+          onClick={() => {
+            if (isTauri()) void invoke("open_external_url", { url: method.link }).catch(cause => setError(String(cause)))
+            else if (method.link && /^https?:\/\//i.test(method.link)) window.open(method.link, "_blank", "noopener,noreferrer")
+          }}>Open key setup</Button>}
         {method.envVarNames?.map((key, index) => <div key={key} className="space-y-1">
           <Label htmlFor={`${id}-${index}`}>{key}</Label>
           <Input id={`${id}-${index}`} type="password" autoComplete="off" required value={keys[key] ?? ""}

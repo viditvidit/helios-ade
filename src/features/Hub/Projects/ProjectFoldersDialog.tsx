@@ -1,4 +1,5 @@
 import { Folder01Icon } from "@hugeicons/core-free-icons"
+import { isTauri } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useCallback, useEffect, useState } from "react"
 import { DeviceIcon } from "@/components/DeviceIcon"
@@ -28,9 +29,9 @@ export function projectFolderGroups(project: Project, computers: WorkspaceComput
   return groups
 }
 
-type DialogProps = { client?: ProjectFolderClient; close: () => void; returnFocus: HTMLElement | null }
+type DialogProps = { initialFolder?: string; client?: ProjectFolderClient; close: () => void; returnFocus: HTMLElement | null }
 
-function findProjectByFolders(projects: Project[], folders: ProjectFolder[], workspaces: DeviceWorkspace[]) {
+export function findProjectByFolders(projects: Project[], folders: ProjectFolder[], workspaces: DeviceWorkspace[]) {
   const key = projectFolderSetKey(folders)
   return projects.filter(project => projectFolderSetKey([
     ...registeredProjectFolders(project), ...workspaces.filter(workspace => workspace.projectId === project.id && workspace.hostId !== "local"),
@@ -55,7 +56,7 @@ export function ProjectFoldersDialog({ project, update, ...props }: DialogProps 
   }} />
 }
 
-function FolderDialog({ project, projects = [], editing, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
+function FolderDialog({ initialFolder, project, projects = [], editing, onGitSignIn, client, submit, close, returnFocus }: DialogProps & {
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
@@ -98,8 +99,8 @@ function FolderDialog({ project, projects = [], editing, onGitSignIn, client, su
   const currentRemote = !checkout && remoteFolder && !sameProjectFolder(remoteFolder, removedRemote ?? { hostId: "", directory: "" }) &&
     !folders.some(folder => sameProjectFolder(folder, remoteFolder)) &&
     (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
-  const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
-  const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
+  const selectedFolders = currentRemote && (hostId !== "local" || !folders.length) ? [...folders, currentRemote] : folders
+  const showSelectedFolders = (!isTauri() && folders.length > 0) || selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
   const existing = selectedFolders.length && !project ? findProjectByFolders(projects, selectedFolders, catalog?.workspaces ?? []) : undefined
   const suggestedFolder = [...selectedFolders].sort(compareProjectFolders)[0]
   const cloneActive = cloning && !project && !editing && hostId === "local" && Boolean(client)
@@ -208,7 +209,9 @@ function FolderDialog({ project, projects = [], editing, onGitSignIn, client, su
           {hostId === "local" && <div className="flex justify-end gap-2">
             {!project && !editing && client && <Button type="button" size="sm" variant={cloning ? "secondary" : "outline"} disabled={busy} aria-pressed={cloning}
               onClick={() => setCloning(value => !value)}>Clone repository</Button>}
-            {!cloneActive && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>}
+            {!cloneActive && isTauri() && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>}
+            {!isTauri() && !cloneActive && !editing && currentRemote && <Button type="button" size="sm" variant="outline" disabled={busy}
+              onClick={() => void perform(() => stage([currentRemote.directory]))}>Add folder</Button>}
           </div>}
           {cloneActive && <div className="space-y-2">
             <Label htmlFor="clone-repository">Repository</Label>
@@ -216,8 +219,8 @@ function FolderDialog({ project, projects = [], editing, onGitSignIn, client, su
               onChange={event => setRepository(event.target.value)} />
             <Label htmlFor="clone-parent">Clone into</Label>
             <div className="flex items-center gap-2">
-              <Input id="clone-parent" className="border-border/50" value={cloneParent} readOnly placeholder="Choose a folder" />
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickCloneParent)}>Choose folder</Button>
+              <Input id="clone-parent" className="border-border/50" value={cloneParent} readOnly={isTauri()} onChange={event => setCloneParent(event.target.value)} placeholder="Choose a folder" />
+              {isTauri() && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickCloneParent)}>Choose folder</Button>}
             </div>
             <p className="text-xs text-muted-foreground">Uses this computer's Git sign-in. The repository is cloned into a new folder named after it.</p>
           </div>}
@@ -243,8 +246,8 @@ function FolderDialog({ project, projects = [], editing, onGitSignIn, client, su
               Copy local files if the source has no Git origin
             </label>
             <p className="text-xs text-muted-foreground wrap-anywhere">A one-time copy has no Git history and excludes {projectCopyExclusions.join(", ")}.</p>
-          </div> : hostId !== "local" && client && computer?.available &&
-            <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
+          </div> : !cloneActive && (hostId !== "local" || !isTauri()) && client && computer?.available &&
+            <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : hostId === "local" ? initialFolder : undefined}
               busy={busy} onFolderChange={onRemoteFolderChange} />}
           {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
         </div>

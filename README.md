@@ -11,6 +11,10 @@ Get the latest macOS build (Apple Silicon) from [Releases](https://github.com/vi
 
 The download is for Apple Silicon Macs. On an Intel Mac, build Helios from source with the steps below.
 
+## Open Helios in a browser
+
+The [`helios` npm package](npm/README.md) opens a folder in the browser from a terminal, without the desktop app. It is not published yet. To build it, run `npm run build:npm`, then see [Releasing](docs/operations/releasing.md#npm-package).
+
 ## What Helios can do
 
 - Organize projects and chats, switch between Plan and Build, and respond to approvals and questions as work runs.
@@ -25,8 +29,11 @@ The download is for Apple Silicon Macs. On an Intel Mac, build Helios from sourc
 | [`src`](src/README.md) | React renderer, workspace shell, and user-facing features. |
 | [`src-tauri`](src-tauri/README.md) | Native desktop window, local files and Git, terminals, and preview webviews. |
 | [`hub`](hub/README.md) | Loopback service for persistent chat state, agent accounts and runs, and connected devices. |
+| [`npm`](npm/README.md) | Manifest, entrypoint, and README of the npm package that opens Helios in a browser. |
 
-The renderer uses Tauri commands for local workbench operations. For managed chats, it sends turns to the hub, which runs the selected agent and returns messages, activity, and approval requests. Drafts and layout preferences stay in the renderer’s storage.
+The renderer uses Tauri commands for local workbench operations. For managed chats, it sends turns to the hub, which runs the selected agent and returns messages, activity, and approval requests. Drafts and window layout stay in the renderer’s storage.
+
+Choose **Settings → General → Local Web → Open in browser** or run `helios web` to use the same live projects and chats in your browser. [Local Web sessions](features.md#local-web-sessions) explains sign-in and development builds.
 
 ## Run Helios locally
 

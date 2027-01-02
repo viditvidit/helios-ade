@@ -19,9 +19,9 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
     (recordedHost === savedWork.computerId && recordedDirectory === savedWork.directory && recordedBranch === savedWork.branch)) ? savedWork : undefined
   const directory = work?.directory ?? recordedDirectory
   const host = work?.computerId ?? recordedHost
-  const accessFor = (threadId: string, folder: string) => host === "local" ? localWorkspaceAccess :
+  const accessFor = (threadId: string, folder: string) => host === "local" && !workspaceFor ? localWorkspaceAccess :
     workspaceFor?.(threadId, undefined, undefined, { id: host, name: host, directory: folder, projectFolder: folder,
-      projectDirectory: project.directory, projectId: projectKey(project), kind: "device", available: true })
+      projectDirectory: project.directory, projectId: projectKey(project), kind: host === "local" ? "local" : "device", available: true })
   const access = host === recordedHost && directory === recordedDirectory && receipt?.access ? receipt.access : accessFor(chat.id, directory)
   const pullRequests = work?.url ? [work.url] : !work || work.branch === recordedBranch ? summary.pullRequests : []
   const branch = work?.branch ?? recordedBranch

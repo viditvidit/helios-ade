@@ -1,5 +1,7 @@
 # Settings
 
+On the desktop, **General → Local Web → Open in browser** opens the current workspace. **Get code** shows a two-minute, eight-digit code for manual sign-in. [Local Web](../../../hub/README.md#local-web) starts with the desktop theme and settings. In the browser, **General → Sign out** revokes the tab’s session. Native browser and editor controls are available in the desktop app.
+
 Project-specific views live in [Projects](Projects), with shared settings rows and headings in [components](components).
 
 On the macOS desktop, **General → Keep Mac awake while Helios is running** defaults to on, including on battery. [The main window](../../shared/useMacPreference.ts) applies the saved preference to the local Mac even with detached chats open. The display can still sleep and lock. Turning it off or quitting releases the sleep prevention request.
@@ -42,7 +44,7 @@ Under **General → Desktop notifications**, opt in to questions and approvals, 
 
 ## Background hub
 
-General shows [BackgroundHub](BackgroundHub.tsx) for packaged macOS clients. Rust owns both switches, which default to on. Turning background mode off stops and uninstalls the LaunchAgent and reconnects to a desktop child. Turning it back on applies next launch. Changing Start at login rewrites the LaunchAgent for the next login; the running hub keeps serving. The service and title bar update notice share authenticated health data. Stop leaves the desktop disconnected until Restart or the next app launch. The `helios` command row shows its path and whether the shell’s PATH includes it, and offers Install when it isn’t linked. CLI failures appear in the section. Tauri dev keeps its existing hub.
+General shows [BackgroundHub](BackgroundHub.tsx) for packaged macOS clients. Rust stores the background mode switch, which defaults to on. macOS manages login items. Turning background mode off stops and uninstalls the LaunchAgent and reconnects to a desktop child. Turning it back on applies next launch. The service and title bar update notice share authenticated health data. Stop leaves the desktop disconnected until Restart or the next app launch. The `helios` command row shows its path and whether the shell’s PATH includes it, and offers Install when it isn’t linked. CLI failures appear in the section. Tauri dev keeps its existing hub.
 
 ### Retained worktrees
 

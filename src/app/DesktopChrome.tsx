@@ -1,3 +1,4 @@
+import { localWeb } from "@/shared/localWeb"
 import {
   ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, FolderAddIcon,
   MessageMultiple01Icon, MoreHorizontalIcon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
@@ -147,12 +148,15 @@ function EditableTitle({ title, current, onRename }: { title: string; current: b
     onDoubleClick={onRename ? () => setEditing(title) : undefined}>{title}</FadingText>
 }
 
+const webName = localWeb && <span className="me-1 shrink-0 text-sm font-semibold tracking-tight text-foreground">Helios</span>
+
 export function HomeHeaderNavigation({ nativeOverlay, toggleSidebar, ...history }: {
   nativeOverlay: boolean
   toggleSidebar: () => void
 } & Parameters<typeof NavHistoryButtons>[0]) {
   const mac = navigator.platform.startsWith("Mac")
-  return <div className={cn("flex shrink-0 items-center gap-1.5", nativeOverlay ? "ps-[34px]" : "ps-3")} data-tauri-drag-region={nativeOverlay || undefined}>
+  return <div className={cn("flex shrink-0 items-center gap-1.5", nativeOverlay ? "ps-[34px]" : localWeb ? "ps-2" : "ps-3")} data-tauri-drag-region={nativeOverlay || undefined}>
+    {webName}
     <IconButton className={navButtonClass} label="Show sidebar" title={`Show sidebar (${mac ? "⌘B" : "Ctrl+B"})`} onClick={toggleSidebar}>
       <Icon icon={SidebarLeftIcon} size={16} />
     </IconButton>
@@ -253,8 +257,9 @@ export function SidebarHeader({ nativeOverlay, start, canGoBack, canGoForward, o
   onBack: () => void
   onForward: () => void
 }) {
-  return <div className={cn("flex h-[44px] shrink-0 items-center pe-2.5 select-none", nativeOverlay ? "ps-[34px]" : "ps-2.5")}
+  return <div className={cn("flex h-[44px] shrink-0 items-center pe-2.5 select-none", localWeb && "gap-1.5", nativeOverlay ? "ps-[34px]" : localWeb ? "ps-2" : "ps-2.5")}
     data-tauri-drag-region={nativeOverlay || undefined}>
+    {webName}
     {start}
     <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
     <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />

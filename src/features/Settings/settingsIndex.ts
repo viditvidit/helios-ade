@@ -6,6 +6,7 @@ import { isMacDesktop } from "@/shared/useMacPreference"
  * `anchor` is the DOM id of the setting's control or heading; keep it in sync with the rendered row.
  */
 export const settingsIndex: { section: SettingsSection; title: string; anchor: string; keywords?: string }[] = [
+  ...(isMacDesktop ? [{ section: "general" as const, title: "Local Web", anchor: "open-local-web", keywords: "open in browser launch code" }] : []),
   { section: "general", title: "Default editor", anchor: "default-editor", keywords: "open in editor vscode cursor" },
   ...(isMacDesktop ? [{ section: "general" as const, title: "Keep Mac awake while Helios is running", anchor: "keep-awake", keywords: "sleep idle battery power" }] : []),
   { section: "general", title: "Open files in", anchor: "file-open-mode", keywords: "edit view read-only" },
@@ -16,7 +17,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "general", title: "Allow Parallel Threads", anchor: "allow-parallel-threads", keywords: "compare models attempts worktrees" },
   { section: "general", title: "Visual replies", anchor: "visual-replies", keywords: "charts tables generative ui" },
   { section: "general", title: "Ask model", anchor: "ask-model", keywords: "side chat selection" },
-  { section: "general", title: "Background hub", anchor: "settings-background", keywords: "start login keep Helios running install command cli restart logs" },
+  { section: "general", title: "Background hub", anchor: "settings-background", keywords: "keep Helios running install command cli restart logs" },
   { section: "general", title: "Pull requests", anchor: "settings-pull-requests", keywords: "github merge squash rebase branch" },
   { section: "general", title: "Merge method", anchor: "merge-method", keywords: "squash rebase merge commit pull request" },
   { section: "general", title: "Delete branch after merging", anchor: "delete-merged-branch", keywords: "pull request cleanup" },

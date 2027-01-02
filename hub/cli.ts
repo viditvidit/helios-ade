@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { parseArgs } from "node:util"
 import { setTimeout as delay } from "node:timers/promises"
 import { hubAgent, releaseOf } from "./hubAgent.ts"
+import { desktopCommands, main as launchWeb } from "./webLauncher.ts"
 import { linkCommand } from "./hubCommand.ts"
 import { savedLoginPath } from "./loginPath.ts"
 import { chats, send, watch } from "./cliChats.ts"
@@ -15,8 +17,7 @@ type Health = {
   uncertainRuns: number, blockers: string[], canStopForUpdate: boolean,
 }
 
-async function probe(agent: Agent, previousPid?: number) {
-  const connection = readConnection(agent.dataDir)
+async function probe(agent: Agent, previousPid?: number, connection: { port: number; pid: number; token: string } | undefined = readConnection(agent.dataDir)) {
   if (!connection || connection.pid === previousPid || !alive(connection.pid)) return
   try {
     const response = await fetch(`http://127.0.0.1:${connection.port}/hub/health`, {
@@ -68,7 +69,6 @@ async function ensure(agent: Agent, options: Parameters<Agent["install"]>[0]) {
     if (!owner) {
       // Nothing is running, so this is the safe moment to move the agent to the bundled release.
       agent.install(options)
-      agent.linkByDefault()
       agent.reload()
       agent.start()
     }
@@ -99,6 +99,10 @@ export async function run(args: string[], agent = hubAgent()) {
   }
   const json = args.includes("--json")
   const [group, command, ...flags] = args.filter(arg => arg !== "--json")
+  if (!json && !desktopCommands.has(group)) {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8"))
+    return launchWeb(args, { web: join(import.meta.dirname, "../dist"), version })
+  }
   const take = (name: string) => {
     const index = flags.indexOf(name)
     if (index < 0) return
@@ -114,6 +118,41 @@ export async function run(args: string[], agent = hubAgent()) {
   }
   const done = () => {
     if (flags.length) throw new Error("Unexpected argument " + flags[0])
+  }
+  if (group === "web") {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1), allowPositionals: true,
+      options: { code: { type: "boolean" }, dev: { type: "boolean" }, json: { type: "boolean" } },
+    })
+    const [folder, ...extra] = positionals
+    if (extra.length) throw new Error("Usage: helios web [folder] [--code] [--dev]")
+    let live
+    if (values.dev) {
+      const directory = join(agent.dataDir, "..", "hub-dev")
+      const owner = lockOwner(directory)
+      if (owner) {
+        const token = readFileSync(join(directory, ".env.helios-dev"), "utf8").trim()
+        live = await probe(agent, undefined, { pid: owner.pid, token, port: 1421 })
+      }
+      if (!live) throw new Error("Start the development desktop with npm run tauri dev first.")
+    } else live = await probe(agent)
+    if (!live) {
+      if (!agent.installedPlist()) throw new Error("Open Helios on this computer first.")
+      const since = Date.now()
+      agent.start()
+      live = await started(agent, since)
+    }
+    const { port, token } = live.connection
+    const response = await fetch(`http://127.0.0.1:${port}/web/launch`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ directory: folder && resolve(folder), open: !values.code }),
+    })
+    if (response.status === 404) throw new Error("Update and restart the desktop hub to use Local Web.")
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error ?? "Could not open Local Web.")
+    if (json) return result
+    return result.opened ? "Opened Helios in your browser." : `Open ${result.url} and enter ${result.code} within two minutes.`
   }
   if (group === "open") {
     done()
@@ -151,7 +190,7 @@ export async function run(args: string[], agent = hubAgent()) {
     process.exitCode = result.exitCode
     return json ? result : result.message ? "\n" + result.message : undefined
   }
-  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, mcp, cli install or open.")
+  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, mcp, web, cli install or open.")
   switch (command) {
     case "status": {
       done()
@@ -195,20 +234,16 @@ export async function run(args: string[], agent = hubAgent()) {
       const force = command === "restart" && flag("--force")
       const source = take("--source")
       const node = take("--node")
-      const load = take("--run-at-load")
       done()
-      if (load !== undefined && load !== "true" && load !== "false") throw new Error("Expected --run-at-load true or false.")
-      if ((source || node || load || command !== "restart") && (!source || !node)) throw new Error("Supply both --source and --node.")
-      const options = source && node ? { source, node, runAtLoad: load === undefined ? undefined : load === "true" } : undefined
+      if ((source || node || command !== "restart") && (!source || !node)) throw new Error("Supply both --source and --node.")
+      const options = source && node ? { source, node } : undefined
       if (command === "ensure") return ensure(agent, options!)
-      // Install only rewrites files and the plist, so changing Start at login never stops the hub.
       if (command === "install") return { ok: true, release: agent.install(options!) }
       await checkStop(agent, force)
       const since = Date.now()
       const previousPid = readConnection(agent.dataDir)?.pid
       if (options) {
         agent.install(options)
-        agent.linkByDefault()
         await agent.stop()
         agent.reload()
         agent.start()
@@ -231,7 +266,7 @@ if (import.meta.main) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as NodeJS.ErrnoException).code
-    if (json && args[0] !== "mcp") console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch"].includes(args[0]) ? "hub" : "launchctl", message }))
+    if (json && args[0] !== "mcp") console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch", "web"].includes(args[0]) ? "hub" : "launchctl", message }))
     else console.error(message)
     process.exitCode = 1
   }
