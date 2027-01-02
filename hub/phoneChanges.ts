@@ -3,6 +3,8 @@ import { basename } from "node:path"
 import { promisify } from "node:util"
 import { projectVisible } from "../src/shared/hub.ts"
 import type { PhoneChangeFile, PhoneChatChanges } from "../src/shared/phone.ts"
+import { turnFileChanges, type FileChanges } from "../src/shared/turnFileChanges.ts"
+import { turnForFileSummary } from "./orchestrationStore.ts"
 import { runWorkspace, type MentionDeps } from "./phoneMentions.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -23,12 +25,28 @@ async function newFile(deps: MentionDeps, directory: string, path: string): Prom
   return { patch: patch.slice(0, MAX_PATCH_CHARS), ...(read.truncated ? {} : { additions: lines.length, deletions: 0 }), ...(truncated ? { truncated } : {}) }
 }
 
-function recordedPatch(store: Store, hash?: string): Partial<PhoneChangeFile> {
-  if (!hash) return {}
-  try {
-    const patch = store.artifact(hash).toString("utf8")
-    return { patch: patch.slice(0, MAX_PATCH_CHARS), ...(patch.length > MAX_PATCH_CHARS ? { truncated: true } : {}) }
-  } catch { return {} }
+function recordedFile(store: Store, file: FileChanges): PhoneChangeFile {
+  const { path, additions, deletions } = file
+  let patch = file.patches?.join("\n")
+  if (file.patch) {
+    try { patch = store.artifact(file.patch.hash).toString("utf8") } catch { /* Only the counts remain. */ }
+  }
+  return { path, additions, deletions, patch: patch?.slice(0, MAX_PATCH_CHARS), ...(patch && patch.length > MAX_PATCH_CHARS ? { truncated: true } : {}) }
+}
+
+/** Reply cards always refer to the saved turn, even after a commit or a chat move. */
+export function phoneReplyChanges({ store, runtime }: MentionDeps, chatId: string, turnId: string, path: string | null): PhoneChatChanges {
+  const run = runtime.recordedRun(turnId)
+  if (run && (run.threadId !== chatId || run.turn.id !== turnId)) throw new Error("Reply not found.")
+  const turn = run ? turnForFileSummary(run.turn) : store.orchestration.savedFileSummary(chatId, turnId)
+  if (!turn) throw new Error("Reply not found.")
+  const directory = run?.executionDirectory ?? run?.request.directory
+  const files = turnFileChanges(turn, directory).filter(file => path === null || file.path === path)
+  if (!files.length) throw new Error("The requested changes are unavailable for this reply.")
+  return {
+    source: "turn", computerId: run?.hostId, folder: directory && basename(directory), branch: run?.branch,
+    files: files.map(file => recordedFile(store, file)),
+  }
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -157,12 +175,7 @@ export async function phoneChatChanges(deps: MentionDeps, chatId: string): Promi
     folder,
     ...(branch ? { branch } : {}),
     ...(inWorktree ? { inWorktree: true } : {}),
-    files: turnFiles.map(file => ({
-      path: file.path,
-      ...(file.additions !== undefined ? { additions: file.additions } : {}),
-      ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
-      ...recordedPatch(store, file.patch?.hash),
-    })),
+    files: turnFiles.map(file => recordedFile(store, file)),
     source: "turn",
   }
 }

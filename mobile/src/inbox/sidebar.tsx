@@ -5,6 +5,7 @@ import { useCallback, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { loadedChat, useInbox } from "@/hub"
+import { HeliosTitle } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { setSidebar, sidebarWidth } from "@/ui/panes"
 import { useTheme } from "@/ui/theme"
@@ -32,6 +33,7 @@ export function Sidebar() {
   return (
     <View style={[styles.root, { borderColor: theme.border, backgroundColor: theme.background }]}>
       <View style={styles.header}>
+        <View style={{ flex: 1, paddingLeft: 10 }}><HeliosTitle /></View>
         <HeaderButton label="Hide sidebar" icon={SidebarLeftIcon} onPress={() => setSidebar(false)} />
         <HeaderButton label="Settings" icon={Settings01Icon} onPress={() => { if (pathname !== "/settings") router.push("/settings") }} />
       </View>

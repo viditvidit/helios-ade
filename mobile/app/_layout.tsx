@@ -29,6 +29,8 @@ export default function Layout() {
     if (!paired) clearAllDrafts()
   }, [paired])
 
+  // Keep both screens below the navigation bar throughout an interactive back swipe.
+  const solidHeader = { headerTransparent: false, headerBlurEffect: undefined, headerStyle: { backgroundColor: theme.background } }
   const base = useColorScheme() === "dark" ? DarkTheme : DefaultTheme
   const colors = { ...base.colors, background: theme.background, card: theme.background, text: theme.foreground, primary: theme.foreground, border: theme.border }
   return (
@@ -42,11 +44,10 @@ export default function Layout() {
             <View style={{ flex: 1 }}>
               <Stack screenOptions={{ headerTransparent: process.env.EXPO_OS === "ios", headerBlurEffect: "systemChromeMaterial", scrollEdgeEffects: { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }, headerShadowVisible: false, headerBackButtonDisplayMode: "minimal" }}>
                 <Stack.Protected guard={paired} redirectTo={{ name: "pair" }}>
-                  {/* A bar blur would cover the large title, and iOS already softens a plain list beneath the bar. */}
-                  <Stack.Screen name="index" options={{ headerBlurEffect: undefined, scrollEdgeEffects: undefined }} />
+                  <Stack.Screen name="index" options={solidHeader} />
                   <Stack.Screen name="status/[status]" />
-                  <Stack.Screen name="chat/[id]" />
-                  <Stack.Screen name="changes/[id]" />
+                  <Stack.Screen name="chat/[id]" options={solidHeader} />
+                  <Stack.Screen name="changes/[id]" options={solidHeader} />
                   <Stack.Screen name="files/[id]" />
                   <Stack.Screen name="scratchpad/[id]" />
                   <Stack.Screen name="settings" />

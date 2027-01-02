@@ -1,4 +1,4 @@
-import { AiChat01Icon, AtIcon, Camera01Icon, File01Icon, GitCompareIcon, Image01Icon, Shield01Icon } from "@hugeicons/core-free-icons"
+import { AiChat01Icon, AtIcon, Camera01Icon, File01Icon, GitPullRequestIcon, Image01Icon, Shield01Icon } from "@hugeicons/core-free-icons"
 import * as Haptics from "expo-haptics"
 import { useEffect, useRef, useState } from "react"
 import { StyleSheet, View } from "react-native"
@@ -86,7 +86,7 @@ export function ChatOptionsSheet({ page: openedOn, onClose, controls, attachment
             </>
           )}
           {onMention && <SheetRow title="Mention a file, app, or chat" icon={<Icon icon={AtIcon} size={21} />} onPress={closeThen(onMention)} />}
-          {onOpenChanges && <SheetRow title="Review changes" chevron icon={<Icon icon={GitCompareIcon} size={21} />} onPress={closeThen(onOpenChanges)} />}
+          {onOpenChanges && <SheetRow title="Review changes" chevron icon={<Icon icon={GitPullRequestIcon} size={21} />} onPress={closeThen(onOpenChanges)} />}
         </>
       )}
       {page === "model" && <ModelPicker controls={controls} onDone={done} />}

@@ -25,7 +25,7 @@ export function InboxScreen() {
   return (
     <>
       <InboxList query={query} onComputerChange={setComputerId} />
-      <Stack.Screen.Title large>Chats</Stack.Screen.Title>
+      <Stack.Screen options={{ title: "" }} />
       <Stack.SearchBar
         placeholder="Search chats"
         placement="integratedButton"
@@ -40,9 +40,6 @@ export function InboxScreen() {
             <Stack.Toolbar.MenuAction isOn={byProject} onPress={() => setGrouping("projects")}>Projects</Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
           <Stack.Toolbar.Menu inline>
-            <Stack.Toolbar.MenuAction icon="gauge.with.needle" onPress={() => router.push("/usage")}>
-              Usage
-            </Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction icon="gearshape" onPress={() => router.push("/settings")}>
               Settings
             </Stack.Toolbar.MenuAction>

@@ -3,7 +3,6 @@ import type { TurnFileChange } from "@helios/shared/runner"
 import { participantDisplayLabel, type Approval, type ApprovalAnswer, type ProviderKind } from "@helios/shared/runtime"
 import { FlashList, type FlashListRef, type ListRenderItemInfo } from "@shopify/flash-list"
 import * as Haptics from "expo-haptics"
-import { useHeaderHeight } from "expo-router/react-navigation"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
@@ -29,15 +28,16 @@ import { formatEffort } from "./composer-controls"
 import { DelegationCards } from "./delegation-cards"
 import { Markdown } from "./markdown"
 import { formatModelName, resolveModel } from "./model-names"
-import { PromptText } from "./prompt-text"
-import { formatDuration, splitTurnParts, TurnWork, useElapsedMs } from "./turn-work"
+import { splitTurnParts, TurnWork, useElapsedMs } from "./turn-work"
+
+type OpenReplyChanges = (turnId: string, file?: string) => void
 
 export type TranscriptProps = {
   detail: ChatDetail
   live: boolean
   onAnswer: (answer: ApprovalAnswer) => Promise<void>
   onSend?: (prompt: string) => void
-  onOpenChanges?: (file?: string) => void
+  onOpenChanges?: OpenReplyChanges
   onOpenDelegation?: (delegation: Delegation) => void
   onLoadEarlier: () => void
   onRetryOutbox: (messageId: string) => void
@@ -69,11 +69,13 @@ function commonPrefixLength(lists: readonly (readonly string[])[]): number {
 }
 
 const ChangedFilesCard = memo(function ChangedFilesCard({
+  turnId,
   files,
   onOpenChanges,
 }: {
+  turnId: string
   files: TurnFileChange[]
-  onOpenChanges?: (file?: string) => void
+  onOpenChanges?: OpenReplyChanges
 }) {
   const theme = useTheme()
   const { duplicateNames, trimPrefix } = useMemo(() => {
@@ -102,7 +104,7 @@ const ChangedFilesCard = memo(function ChangedFilesCard({
         disabled={!onOpenChanges}
         accessibilityRole={onOpenChanges ? "button" : "text"}
         accessibilityLabel={onOpenChanges ? `${heading}. Review changes` : heading}
-        onPress={() => onOpenChanges?.()}
+        onPress={() => onOpenChanges?.(turnId)}
         style={({ pressed }) => [styles.cardHeaderRow, pressed && onOpenChanges && styles.pressed]}
       >
         <Text style={[styles.cardCaption, { color: theme.muted }]}>{heading}</Text>
@@ -128,7 +130,7 @@ const ChangedFilesCard = memo(function ChangedFilesCard({
               accessible
               accessibilityRole={onOpenChanges ? "button" : "text"}
               accessibilityLabel={label}
-              onPress={() => onOpenChanges?.(file.path)}
+              onPress={() => onOpenChanges?.(turnId, file.path)}
               style={({ pressed }) => [styles.fileRow, pressed && onOpenChanges && styles.pressed]}
             >
               <FileTypeIcon path={file.path} size={15} />
@@ -208,13 +210,15 @@ const TurnItem = memo(function TurnItem({
   waitingForApproval: boolean
   catalogModel?: Model
   onSend?: (prompt: string) => void
-  onOpenChanges?: (file?: string) => void
+  onOpenChanges?: OpenReplyChanges
   onOpenDelegation?: (delegation: Delegation) => void
 }) {
   const theme = useTheme()
   const live = turn.state === "starting" || turn.state === "running"
   const elapsedMs = useElapsedMs(turn.startedAt, turn.finishedAt, live)
-  const { work, reply } = useMemo(() => splitTurnParts(turn.parts), [turn.parts])
+  const { work, reply } = useMemo(() => live
+    ? { work: turn.parts, reply: "" }
+    : splitTurnParts(turn.parts), [live, turn.parts])
   const { body: promptBody, images: userImages } = useMemo(
     () => extractPromptImages(chatId, turn.prompt, turn.attachments, turn.images),
     [chatId, turn.attachments, turn.images, turn.prompt],
@@ -249,7 +253,7 @@ const TurnItem = memo(function TurnItem({
 
       {promptBody.length > 0 && (
         <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
-          <PromptText text={promptBody} skillNames={turn.skillNames} style={styles.promptText} />
+          <Markdown prompt text={promptBody} skillNames={turn.skillNames} />
         </View>
       )}
 
@@ -263,13 +267,11 @@ const TurnItem = memo(function TurnItem({
                 {modelName}{effort ? ` · ${effort}` : ""}
               </Text>
             )}
-            {live && elapsedMs !== undefined && (
-              <Text style={[styles.metaAgent, { color: theme.muted }]}>· {formatDuration(elapsedMs)}</Text>
-            )}
           </View>
         )}
 
-        <TurnWork turnId={turn.id} work={work} elapsedMs={elapsedMs} live={live} waitingForApproval={waitingForApproval} />
+        <TurnWork turnId={turn.id} chatId={chatId} skillNames={turn.skillNames} onSend={onSend}
+          work={work} elapsedMs={elapsedMs} live={live} waitingForApproval={waitingForApproval} />
 
         {delegations.length > 0 && onOpenDelegation && (
           <DelegationCards delegations={delegations} onOpen={onOpenDelegation} />
@@ -282,9 +284,9 @@ const TurnItem = memo(function TurnItem({
           </View>
         )}
 
-        {reply.length > 0 && <Markdown text={reply} chatId={chatId} settled={!live} skillNames={turn.skillNames} onSend={onSend} />}
+        {reply.length > 0 && <Markdown text={reply} chatId={chatId} skillNames={turn.skillNames} onSend={onSend} />}
         {replyImages.length > 0 && <ChatImageGallery images={replyImages} />}
-        {turn.files.length > 0 && <ChangedFilesCard key={turn.id} files={turn.files} onOpenChanges={onOpenChanges} />}
+        {turn.files.length > 0 && <ChangedFilesCard key={turn.id} turnId={turn.id} files={turn.files} onOpenChanges={onOpenChanges} />}
         <TurnStatus state={turn.state} error={turn.error} />
         {(canShare || canRetry) && (
           <View style={styles.replyActions}>
@@ -346,7 +348,7 @@ function PendingPrompt({ message }: { message: QueuedMessage | OutboxMessage }) 
       <AttachmentNames files={message.attachments} />
       {!!message.prompt && (
         <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
-          <PromptText text={message.prompt} style={styles.promptText} />
+          <Markdown prompt text={message.prompt} />
         </View>
       )}
     </>
@@ -439,9 +441,6 @@ export function Transcript({
   const insets = useSafeAreaInsets()
   const { models } = useInbox()
   const modelMap = useMemo(() => new Map(models.map(item => [item.id, item])), [models])
-  // Padding for the transparent iOS header. An automatic inset arrives after the first layout and leaves the opening scroll short.
-  const headerHeight = useHeaderHeight()
-  const topPadding = process.env.EXPO_OS === "ios" ? headerHeight + 12 : 12
   const bottomPadding = Math.max(insets.bottom, 12) + 128
 
   const listRef = useRef<FlashListRef<TranscriptItem>>(null)
@@ -637,7 +636,7 @@ export function Transcript({
 
   if (detail.turns === undefined) {
     return (
-      <View style={[styles.loadingScreen, { backgroundColor: theme.background, paddingTop: topPadding }]}>
+      <View style={[styles.loadingScreen, { backgroundColor: theme.background }]}>
         <ActivityIndicator accessibilityLabel="Loading conversation" color={theme.muted} />
       </View>
     )
@@ -656,9 +655,9 @@ export function Transcript({
         initialScrollIndex={items.length > 0 ? items.length - 1 : undefined}
         maintainVisibleContentPosition={maintainPosition}
         style={[styles.scroll, { backgroundColor: theme.background, opacity: ready ? 1 : 0 }]}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: topPadding, paddingBottom: bottomPadding }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: bottomPadding }}
         contentInsetAdjustmentBehavior="never"
-        scrollIndicatorInsets={{ top: topPadding, bottom: bottomPadding }}
+        scrollIndicatorInsets={{ bottom: bottomPadding }}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
@@ -695,14 +694,13 @@ const styles = StyleSheet.create({
   itemSpacing: { paddingBottom: 20 },
   promptBubble: {
     alignSelf: "flex-end",
-    maxWidth: "84%",
+    maxWidth: "90%",
     borderRadius: 18,
     borderCurve: "continuous",
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
   attachment: { flexDirection: "row", alignItems: "center", gap: 8 },
-  promptText: { fontSize: 16, lineHeight: 22 },
   replyColumn: { gap: 8 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   metaAgent: { fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },

@@ -130,8 +130,8 @@ export type HubActions = {
     kind?: string
     folder?: { hostId: string; directory: string; path: string }
   }): Promise<MentionResult>
-  /** Fetches changed files and unified diffs for a chat's active checkout. */
-  chatChanges(chatId: string): Promise<ChatChanges>
+  /** Fetches the active checkout or one reply’s recorded changes. */
+  chatChanges(chatId: string, turnId?: string, file?: string): Promise<ChatChanges>
   /** Call before opening a delegated chat, which is not in the inbox. */
   openDelegation(parentId: string, delegation: Delegation): void
   /** Authenticated image/artifact URL for React Native `<Image source={...} />`, or undefined when unpaired. */

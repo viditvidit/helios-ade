@@ -1,14 +1,12 @@
 import {
   ArrowUpRight01Icon,
   Folder01Icon,
-  GitBranchIcon,
-  GitCompareIcon,
+  FolderOpenIcon,
   GitPullRequestIcon,
   HelpCircleIcon,
   MessageMultiple01Icon,
   Note01Icon,
 } from "@hugeicons/core-free-icons"
-import { useHeaderHeight } from "expo-router/react-navigation"
 import { useRouter } from "expo-router"
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
@@ -22,7 +20,7 @@ import { age } from "@/inbox/groups"
 import { errorMessage } from "@/pairing/pair-link"
 import { AgentIcon } from "@/ui/agent-icon"
 import { HeliosMark } from "@/ui/helios-mark"
-import { Icon } from "@/ui/icon"
+import { Icon, workspaceBranchIcon } from "@/ui/icon"
 import { SheetRow } from "@/ui/sheet-row"
 import { useTheme } from "@/ui/theme"
 
@@ -37,7 +35,6 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
 }) {
   const theme = useTheme()
   const router = useRouter()
-  const headerHeight = useHeaderHeight()
   const insets = useSafeAreaInsets()
   const { projects, computers, models, chats } = useInbox()
   const { chat, sideChats, delegations, parentId } = detail
@@ -80,11 +77,10 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
 
   return (
     <ScrollView
-      contentContainerStyle={{ paddingTop: (process.env.EXPO_OS === "ios" ? headerHeight : 0) + 4, paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+      contentContainerStyle={{ paddingTop: 4, paddingBottom: Math.max(insets.bottom, 16) + 16 }}
       refreshControl={(
         <RefreshControl
           refreshing={refreshing}
-          progressViewOffset={headerHeight}
           tintColor={theme.muted}
           onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)) }}
         />
@@ -102,7 +98,7 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
           <SheetRow
             title={`${files.length} ${files.length === 1 ? "file" : "files"} changed`}
             chevron
-            icon={<Icon icon={GitCompareIcon} size={21} />}
+            icon={<Icon icon={GitPullRequestIcon} size={21} />}
             trailing={<Counts {...totals} />}
             accessibilityLabel={`${files.length} ${files.length === 1 ? "file" : "files"} changed, ${totals.additions} additions, ${totals.deletions} deletions`}
             onPress={onOpenChanges}
@@ -170,9 +166,9 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
       )}
 
       <Section title="Workspace">
-        <SheetRow title={project?.name ?? chat.folder} subtitle={project && chat.folder !== project.name ? chat.folder : undefined} icon={<Icon icon={Folder01Icon} size={21} />} />
+        <SheetRow title={project?.name ?? chat.folder} subtitle={project && chat.folder !== project.name ? chat.folder : undefined} icon={<Icon icon={FolderOpenIcon} size={21} />} />
         {Boolean(chat.branch) && (
-          <SheetRow title={chat.branch ?? ""} subtitle={chat.inWorktree ? "Worktree" : undefined} icon={<Icon icon={GitBranchIcon} size={21} />} />
+          <SheetRow title={chat.branch ?? ""} subtitle={chat.inWorktree ? "Worktree" : undefined} icon={<Icon icon={workspaceBranchIcon} size={21} />} />
         )}
         {computer && (
           <SheetRow

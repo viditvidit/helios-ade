@@ -380,8 +380,15 @@ export const hub: HubActions = {
     }
     return call<PhoneMentionResult>(`/mentions?${params.toString()}`)
   },
-  chatChanges(chatId) {
-    return call<PhoneChatChanges>(`/chats/${chatId}/changes`)
+  async chatChanges(chatId, turnId, file) {
+    if (!turnId) return call<PhoneChatChanges>(`/chats/${chatId}/changes`)
+    const query = file ? `?path=${encodeURIComponent(file)}` : ""
+    try {
+      return await call<PhoneChatChanges>(`/chats/${chatId}/turns/${encodeURIComponent(turnId)}/changes${query}`)
+    } catch (error) {
+      if (error instanceof HubError && error.status === 404) throw new HubError("Update Helios on your computer to review changes from a reply.", 404)
+      throw error
+    }
   },
   openDelegation(parentId, { childChatId: id, title, computerId, folder, branch, providerKind, agentId, modelId, reasoningEffort, state, startedAt }) {
     const parent = inbox.get(parentId)

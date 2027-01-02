@@ -1,10 +1,11 @@
-import { ArrowDown01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ArrowDown01Icon, ArrowRight01Icon, ComputerTerminal01Icon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import type { ToolAction, ToolPart, TranscriptPart } from "@helios/shared/runner"
 import { memo, useEffect, useState } from "react"
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
+import { Pressable, StyleSheet, Text, View } from "react-native"
+import { HeliosMark } from "@/ui/helios-mark"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { monoFont } from "./markdown"
+import { Markdown, monoFont } from "./markdown"
 
 const wording: Record<ToolAction["kind"], [string, string, string, string]> = {
   read: ["Reading", "Read", "file", "files"],
@@ -94,23 +95,6 @@ export function toolStepLabel(part: ToolPart, live: boolean): string {
   return `${running ? present : past} ${first ? subject : plural}`
 }
 
-function firstLine(text: string): string {
-  const line = text.split("\n").map(value => value.trim()).find(Boolean) ?? ""
-  return line.replace(/^\*\*|\*\*$/g, "")
-}
-
-export function latestStepSummary(work: TranscriptPart[], live: boolean): string {
-  const activeTool = live
-    ? [...work].reverse().find((part): part is ToolPart => part.type === "tool" && pendingStatuses.has(part.status))
-    : undefined
-  const target = activeTool ?? work[work.length - 1]
-  if (!target) return "Working…"
-  if (target.type === "tool") return toolStepLabel(target, live)
-  // The thinking itself shows only when the steps are open.
-  if (target.phase === "reasoning") return "Thinking…"
-  return firstLine(target.text) || "Working…"
-}
-
 function truncateOutput(output: string): string {
   const trimmed = output.trim()
   if (trimmed.length <= maxOutputChars) return trimmed
@@ -119,27 +103,31 @@ function truncateOutput(output: string): string {
 
 type TurnWorkProps = {
   turnId: string
+  chatId: string
+  skillNames?: readonly string[]
+  onSend?: (prompt: string) => void
   work: TranscriptPart[]
   elapsedMs?: number
   live: boolean
   waitingForApproval?: boolean
 }
 
-export const TurnWork = memo(function TurnWork({ turnId, work, elapsedMs, live, waitingForApproval }: TurnWorkProps) {
+export const TurnWork = memo(function TurnWork({ turnId, chatId, skillNames, onSend, work, elapsedMs, live, waitingForApproval }: TurnWorkProps) {
   const theme = useTheme()
   // Tie expansion to turnId so FlashList cell recycling never leaks open steps to another turn.
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const expanded = expandedId === turnId
   if (!work.length) return null
 
-  const summary = live
-    ? latestStepSummary(work, true)
-    : elapsedMs !== undefined
-      ? `Worked for ${formatDuration(elapsedMs)}`
-      : work.length === 1 ? "1 step" : `${work.length} steps`
-
+  const preview = live && !expanded
+  const latest = preview && work.findLast(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim())
+  const tools = preview ? work.filter(part => part.type === "tool") : []
+  const tool = tools.findLast(part => pendingStatuses.has(part.status)) ?? tools.at(-1)
   const stepCount = `${work.length} ${work.length === 1 ? "step" : "steps"}`
-  const a11yLabel = `${summary}, ${stepCount}`
+  const summary = elapsedMs !== undefined
+    ? `${live ? "Working" : "Worked"} for ${formatDuration(elapsedMs)}`
+    : live ? "Working…" : stepCount
+  const a11yLabel = summary === stepCount ? summary : `${summary}, ${stepCount}`
 
   return (
     <View style={styles.container}>
@@ -151,29 +139,34 @@ export const TurnWork = memo(function TurnWork({ turnId, work, elapsedMs, live, 
         onPress={() => setExpandedId(current => current === turnId ? null : turnId)}
         style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
       >
-        {live && !waitingForApproval && (
-          <ActivityIndicator size="small" color={theme.muted} style={styles.spinner} />
-        )}
+        {live && (waitingForApproval ? <Icon icon={HelpCircleIcon} size={16} color="attention" /> : <HeliosMark size={16} />)}
         <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.triggerText, { color: theme.muted }]}>
           {summary}
         </Text>
         <Icon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={15} color="muted" />
       </Pressable>
 
+      {latest && latest.type === "text" && (
+        <Markdown text={latest.text} chatId={chatId} settled={false} skillNames={skillNames} onSend={onSend} />
+      )}
+      {tool && (
+        <Pressable accessibilityRole="button" accessibilityHint="Expands work steps" onPress={() => setExpandedId(turnId)}
+          style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}>
+          <Icon icon={ComputerTerminal01Icon} size={15} color="muted" />
+          <Text numberOfLines={1} style={[styles.triggerText, { color: theme.muted }]}>{toolStepLabel(tool, true)}</Text>
+          {tools.length > 1 && <Text style={[styles.noteText, { color: theme.muted }]}>+{tools.length - 1} {tools.length === 2 ? "step" : "steps"}</Text>}
+        </Pressable>
+      )}
+
       {expanded && (
         <View style={[styles.steps, { borderLeftColor: theme.border }]}>
           {work.map((part, index) => {
             if (part.type !== "tool") {
+              if (part.phase !== "reasoning") {
+                return <Markdown key={index} text={part.text} chatId={chatId} settled={!live} skillNames={skillNames} onSend={onSend} />
+              }
               return (
-                <Text
-                  key={index}
-                  selectable
-                  style={[
-                    styles.noteText,
-                    part.phase === "reasoning" && styles.reasoningText,
-                    { color: theme.muted },
-                  ]}
-                >
+                <Text key={index} selectable style={[styles.noteText, styles.reasoningText, { color: theme.muted }]}>
                   {part.text.trim()}
                 </Text>
               )
@@ -230,7 +223,6 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   pressed: { opacity: 0.6 },
-  spinner: { transform: [{ scale: 0.78 }] },
   triggerText: { fontSize: 14, lineHeight: 20, flexShrink: 1, fontVariant: ["tabular-nums"] },
   steps: { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 12, marginLeft: 4, gap: 10, paddingVertical: 4 },
   noteText: { fontSize: 14, lineHeight: 20 },

@@ -1,8 +1,9 @@
 import { Stack } from "expo-router"
 import { Text, View } from "react-native"
 import { InboxScreen } from "@/inbox/inbox-screen"
-import { SidebarButton } from "@/inbox/sidebar-button"
-import { usePanes } from "@/ui/panes"
+import { HeliosTitle } from "@/ui/helios-mark"
+import { setSidebar, usePanes } from "@/ui/panes"
+import { sidebarLeft } from "@/ui/toolbar-icons"
 import { useTheme } from "@/ui/theme"
 
 /** The chat list, or an empty pane when the sidebar already shows the list. */
@@ -11,7 +12,12 @@ export default function Index() {
   return (
     <>
       {sidebar ? <NoChat /> : <InboxScreen />}
-      {wide && !sidebar && <SidebarButton />}
+      {!sidebar && (
+        <Stack.Toolbar placement="left">
+          {wide && <Stack.Toolbar.Button icon={sidebarLeft} accessibilityLabel="Show sidebar" onPress={() => setSidebar(true)} />}
+          <Stack.Toolbar.View hidesSharedBackground><HeliosTitle /></Stack.Toolbar.View>
+        </Stack.Toolbar>
+      )}
     </>
   )
 }

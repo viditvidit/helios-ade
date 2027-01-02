@@ -5,7 +5,6 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native"
 import { hub, useConnection, useInbox, type InboxChat } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { UsageSummary } from "@/usage"
 import { ChatRow, closeOpenRow } from "./chat-row"
 import { ComputerTabs } from "./computer-tabs"
 import { ConnectionStatus } from "./connection-status"
@@ -118,8 +117,6 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
   const showComputers = inbox.loaded && inbox.computers.length > 1
   const showTiles = inbox.loaded && hasAnyChats && !grouped && !byProject && !searching
 
-  const showUsage = inbox.loaded && !searching
-
   const selectComputer = useCallback((next: string) => {
     setComputer(next)
     onComputerChange(next === "all" ? undefined : next)
@@ -132,9 +129,8 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
         <ComputerTabs label="Computers" all computers={inbox.computers} selected={computer} onSelect={selectComputer} />
       )}
       {showTiles && <StatusTiles chats={chats} computerId={computerId} />}
-      {showUsage && <UsageSummary />}
     </View>
-  ), [chats, computer, computerId, connection, inbox.computers, selectComputer, showComputers, showTiles, showUsage])
+  ), [chats, computer, computerId, connection, inbox.computers, selectComputer, showComputers, showTiles])
 
   const empty = useMemo(() => {
     if (!inbox.loaded) {

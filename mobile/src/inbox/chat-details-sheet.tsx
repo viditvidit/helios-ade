@@ -1,4 +1,4 @@
-import { ArrowUpRight01Icon, Folder01Icon, GitBranchIcon, GitPullRequestIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon, FolderOpenIcon, GitPullRequestIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import { participantDisplayLabel } from "@helios/shared/runtime"
 import { Linking, StyleSheet, View } from "react-native"
 import { formatEffort } from "@/chat/composer-controls"
@@ -7,7 +7,7 @@ import { formatPlainTitle } from "@/chat/prompt-text"
 import { useInbox, type Computer, type InboxChat, type Model, type Project } from "@/hub"
 import { AgentIcon } from "@/ui/agent-icon"
 import { BottomSheet } from "@/ui/bottom-sheet"
-import { Icon } from "@/ui/icon"
+import { Icon, workspaceBranchIcon } from "@/ui/icon"
 import { SheetRow } from "@/ui/sheet-row"
 import { computerIcon } from "./computer-tabs"
 import { age } from "./groups"
@@ -76,10 +76,10 @@ export function ChatDetailsSheet({
         />
       )}
       {(project || folder) && (
-        <SheetRow title={project?.name ?? folder ?? ""} subtitle={project ? folder : undefined} icon={<Icon icon={Folder01Icon} size={21} />} />
+        <SheetRow title={project?.name ?? folder ?? ""} subtitle={project ? folder : undefined} icon={<Icon icon={FolderOpenIcon} size={21} />} />
       )}
       {(branch || worktreeLabel) && (
-        <SheetRow title={branch ?? worktreeLabel ?? ""} subtitle={branch ? worktreeLabel : undefined} icon={<Icon icon={GitBranchIcon} size={21} />} />
+        <SheetRow title={branch ?? worktreeLabel ?? ""} subtitle={branch ? worktreeLabel : undefined} icon={<Icon icon={workspaceBranchIcon} size={21} />} />
       )}
       {(chat.pullRequests ?? []).map(url => (
         <SheetRow

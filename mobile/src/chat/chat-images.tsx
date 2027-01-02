@@ -2,7 +2,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import type { ChatAttachment } from "@helios/shared/chatAttachments"
 import type { ReplyMedia } from "@helios/shared/replyMedia"
 import { memo, useState } from "react"
-import { Image, type ImageSourcePropType, Modal, Pressable, StyleSheet, Text, View } from "react-native"
+import { Image, type ImageSourcePropType, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { hub } from "@/hub"
 import { Icon } from "@/ui/icon"
@@ -108,9 +108,11 @@ export function buildReplyMediaImages(media?: ReplyMedia[]): DisplayImage[] {
 export const ChatImageCard = memo(function ChatImageCard({
   image,
   compact = false,
+  prompt = false,
 }: {
   image: DisplayImage
   compact?: boolean
+  prompt?: boolean
 }) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
@@ -138,10 +140,10 @@ export const ChatImageCard = memo(function ChatImageCard({
         <Image
           source={image.source}
           accessibilityLabel={image.alt}
-          resizeMode="cover"
+          resizeMode={prompt ? "contain" : "cover"}
           onError={() => setFailed(true)}
           style={[
-            compact ? styles.thumbCompact : styles.thumbWide,
+            prompt ? styles.thumbPrompt : compact ? styles.thumbCompact : styles.thumbWide,
             { backgroundColor: theme.secondary, borderColor: theme.border },
           ]}
         />
@@ -181,16 +183,24 @@ export const ChatImageGallery = memo(function ChatImageGallery({
   align?: "start" | "end"
 }) {
   if (!images.length) return null
+  if (align === "end") {
+    return (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptImages}>
+        {images.map(image => <ChatImageCard key={image.key} image={image} prompt />)}
+      </ScrollView>
+    )
+  }
   return (
-    <View style={[styles.gallery, align === "end" && styles.galleryEnd]}>
-      {images.map(image => <ChatImageCard key={image.key} image={image} compact={images.length > 1 || align === "end"} />)}
+    <View style={styles.gallery}>
+      {images.map(image => <ChatImageCard key={image.key} image={image} compact={images.length > 1} />)}
     </View>
   )
 })
 
 const styles = StyleSheet.create({
   gallery: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  galleryEnd: { justifyContent: "flex-end", maxWidth: "86%", alignSelf: "flex-end" },
+  promptImages: { flexGrow: 1, justifyContent: "flex-end", gap: 6 },
+  thumbPrompt: { width: 78, height: 60, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
   thumbWrap: { gap: 4 },
   thumbCompact: { width: 132, height: 132, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
   thumbWide: { width: 260, height: 184, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },

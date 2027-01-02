@@ -1,6 +1,6 @@
 import { participantDisplayLabel, type ApprovalAnswer } from "@helios/shared/runtime"
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router"
-import { useHeaderHeight, useNavigationState } from "expo-router/react-navigation"
+import { useNavigationState } from "expo-router/react-navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import {
@@ -29,7 +29,6 @@ export default function Chat() {
   const router = useRouter()
   const depth = useNavigationState(state => state.index)
   const theme = useTheme()
-  const headerHeight = useHeaderHeight()
   const detail = useChat(id)
   const inbox = useInbox()
   const connection = useConnection()
@@ -164,8 +163,8 @@ export default function Chat() {
     hub.send(id, prompt, settings, files)
   }, [controls.turnSettings, id])
 
-  const handleOpenChanges = useCallback((file?: string) => {
-    router.push({ pathname: "/changes/[id]", params: file ? { id, file } : { id } })
+  const handleOpenChanges = useCallback((turnId?: string, file?: string) => {
+    router.push({ pathname: "/changes/[id]", params: { id, turnId, file } })
   }, [id, router])
 
   const handleOpenDelegation = useCallback((delegation: Delegation) => {
@@ -192,7 +191,6 @@ export default function Chat() {
   const agentName = participantDisplayLabel(controls.model?.providerKind === "acp" ? controls.model.provider : undefined, controls.model?.providerKind ?? chat.providerKind ?? "codex")
   // The list is already on screen, so there is nothing to go back to.
   const firstBesideList = sidebar && depth <= 1
-  const noticeTop = process.env.EXPO_OS === "ios" ? headerHeight + 4 : 8
 
   return (
     <>
@@ -215,12 +213,12 @@ export default function Chat() {
           onEditOutbox={handleEditOutbox}
         />
         {computer && !computer.available && !deleting && !deleteError && (
-          <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
+          <View pointerEvents="box-none" style={styles.headerNoticeWrap}>
             <DeviceOfflineBanner computer={computer} onPress={() => setOfflineOpen(true)} />
           </View>
         )}
         {(deleting || deleteError) && (
-          <View pointerEvents="box-none" style={[styles.headerNoticeWrap, { top: noticeTop }]}>
+          <View pointerEvents="box-none" style={styles.headerNoticeWrap}>
             <Pressable
               disabled={deleting}
               onPress={() => setDeleteError(undefined)}
@@ -332,6 +330,7 @@ const styles = StyleSheet.create({
   subtitleText: { fontSize: 12.5, lineHeight: 17 },
   headerNoticeWrap: {
     position: "absolute",
+    top: 8,
     left: 16,
     right: 16,
     alignItems: "center",

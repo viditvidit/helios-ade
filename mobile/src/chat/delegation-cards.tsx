@@ -1,11 +1,11 @@
-import { ArrowUpRight01Icon, GitBranchIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import { participantDisplayLabel } from "@helios/shared/runtime"
 import { memo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { useInbox, type Computer, type Delegation, type Model } from "@/hub"
 import { computerIcon } from "@/inbox/computer-tabs"
 import { AgentIcon } from "@/ui/agent-icon"
-import { Icon, type ThemeColor } from "@/ui/icon"
+import { Icon, workspaceBranchIcon, type ThemeColor } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
 import { formatEffort } from "./composer-controls"
 import { formatModelName, resolveModel } from "./model-names"
@@ -80,7 +80,7 @@ const DelegationCard = memo(function DelegationCard({ delegation, computer, mode
             )}
             {Boolean(branch) && (
               <View style={[styles.group, styles.branch]}>
-                <Icon icon={GitBranchIcon} size={13} color="muted" />
+                <Icon icon={workspaceBranchIcon} size={13} color="muted" />
                 <Text numberOfLines={1} style={[detail, styles.branch]}>{branch}</Text>
               </View>
             )}

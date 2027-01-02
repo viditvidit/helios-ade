@@ -1,7 +1,7 @@
 import { CheckmarkCircle02Icon, CircleIcon } from "@hugeicons/core-free-icons"
 import { codeBodyEnd, codeFences } from "@helios/shared/codeFences"
 import { gitHubRefFromUrl, gitHubRefUrl, gitHubShorthand } from "@helios/shared/github"
-import { promptTokens } from "@helios/shared/promptTokens"
+import { promptTokens, quoteLinks } from "@helios/shared/promptTokens"
 import { Fragment, memo, type ReactNode, useMemo, useState } from "react"
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native"
 import { useInbox, type Computer, type InboxChat, type Model } from "@/hub"
@@ -232,7 +232,7 @@ function parseProse(source: string): MarkdownBlock[] {
 }
 
 export function parseMarkdown(raw: string): MarkdownBlock[] {
-  const text = raw.replace(/<\/?proposed_plan>\s*/g, "").replace(/\r\n?/g, "\n")
+  const text = quoteLinks(raw).replace(/<\/?proposed_plan>\s*/g, "").replace(/\r\n?/g, "\n")
   const blocks: MarkdownBlock[] = []
   let offset = 0
 
@@ -384,13 +384,21 @@ function renderInline(nodes: InlineNode[], ctx: InlineContext, keyPrefix = ""): 
       case "strike":
         return <Text key={key} style={styles.strike}>{renderInline(node.children, ctx, `${key}.`)}</Text>
       case "link": {
+        if (node.url.startsWith("helios-mention:")) {
+          try {
+            const token = promptTokens(decodeURIComponent(node.url.slice("helios-mention:".length)), ctx.skillNames)[0]
+            if (token) return renderPromptToken(token, theme, ctx.computers, ctx.chats, ctx.models, key)
+          } catch { /* Show the label for malformed links. */ }
+        }
         const external = safeUrl.test(node.url)
         const fileTarget = !external ? isFileHref(node.url) : undefined
         if (fileTarget) {
+          // The link already owns the icon, even when its label is a path or inline code.
+          const label = inlinePlainText(node.children)
           return (
             <Text key={key} style={[styles.fileMention, { color: theme.fileMention }]}>
               <View style={styles.inlineIcon}><FileTypeIcon path={fileTarget} size={13} /></View>
-              {renderInline(node.children, ctx, `${key}.`)}
+              {onlyFilePath.test(label) ? label.split("/").at(-1) : label}
             </Text>
           )
         }
@@ -479,12 +487,14 @@ export const Markdown = memo(function Markdown({
   text,
   chatId,
   settled = true,
+  prompt = false,
   skillNames,
   onSend,
 }: {
   text: string
   chatId?: string
   settled?: boolean
+  prompt?: boolean
   skillNames?: readonly string[]
   onSend?: (message: string) => void
 }) {
@@ -526,7 +536,7 @@ export const Markdown = memo(function Markdown({
             )
           }
           case "image": {
-            const source = resolveImageSource(block.url, chatId)
+            const source = prompt ? undefined : resolveImageSource(block.url, chatId)
             if (!source) {
               return <Text key={index} style={[styles.body, { color: theme.muted }]}>{block.alt}</Text>
             }
@@ -586,10 +596,10 @@ export const Markdown = memo(function Markdown({
                 </ScrollView>
               </View>
             )
-            if (block.language && openUiFenceLanguages.has(block.language.toLowerCase())) {
+            if (!prompt && block.language && openUiFenceLanguages.has(block.language.toLowerCase())) {
               return <GenerativeUi key={index} source={block.code} streaming={!settled} onSend={onSend} fallback={codeBlock} />
             }
-            if (block.language?.toLowerCase() === "mermaid") {
+            if (!prompt && block.language?.toLowerCase() === "mermaid") {
               return <MermaidDiagram key={index} source={block.code} streaming={!settled} fallback={codeBlock} />
             }
             return <Fragment key={index}>{codeBlock}</Fragment>

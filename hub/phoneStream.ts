@@ -58,7 +58,7 @@ export class PhoneStream {
   setDesktopOpen(open: boolean) {
     clearTimeout(this.desktopGone)
     if (this.inbox.computerActive === open) return
-    // A brief desktop reconnect should not put the same work on the Lock Screen.
+    // Keep phone alerts muted through brief desktop reconnects.
     if (!open) {
       this.desktopGone = setTimeout(() => {
         this.inbox.computerActive = false

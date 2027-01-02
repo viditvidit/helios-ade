@@ -10,15 +10,15 @@ import {
 } from "@hugeicons/core-free-icons"
 import { modelMentions, parseModelMention } from "@helios/shared/heliosCommands"
 import { promptTokens, type PromptToken } from "@helios/shared/promptTokens"
-import { Fragment, memo, type ReactNode, useMemo } from "react"
-import { StyleSheet, Text, type StyleProp, type TextStyle, View } from "react-native"
-import { useInbox, type Computer, type InboxChat, type Model } from "@/hub"
+import { Fragment, type ReactNode } from "react"
+import { StyleSheet, Text, View } from "react-native"
+import type { Computer, InboxChat, Model } from "@/hub"
 import { computerIcon } from "@/inbox/computer-tabs"
 import { AgentIcon } from "@/ui/agent-icon"
 import { appDisplayName, AppLogo } from "@/ui/app-logo"
 import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
-import { useTheme, type Theme } from "@/ui/theme"
+import type { Theme } from "@/ui/theme"
 import { formatEffort } from "./composer-controls"
 import { formatModelName } from "./model-names"
 
@@ -213,43 +213,6 @@ export function formatPlainTitle(
   }
   return out + title.slice(offset)
 }
-
-export const PromptText = memo(function PromptText({
-  text,
-  skillNames,
-  style,
-}: {
-  text: string
-  skillNames?: readonly string[]
-  style?: StyleProp<TextStyle>
-}) {
-  const theme = useTheme()
-  const { computers, chats, models } = useInbox()
-  const tokens = useMemo(() => promptTokens(text, skillNames), [skillNames, text])
-
-  const computerMap = useMemo(() => new Map(computers.map(item => [item.id, item])), [computers])
-  const chatMap = useMemo(() => new Map(chats.map(item => [item.id, item])), [chats])
-  const modelMap = useMemo(() => new Map(models.map(item => [item.id, item])), [models])
-
-  if (!tokens.length) {
-    return <Text selectable style={[style, { color: theme.foreground }]}>{text}</Text>
-  }
-
-  const parts: ReactNode[] = []
-  let offset = 0
-  for (const token of tokens) {
-    if (token.start > offset) {
-      parts.push(<Fragment key={`t${offset}`}>{text.slice(offset, token.start)}</Fragment>)
-    }
-    parts.push(renderPromptToken(token, theme, computerMap, chatMap, modelMap, `m${token.start}`))
-    offset = token.start + token.token.length
-  }
-  if (offset < text.length) {
-    parts.push(<Fragment key={`t${offset}`}>{text.slice(offset)}</Fragment>)
-  }
-
-  return <Text selectable style={[style, { color: theme.foreground }]}>{parts}</Text>
-})
 
 const styles = StyleSheet.create({
   mention: { fontWeight: "500" },

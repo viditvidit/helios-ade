@@ -12,6 +12,7 @@ import type { SidebarRowLayout } from "./sidebarLayout.ts"
 //   GET  /mobile/v1/inbox                                -> PhoneInbox
 //   GET  /mobile/v1/chats/:id/turns?before=&limit=       -> PhoneTurnPage
 //   GET  /mobile/v1/chats/:id/changes                    -> PhoneChatChanges
+//   GET  /mobile/v1/chats/:id/turns/:turn/changes?path=  -> PhoneChatChanges
 //   GET  /mobile/v1/chats/:id/files?path=                -> PhoneFolder
 //   GET  /mobile/v1/chats/:id/file?path=                 -> PhoneFile
 //   GET  /mobile/v1/chats/:id/scratchpads                -> PhoneScratchpad[]
@@ -98,7 +99,7 @@ export type PhoneChat = {
 /** A position in one hub process's history. A sequence means nothing without the stream it came from. */
 export type PhoneCursor = { stream: string; sequence: number }
 export type PhoneInbox = { cursor: PhoneCursor; computers: PhoneComputer[]; projects: PhoneProject[]; chats: PhoneChat[]; models?: PhoneModel[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout
-  /** A desktop window is connected. The phone suppresses chat alerts and Live Activities. */
+  /** A desktop window is connected. The phone suppresses chat alerts. */
   computerActive?: boolean }
 /** Settled turns, oldest first. Long tool output arrives shortened. `before` loads the previous page. */
 export type PhoneTurnPage = { turns: SavedTurn[]; before: string | null }
@@ -111,8 +112,9 @@ export type PhoneChangeFile = {
   truncated?: boolean
 }
 export type PhoneChatChanges = {
-  computerId: string
-  folder: string
+  /** A copied transcript can outlive the checkout that produced it. */
+  computerId?: string
+  folder?: string
   branch?: string
   inWorktree?: boolean
   files: PhoneChangeFile[]

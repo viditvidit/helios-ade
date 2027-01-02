@@ -27,7 +27,7 @@ const DiffLines = lazy(() => import("./diff-lines").then(module => ({ default: m
 
 type CommentTarget = { path: string; line?: number; preview: string; kind: DiffLine["kind"] }
 
-export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFile?: string }) {
+export function DiffScreen({ chatId, turnId, initialFile }: { chatId: string; turnId?: string; initialFile?: string }) {
   const theme = useTheme()
   const router = useRouter()
   const [data, setData] = useState<ChatChanges>()
@@ -37,7 +37,6 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [commentTarget, setCommentTarget] = useState<CommentTarget>()
   const requestRef = useRef(0)
-  const initializedForRef = useRef<string | undefined>(undefined)
 
   const load = useCallback(async (isRefresh: boolean) => {
     const requestId = ++requestRef.current
@@ -45,19 +44,10 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
     else setLoading(true)
     setError(undefined)
     try {
-      const next = await hub.chatChanges(chatId)
+      const next = await hub.chatChanges(chatId, turnId, initialFile)
       if (requestId !== requestRef.current) return
       setData(next)
-      if (initializedForRef.current !== `${chatId}:${initialFile ?? ""}`) {
-        initializedForRef.current = `${chatId}:${initialFile ?? ""}`
-        if (initialFile && next.files.some(file => file.path === initialFile)) {
-          setExpanded(new Set([initialFile]))
-        } else if (next.files.length === 1) {
-          setExpanded(new Set([next.files[0].path]))
-        } else {
-          setExpanded(new Set())
-        }
-      }
+      if (!isRefresh) setExpanded(new Set(next.files.length === 1 ? [next.files[0].path] : []))
     } catch (err) {
       if (requestId !== requestRef.current) return
       setError(errorMessage(err, "Couldn’t load changes."))
@@ -67,12 +57,11 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
         setRefreshing(false)
       }
     }
-  }, [chatId, initialFile])
+  }, [chatId, turnId, initialFile])
 
   useEffect(() => {
     setData(undefined)
     setExpanded(new Set())
-    initializedForRef.current = undefined
     void load(false)
     return () => { requestRef.current++ }
   }, [chatId, load])
@@ -158,11 +147,11 @@ export function DiffScreen({ chatId, initialFile }: { chatId: string; initialFil
         <View>
           <View style={styles.summary}>
             <View style={styles.summaryRow}>
-              <Text style={[styles.summaryTitle, { color: theme.foreground }]}>{data?.source === "turn" ? "Last turn" : "Uncommitted"}</Text>
+              <Text style={[styles.summaryTitle, { color: theme.foreground }]}>{turnId ? "This reply" : data?.source === "turn" ? "Last turn" : "Uncommitted"}</Text>
               <Counts {...totals} />
               <Text style={[styles.summaryText, styles.fileCount, { color: theme.muted }]}>{files.length} {files.length === 1 ? "file" : "files"}</Text>
             </View>
-            <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.summaryText, { color: theme.muted }]}>{place}</Text>
+            {Boolean(place) && <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.summaryText, { color: theme.muted }]}>{place}</Text>}
           </View>
           {Boolean(notice) && (
             <View style={[styles.notice, { backgroundColor: theme.destructiveBackground }]}>

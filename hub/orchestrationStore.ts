@@ -273,8 +273,12 @@ export class OrchestrationStore {
       set: (parts: TranscriptPart[]) => { updated = parts },
     })
     // File totals only need successful edit receipts. Keep other tool output and prose off the snapshot path.
-    savedFileActivity.set(turn, () => updated ?? this.fileActivity
-      .all(id, Number(isAcpKind(turn.providerKind)), Number(id.startsWith("import-"))).map(row => json<TranscriptPart>(row.data)))
+    savedFileActivity.set(turn, () => updated ?? this.readFileActivity(id, turn.providerKind))
+  }
+
+  private readFileActivity(id: string, providerKind: SavedTurn["providerKind"]) {
+    return this.fileActivity.all(id, Number(isAcpKind(providerKind)), Number(id.startsWith("import-")))
+      .map(row => json<TranscriptPart>(row.data))
   }
 
   writeThread(thread: Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }, projectId: string) {
@@ -318,6 +322,16 @@ export class OrchestrationStore {
       FROM orchestration_turns t ${managed ? "JOIN runs r ON r.id=t.run_id" : ""}
       WHERE t.thread_id=? AND t.run_id IS ${managed ? "NOT " : ""}NULL ORDER BY t.ordinal,t.turn_id`)
       .all(threadId).map(row => this.readTurn(row))
+  }
+
+  /** Copies of earlier chats can have saved turns without a corresponding run. */
+  savedFileSummary(threadId: string, turnId: string): FileChangeTurn | undefined {
+    const row = this.statement(`SELECT data FROM orchestration_turns t WHERE thread_id=? AND turn_id=? AND run_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM imports WHERE thread_id=t.thread_id)`).get(threadId, turnId)
+    if (!row) return
+    const { providerKind, fileChanges } = json<SavedTurn>(row.data)
+    const read = () => this.readFileActivity(turnId, providerKind)
+    return { id: turnId, providerKind, fileChanges, get parts() { return read() } }
   }
 
   /** Pages turns in start order, so a turn saved without a run (such as a rejected admission) keeps its place among run turns. */

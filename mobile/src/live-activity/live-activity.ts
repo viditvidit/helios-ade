@@ -112,10 +112,6 @@ function sync(inbox: Inbox, colorScheme: ActivityState["colorScheme"], refresh: 
     current = first
     for (const extra of rest) void extra.end("immediate").catch(() => {})
   }
-  if (inbox.computerActive) {
-    void current?.end("immediate").catch(() => {})
-    return reset()
-  }
   for (const chat of inbox.chats) if (chat.status === "working" || chat.status === "attention") tracked.set(chat.id, chat.startedAt ?? tracked.get(chat.id) ?? chat.updatedAt)
   const chats = inbox.chats.filter(chat => tracked.has(chat.id))
   const active = chats.some(chat => chat.status === "working" || chat.status === "attention")
@@ -150,7 +146,7 @@ export function LiveActivitySync() {
   const connection = useConnection()
   const [beat, setBeat] = useState(0)
   const unpaired = connection.state === "unpaired" || (connection.state === "blocked" && connection.reason === "removed")
-  // Only the live inbox can confirm whether a desktop window is open.
+  // Desktop presence mutes alerts. The Live Activity follows work on either screen.
   const ready = connection.state === "live" && inbox.computerActive !== undefined
   useChatNotifications(inbox.chats, ready && !inbox.computerActive, unpaired || (ready && !!inbox.computerActive))
   useEffect(() => {

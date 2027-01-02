@@ -13,7 +13,7 @@ import { phoneNetwork, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type Ph
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
 import { savePhoneAttachment } from "./phoneAttachments.ts"
 import { phoneWorkbench } from "./phoneWorkbench.ts"
-import { phoneChatChanges } from "./phoneChanges.ts"
+import { phoneChatChanges, phoneReplyChanges } from "./phoneChanges.ts"
 import { PhoneCommands } from "./phoneCommands.ts"
 import { hubName } from "./phoneInbox.ts"
 import { searchPhoneMentions, type MentionDeps } from "./phoneMentions.ts"
@@ -283,6 +283,12 @@ export class PhoneGateway {
     if (imageId) {
       if (!this.stream.inbox.hasThread(imageId)) return missing()
       return this.serveChatImage(imageId, url.searchParams.get("path") ?? "", response)
+    }
+    const replyChanges = /^\/mobile\/v1\/chats\/([\w-]+)\/turns\/([^/]+)\/changes$/.exec(path)
+    if (replyChanges) {
+      const [, chatId, turnId] = replyChanges
+      if (!this.stream.inbox.hasThread(chatId)) return missing()
+      return reply(response, 200, phoneReplyChanges(this.mentions, chatId, decodeURIComponent(turnId), url.searchParams.get("path")))
     }
     const changesId = /^\/mobile\/v1\/chats\/([\w-]+)\/changes$/.exec(path)?.[1]
     if (changesId) {
