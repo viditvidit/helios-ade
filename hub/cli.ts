@@ -9,6 +9,7 @@ import { linkCommand } from "./hubCommand.ts"
 import { savedLoginPath } from "./loginPath.ts"
 import { chats, send, watch } from "./cliChats.ts"
 import { alive, lockOwner, readConnection } from "./hubConnection.ts"
+import { serveMcp } from "./mcp.ts"
 
 type Agent = ReturnType<typeof hubAgent>
 type Health = {
@@ -92,6 +93,10 @@ async function checkStop(agent: Agent, force: boolean) {
 }
 
 export async function run(args: string[], agent = hubAgent()) {
+  if (args[0] === "mcp") {
+    await serveMcp(args.slice(1), agent.dataDir)
+    return
+  }
   const json = args.includes("--json")
   const [group, command, ...flags] = args.filter(arg => arg !== "--json")
   if (!json && !desktopCommands.has(group)) {
@@ -185,7 +190,7 @@ export async function run(args: string[], agent = hubAgent()) {
     process.exitCode = result.exitCode
     return json ? result : result.message ? "\n" + result.message : undefined
   }
-  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, web, cli install or open.")
+  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, mcp, web, cli install or open.")
   switch (command) {
     case "status": {
       done()
@@ -261,7 +266,7 @@ if (import.meta.main) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as NodeJS.ErrnoException).code
-    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch", "web"].includes(args[0]) ? "hub" : "launchctl", message }))
+    if (json && args[0] !== "mcp") console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch", "web"].includes(args[0]) ? "hub" : "launchctl", message }))
     else console.error(message)
     process.exitCode = 1
   }

@@ -11,7 +11,7 @@ import { moveRunning } from "../src/shared/chatMove.ts"
 import { delegationWait } from "../src/shared/delegation.ts"
 import { readConnection } from "./hubConnection.ts"
 
-type State = "working" | "needs input" | "needs attention" | "idle"
+export type State = "working" | "needs input" | "needs attention" | "idle"
 type Chat = { id: string, title: string, project: string, state: State, updatedAt?: number }
 type WatchResult = { chat: string, state: string, exitCode: number, message?: string }
 
@@ -37,7 +37,7 @@ function hub(dataDir: string) {
 type Hub = ReturnType<typeof hub>
 
 /** The chat's own turns, oldest first. Delegated work runs under assignments and is left out. */
-const chatRuns = (view: RuntimeView, threadId: string) =>
+export const chatRuns = (view: RuntimeView, threadId: string) =>
   (runsByThread(view.runs).get(threadId) ?? []).filter(run => run.participantId && !run.assignmentId).sort((a, b) => a.sequence - b.sequence)
 
 function runtimeCursor(view: Pick<RuntimeView, "runs">, current = 0) {
@@ -57,7 +57,7 @@ function applyRuntime(view: RuntimeView, update: Pick<RuntimeView, "runs"> & Par
 }
 
 /** Delegated work belongs to the chat that asked for it, including work its children delegated in turn. */
-function delegatedTasks(view: RuntimeView, threadId: string) {
+export function delegatedTasks(view: RuntimeView, threadId: string) {
   const threads = new Set([threadId])
   const tasks = []
   for (let added = true; added;) {
@@ -69,7 +69,7 @@ function delegatedTasks(view: RuntimeView, threadId: string) {
   return { threads, tasks }
 }
 
-function stateOf(view: RuntimeView, threadId: string): State {
+export function stateOf(view: RuntimeView, threadId: string): State {
   const { threads, tasks } = delegatedTasks(view, threadId)
   // A new worktree runs its setup before the first turn, so the chat has no run yet.
   const setups = (view.setups ?? []).filter(setup => threads.has(setup.threadId)).map(setup => setup.state)
@@ -109,7 +109,7 @@ async function findChat(request: Hub, query: string) {
   throw new Error(`"${query}" matches ${matches.length} chats. Use more of the ID:\n` + matches.slice(0, 10).map(chat => `  ${chat.id}  ${chat.title}`).join("\n"))
 }
 
-const replyText = (turn?: SavedTurn) => turn?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text] : []).join("\n\n") ?? ""
+export const replyText = (turn?: SavedTurn) => turn?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text] : []).join("\n\n") ?? ""
 
 export async function chats(dataDir: string, options: { project?: string, attention: boolean }) {
   const project = options.project?.toLowerCase()
