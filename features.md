@@ -14,7 +14,13 @@ On macOS, **Settings → General → Keep Mac awake while Helios is running** is
 
 ## Local Web sessions
 
-You can also [run the local web workspace from source](hub/README.md#local-web). Open the one-time link on the same computer or enter its code on the connection page. It expires in two minutes. Helios opens the project matching the launch folder or offers to create one. Use **Browse** to select a different folder. Choose an agent in **Settings → Agents**, send a prompt and answer requests in the chat. Refresh the tab to reconnect while work continues.
+On the desktop, go to **Settings → General → Local Web → Open in browser** to open the current project and chat in your default browser. The tab uses the same hub, projects, conversations, accounts and project settings as the desktop. Each new sign-in starts with the desktop’s latest saved theme and preferences. Changes to browser appearance stay in the browser. Drafts, read markers and window layout stay local.
+
+Enter `/web` in a saved desktop chat to open that conversation in a browser tab. Enter `/app` in Local Web to return to the same chat, even if you switched projects on desktop or moved the chat to another window. The installed background hub can reopen the app. A standalone web profile has no matching desktop.
+
+From a terminal, run `helios web` or `helios web /path/to/project`. A folder opens its matching project or offers to add it. For manual entry, choose **Get code** or run `helios web --code`. Visit the displayed address on the same computer and enter the eight digits within two minutes. Keep the code private. Five failed attempts invalidate all pending codes.
+
+Project and chat updates appear in both windows. If both windows edit workspace details at once, Helios can ask you to reload before saving. [Local Web setup](hub/README.md#local-web) covers development and standalone hubs.
 
 The browser can use files, Changes, Git and the terminal dock. Local shells require Python 3 and Bash. Close a terminal tab to end that shell. Open previews in a separate browser tab, including previews forwarded from a connected device. Native window controls, editor launching and embedded browser tools remain desktop features.
 

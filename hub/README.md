@@ -39,7 +39,17 @@ Runtime updates use authenticated WebSockets from the desktop to the hub and fro
 
 ## Local Web
 
-With Node 24 or newer and dependencies installed, build the UI and start a foreground web hub from the repository root. Use a free port. This example runs in a shell that supports background jobs and keeps the administrative token in a shell variable.
+**Settings → General → Local Web → Open in browser** and `helios web` use the desktop hub on this computer. The command starts the installed background service if needed. Run `helios web [folder] --code` or choose **Get code** to see the address and an eight-digit code. The desktop button opens the selected project and chat. A supplied folder must exist.
+
+`/web` binds the one-time code to a saved thread and its registered project. For `/app`, [Push](push.ts) forwards the thread ID to the main desktop window on the same hub. The owning window must confirm both the request ID and the displayed thread ID within 30 seconds. Only the installed background hub can start a closed desktop.
+
+From the repository, `npm run web` targets the packaged desktop. For the development desktop, run `npm run build`, start `npm run tauri dev`, then use its Local Web button or run `npm run web -- --dev`. Rebuild the browser assets after renderer changes. The macOS build stages the web assets under the bundled service’s `dist` directory and includes them in the release hash.
+
+An authenticated launch enables [LocalWeb](localWeb.ts) on the hub’s loopback port. The desktop saves its preferences in the hub’s private `desktop-preferences.json`. A new browser sign-in receives those settings, including the appearance choices. The hub sends the workspace revision with runtime updates so clients can refresh project and chat metadata while preserving local drafts. The existing revision check rejects competing writes.
+
+### Standalone profile
+
+For a separate workspace, run a foreground web hub from the repository root with Node 24 or newer and the dependencies installed. This example uses a shell with background jobs and a free port.
 
 ```sh
 npm run build
@@ -63,9 +73,9 @@ HELIOS_HUB_TOKEN="$token" node --input-type=module -e '
 '
 ```
 
-Open the link on this computer. Keep the link private. Repeat the second command for a new code. Stop this hub with `kill -TERM "$hub_pid"` and `unset token`. The default web profile is `~/.helios/hub-web`. An explicit `--data-dir` selects another profile under the same single-writer lock. Web mode also accepts port zero for a launcher that reads the actual address from stdout.
+Open the link on this computer. Keep the link private. Repeat the second command for a new code. Stop this hub with `kill -TERM "$hub_pid"` and `unset token`. The default standalone web profile is `~/.helios/hub-web`. An explicit `--data-dir` selects another profile under the same single-writer lock. Web mode also accepts port zero for a launcher that reads the actual address from stdout.
 
-[LocalWeb](localWeb.ts) serves the production entry page and build assets, checks the loopback Host and Origin, and owns in-memory codes and browser sessions. The launcher uses the hub token to request a code for a verified folder. The page clears the URL fragment and redeems the code once via same-origin `POST /web/exchange` within two minutes. The resulting session lasts 12 hours and grants workspace access across this hub, including running agents and shells. The launch folder selects a project, without restricting the session to that folder. Browser requests use an explicit route list that excludes hub lifecycle, agent context, device-service routes and desktop environment values. Signing out revokes the session and closes its runtime sockets. Ordinary hubs and device services serve no web page.
+[LocalWeb](localWeb.ts) serves the production entry page and build assets, checks the loopback Host and Origin, and owns in-memory codes and browser sessions. Only the launcher or desktop can request a code with the hub token. At most five codes can be pending. Five failed guesses invalidate them all. The page clears the URL fragment and redeems the code once via same-origin `POST /web/exchange` within two minutes. The resulting session lasts 12 hours and grants workspace access across this hub, including running agents and shells. The launch folder selects a project, without restricting the session to that folder. Browser requests use an explicit route list that excludes hub lifecycle, agent context, device-service routes and desktop environment values. Signing out revokes the session and closes its runtime sockets. Device services never serve a web page. Desktop hubs serve the page only after an explicit launch.
 
 [Browser usage](../features.md#local-web-sessions) covers reconnect, terminals and previews.
 

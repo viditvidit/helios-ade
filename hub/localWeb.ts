@@ -1,4 +1,6 @@
-import { randomBytes } from "node:crypto"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+import { randomBytes, randomInt } from "node:crypto"
 import { createReadStream, readFileSync, realpathSync } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -8,7 +10,7 @@ import type { WebSocketPeer } from "./webSocket.ts"
 // Explicit UI routes only. Never grant an agent context, device service, desktop
 // environment or hub management access to a browser credential.
 const routes = new Set(`
-  /web/logout /web/workspace /web/terminal/attach /web/terminal/control /web/terminal/status /web/terminal/read
+  /web/logout /web/app /web/workspace /web/terminal/attach /web/terminal/control /web/terminal/status /web/terminal/read
   /snapshot /workspace /workspace/receipt /runtime /runs /runs/diff /runs/queue /runs/queue/action
   /answer /stop /steer /reconcile /delegations /delegations/action /compare /compare/keep /compare/judge-prompt
   /artifacts /catalog /catalog/acp-options /accounts /accounts/configure /accounts/rename /accounts/remove
@@ -27,17 +29,19 @@ const routes = new Set(`
 `.trim().split(/\s+/))
 
 const types: Record<string, string> = {
-  ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".wasm": "application/wasm",
   ".pfb": "application/octet-stream", ".bcmap": "application/octet-stream", ".icc": "application/octet-stream",
   ".txt": "text/plain",
 }
+type Launch = { directory?: string; projectId?: string; chatId?: string; expires: number }
 type Session = { expires: number; peers: Set<WebSocketPeer>; timer: NodeJS.Timeout }
 
 export class LocalWeb {
   private root: string
   private page: string
-  private codes = new Map<string, { directory: string; expires: number }>()
+  private codes = new Map<string, Launch>()
+  private failedAttempts = 0
   private sessions = new Map<string, Session>()
   private host = ""
 
@@ -71,7 +75,7 @@ export class LocalWeb {
       return true
     }
     if (path !== "/theme-init.js" && path !== "/third-party-notices.txt" &&
-        !/^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|mjs|css|svg|woff2?|ttf)$/.test(path) &&
+        !/^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|mjs|css|svg|png|woff2?|ttf)$/.test(path) &&
         !/^\/pdfjs\/(?:cmaps|iccs|standard_fonts|wasm)\/[\w.-]+\.(?:bcmap|icc|ttf|pfb|wasm|js)$/.test(path)) return false
     const mime = types[extname(path)]
     if (!mime) return false
@@ -83,25 +87,43 @@ export class LocalWeb {
     return true
   }
 
-  async launch(path: unknown) {
-    if (typeof path !== "string" || !isAbsolute(path)) throw new Error("Choose an absolute folder path.")
-    const directory = await realpath(path)
-    if (!(await stat(directory)).isDirectory()) throw new Error("Choose an existing folder.")
-    const code = randomBytes(24).toString("base64url")
-    this.codes.set(code, { directory, expires: Date.now() + 120_000 })
-    setTimeout(() => this.codes.delete(code), 120_000).unref()
-    return { code }
+  async launch({ directory: path, projectId, chatId, open }: { directory?: unknown; projectId?: string; chatId?: string; open?: boolean }) {
+    let directory: string | undefined
+    if (path !== undefined) {
+      if (typeof path !== "string" || !isAbsolute(path)) throw new Error("Choose an absolute folder path.")
+      directory = await realpath(path)
+      if (!(await stat(directory)).isDirectory()) throw new Error("Choose an existing folder.")
+    }
+    // Bound both outstanding codes and guesses across tabs. Only the launcher can issue more.
+    const now = Date.now()
+    for (const [key, launch] of this.codes) if (launch.expires <= now) this.codes.delete(key)
+    if (!this.codes.size) this.failedAttempts = 0
+    if (this.codes.size >= 5) this.codes.delete(this.codes.keys().next().value!)
+    let code: string
+    do { code = randomInt(100_000_000).toString().padStart(8, "0") } while (this.codes.has(code))
+    this.codes.set(code, { directory, projectId, chatId, expires: now + 120_000 })
+    const url = `http://${this.host}/`
+    if (open === true) {
+      try {
+        await promisify(execFile)(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [url + "#code=" + code], { timeout: 5000 })
+        return { opened: true, url }
+      } catch { /* The launcher can still show the address and one-time code. */ }
+    }
+    return { url, code }
   }
 
   exchange(code: string) {
     const launch = this.codes.get(code)
     this.codes.delete(code)
-    if (!launch || launch.expires <= Date.now()) throw new Error("Invalid or expired code. Request a new launch code.")
+    if (!launch || launch.expires <= Date.now()) {
+      if (++this.failedAttempts >= 5) this.codes.clear()
+      throw new Error("Invalid or expired code. Request a new launch code.")
+    }
     const token = randomBytes(32).toString("base64url")
     const lifetime = 12 * 60 * 60 * 1000
     const expires = Date.now() + lifetime
     this.sessions.set(token, { expires, peers: new Set(), timer: setTimeout(() => this.logout(token), lifetime).unref() })
-    return { token, expires, directory: launch.directory }
+    return { ...launch, token, expires }
   }
 
   logout(token: string) {

@@ -1,3 +1,4 @@
+import { localWeb } from "@/shared/localWeb"
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
@@ -149,8 +150,10 @@ export function recentSessions(sessions: Session[]) {
 }
 
 export function workbenchTabs(session: Session, visibleSideChats?: readonly Session[]): WorkbenchTab[] {
-  const tabs: WorkbenchTab[] = session.workbenchTabs ?? (session.activeWorkbenchTab === "" ? [] : [{ kind: "browser", id: `new-tab-${session.id}` }])
-  return visibleSideChats ? tabs.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : tabs
+  const tabs: WorkbenchTab[] = session.workbenchTabs ?? (localWeb || session.activeWorkbenchTab === "" ? [] : [{ kind: "browser", id: `new-tab-${session.id}` }])
+  if (!localWeb && !visibleSideChats) return tabs
+  return tabs.filter(tab => !(localWeb && tab.kind === "browser") &&
+    (tab.kind !== "side-chat" || !visibleSideChats || visibleSideChats.some(chat => chat.id === tab.chatId)))
 }
 
 export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {

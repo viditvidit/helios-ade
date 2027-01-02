@@ -1,3 +1,4 @@
+import { localWeb } from "@/shared/localWeb"
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, Image01Icon, MessageMultiple01Icon, Note01Icon, Video01Icon } from "@hugeicons/core-free-icons"
@@ -453,7 +454,7 @@ export function Workbench({ visible, openBrowserSettings, attachScreenshot, proj
       </TabsList>}
     </div>
     <div className="ms-1 flex shrink-0 items-center">
-      <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+      {!localWeb && <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>}
       {activeTab?.kind !== "browser" && composerButton}
       {tabFullView}
     </div>

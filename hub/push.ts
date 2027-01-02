@@ -19,6 +19,35 @@ type Peer = { socket: WebSocketPeer; authed: boolean; subscription?: Subscriptio
 const digest = (value: string) => createHash("sha256").update(value).digest()
 
 export class Push {
+  workspaceRevision?: number
+  private desktop?: WebSocketPeer
+  private opening?: { id: string; chatId: string; send: () => void; finish: (error?: string) => void }
+
+  /** The main window routes the request. Only the window displaying the chat confirms it. */
+  openDesktopChat(chatId: string, start?: () => Promise<unknown>) {
+    if (this.opening) throw new Error("Another chat is opening in the desktop app.")
+    if (!this.desktop && !start) throw new Error("Open the Helios desktop app connected to this hub first.")
+    return new Promise<void>((resolve, reject) => {
+      const id = randomUUID()
+      const finish = (error?: string) => {
+        if (this.opening?.id !== id) return
+        clearTimeout(timer)
+        this.opening = undefined
+        if (error) reject(new Error(error))
+        else resolve()
+      }
+      const timer = setTimeout(() => finish("The desktop app did not confirm opening this chat."), 30_000)
+      const send = () => this.desktop?.send(JSON.stringify({ type: "openChat", select: chatId, requestId: id }))
+      this.opening = { id, chatId, send, finish }
+      if (this.desktop) send()
+      else if (start) void start().catch(() => finish("Could not start the Helios desktop app."))
+    })
+  }
+
+  desktopOpened(id: unknown, chatId: unknown) {
+    if (this.opening && this.opening.id === id && this.opening.chatId === chatId) this.opening.finish()
+  }
+
   private readonly deviceStream = randomUUID()
   private peers = new Set<Peer>()
   private heartbeat?: ReturnType<typeof setInterval>
@@ -38,7 +67,7 @@ export class Push {
     const peer: Peer = { socket, authed: false }
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
-      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
+      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; desktop?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
       if (!peer.authed) {
         if (message.type !== "auth" || typeof message.token !== "string" ||
             !(browserAuth ? browserAuth(message.token) : timingSafeEqual(digest(message.token), digest(this.options.token)))) { socket.close(); return }
@@ -56,10 +85,15 @@ export class Push {
         delegations: typeof message.delegations === "string" ? message.delegations : undefined,
       }
       this.send(peer)
+      if (message.desktop === true && !browserAuth && !this.options.device && message.channel === "runtime") {
+        this.desktop = socket
+        this.opening?.send()
+      }
       if (first) this.options.watched?.()
     }
     socket.onClose = () => {
       clearTimeout(deadline)
+      if (this.desktop === socket) this.desktop = undefined
       this.peers.delete(peer)
       if (!this.peers.size) { clearInterval(this.heartbeat); this.heartbeat = undefined }
     }
@@ -70,6 +104,7 @@ export class Push {
   }
 
   close() {
+    this.opening?.finish("The hub closed before the chat opened.")
     this.closed = true
     clearInterval(this.heartbeat)
     this.heartbeat = undefined
@@ -108,7 +143,7 @@ export class Push {
       // An initially empty workspace still needs a whole turn if its first run settles between pushes.
       const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.rest === undefined ? subscription.after : "live")
       const version = delegations.version()
-      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups])
+      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees, view.moves, view.setups, this.workspaceRevision])
       const listChanged = version !== subscription.delegations
       if (!view.runs.length && rest === subscription.rest && !listChanged) return
       subscription.after = Math.max(subscription.after, ...view.runs.map(run => run.sequence))
@@ -116,7 +151,7 @@ export class Push {
       subscription.delegations = version
       // The delegation list is large and rarely changes, so it travels only when its version moves.
       const runs = deltas ? view.runs.map(run => deltas.encode(run)) : view.runs
-      socket.send(JSON.stringify({ type: "runtime", frame: deltas && ++deltas.frame,
+      socket.send(JSON.stringify({ type: "runtime", workspaceRevision: this.workspaceRevision, frame: deltas && ++deltas.frame,
         view: { ...view, runs, ...(listChanged ? { delegations: delegations.list() } : {}), delegationsVersion: version } }))
       return
     }

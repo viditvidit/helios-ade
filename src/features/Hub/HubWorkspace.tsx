@@ -19,7 +19,9 @@ import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
 import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
-import { WebSession, localWeb, type BrowserSession } from "./WebSession"
+import { DesktopWebSettings, DesktopWebPreferences } from "./DesktopWebSettings"
+import { localWeb } from "@/shared/localWeb"
+import { WebSession, type BrowserSession } from "./WebSession"
 import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
@@ -36,10 +38,28 @@ import { BackgroundHub } from "@/features/Settings"
 
 async function connectHub(token: string, port?: number, browser?: BrowserSession) {
   const client = new HubClient(token, port, browser?.disconnect)
+  client.chatLink = browser ? {
+    name: "app", open: chatId => client.api<void>("/web/app", { chatId }, AbortSignal.timeout(35_000)),
+  } : {
+    name: "web", open: async chatId => {
+      const result = await client.api<{ opened?: boolean }>("/web/launch", { chatId, open: true })
+      if (!result.opened) throw new Error("Could not open the browser. Get a code in Settings → General → Local Web.")
+    },
+  }
   // A chat window starts from the chat the main window handed it, in the main window's desktop session.
   const handoff = ownChatWindow ? await chatWindowHandoff() : undefined
   const state = await client.connect(handoff?.state ?? loadDesktop(), handoff?.startedAt)
   let initialFolder = browser?.directory
+  if (browser?.projectId) {
+    const project = state.projects.find(item => item.id === browser.projectId && projectVisible(item))
+    if (browser.chatId && !project?.sessions.some(item => item.id === browser.chatId)) {
+      throw new Error("This chat is no longer available in the requested project.")
+    }
+    if (project) {
+      state.projectId = project.id
+      state.draftProjectId = undefined
+    }
+  }
   if (initialFolder) {
     const { workspaces } = await client.folderCatalog("")
     const match = findProjectByFolders(state.projects, [{ hostId: "local", directory: initialFolder }], workspaces)
@@ -117,7 +137,7 @@ function ConnectedWorkspace({ runner, browser }: { runner?: WorkspaceRunner; bro
     {browser && <Button variant="ghost" onClick={browser.disconnect}>Use another code</Button>}
   </div>
 
-  const desktop = <Desktop initialFolder={initialFolder} pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} warningClient={client} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
+  const desktop = <Desktop initialChatId={browser?.chatId} initialFolder={initialFolder} pluginsPage={client && ((sidebarHeader, header, active, project) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} project={project} />)} queuedRuns={controls.view.queued} devices={controls.devices} hubClient={client} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listDevicePorts={client && ((projectId, { computerId, directory }) => client.api<number[]>(
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
     worktreeActivity={client && (owns => <WorktreeActivity view={controls.view} client={client} owns={owns} />)}
@@ -138,7 +158,7 @@ function ConnectedWorkspace({ runner, browser }: { runner?: WorkspaceRunner; bro
       },
     }) : undefined}
     settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals, focusHost) => ({
-      general: browser && client && <SettingRow title="Local browser session" description="Signing out leaves the hub and ongoing work running.">
+      general: automaticHub && client ? <DesktopWebSettings client={client} state={state} /> : browser && client && <SettingRow title="Local browser session" description="Signing out leaves the hub and ongoing work running.">
         <Button variant="outline" onClick={() => void client.api("/web/logout", {}).then(browser.disconnect).catch(() => setError("Could not sign out. Reconnect and try again."))}>Sign out</Button>
         {error && <span role="alert">{error}</span>}
       </SettingRow>,
@@ -174,6 +194,7 @@ function ConnectedWorkspace({ runner, browser }: { runner?: WorkspaceRunner; bro
     })} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>
     <PendingApprovals.Provider value={controls.pendingApprovals}>
+      {automaticHub && !ownChatWindow && <DesktopWebPreferences client={client} />}
       {automaticHub && !devHub ? <BackgroundHub client={client}>{desktop}</BackgroundHub> : desktop}
     </PendingApprovals.Provider>
   </WorkspaceAccessContext.Provider> : desktop

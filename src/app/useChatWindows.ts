@@ -8,7 +8,7 @@ import {
   type DesktopState, type Project,
 } from "@/features/Sessions"
 
-export type ChatWindowRequest = { select?: string }
+export type ChatWindowRequest = { select: string; requestId?: string }
 type Drafts = NonNullable<DesktopState["newDrafts"]>
 type Owners = Record<string, string>
 type WindowOwnership = { revision: number; owners: Owners; noticeOwners: Owners }
@@ -257,10 +257,10 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
     void invoke("focus_chat_window", { chatId }).catch(console.error)
   }, [])
 
-  const claim = useCallback(async (chatId: string, claim = true) => {
+  const claim = useCallback(async (chatId: string, claim = true, request?: ChatWindowRequest) => {
     if (!isTauri()) return false
     try {
-      const ownedElsewhere = await invoke<boolean>("focus_chat_window", { chatId, claim })
+      const ownedElsewhere = await invoke<boolean>("focus_chat_window", { chatId, claim, request })
       if (!ownedElsewhere && claim) {
         setMoved(current => {
           if (!current.has(chatId)) return current

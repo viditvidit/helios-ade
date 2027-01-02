@@ -412,16 +412,27 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       createSideChat(memberModel ?? models[0]?.id)
     },
   } : undefined
+  const link = runner?.chatLink
+  const linkCommand = link && !files.length && !attachments.busy ? {
+    name: link.name, group: "Helios",
+    description: link.name === "web" ? "Open this chat in your browser" : "Continue this chat in the desktop app",
+    select: () => {
+      editComposer({ draft: "" })
+      setComposerNotice(undefined)
+      void link.open(session.id).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+    },
+  } : undefined
+  const submitLink = linkCommand && draft.trim().toLowerCase() === "/" + linkCommand.name ? linkCommand.select : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
     : files.length && /^\s*\/[\w-]/.test(prompt) && !modelCommandCalls(prompt) ? "Send attachments in a regular message." : undefined)
   const canSendCompare = Boolean(comparing && sendCompare && !!runner && !historyPending && !running && !updatingFiles &&
     compareModelIds.length >= 2 && compareModelIds.length <= 4 && (draft.trim() || files.length))
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
-    (submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(draft.trim() || files.length)))
+    (!!submitLink || submitSide || (!comparing && Boolean(commands.submit)) || (comparing ? canSendCompare : canRun && Boolean(draft.trim() || files.length)))
   // A side chat opened by Ask sends its question once it can run.
   useEffect(() => {
-    if (!session.autoSend || !canSend || !draft.trim()) return
+    if (!session.autoSend || submitLink || !canSend || !draft.trim()) return
     edit({ autoSend: false })
     void sendPrompt(prompt, undefined, undefined, false, undefined).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
   }, [session.autoSend, canSend, draft, prompt, edit, sendPrompt])
@@ -475,7 +486,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
       setComposerNotice({ text: `Watching ${repo}#${number}. Helios wakes this chat when CI fails, the branch conflicts, or someone comments.` })
     } catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
   } : undefined
-  const heliosCommands = [...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
+  const heliosCommands = [...linkCommand ? [linkCommand] : [], ...sideCommand ? [sideCommand] : [], ...heliosMenuCommands({
     delegate: Boolean(!childTask && !sourceOnly && compareModels.length),
     model: Boolean(models.length && !sourceOnly),
     reasoning: Boolean(selectedModel && reasoningEffortOptions(selectedModel).length > 1),
@@ -485,7 +496,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
     watch: !childTask && !sideChat && watchPr ? () => void watchPr() : undefined,
   })]
   // A Helios command replaces an agent's same-named shortcut; native agent commands stay listed with their own icon.
-  const menuCommands = [...heliosCommands, ...availableCommands.filter(command => native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase()))]
+  const menuCommands = [...heliosCommands, ...availableCommands.filter(command =>
+    command.name.toLowerCase() !== linkCommand?.name && (native || !heliosCommands.some(entry => entry.name === command.name.toLowerCase())))]
   const editDelegate = Boolean(!childTask && !sourceOnly && compareModels.length)
   const editRecentFiles = useCallback(() => runner?.recentFileChanges?.(session.id) ?? [], [runner, session.id])
   const stableComputerName = useStableFn(delegationComputerName ?? runner?.computerName)
@@ -542,7 +554,7 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   // While comparing, only a valid 2–4 model send submits; queued or steered follow-ups never stand in for it.
-  const canSubmit = comparing ? canSendCompare : canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  const canSubmit = comparing && !submitLink ? canSendCompare : canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
@@ -732,7 +744,8 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
         event.preventDefault()
         if (sendingFollowUp || attachments.busy || attachmentBlock) return
         setComposerNotice(undefined)
-        if (submitSide) sideCommand?.select()
+        if (submitLink) submitLink()
+        else if (submitSide) sideCommand?.select()
         else if (!comparing && commands.submit) commands.submit()
         else if (comparing && canSendCompare && sendCompare) {
           setDraftImmediate("")
@@ -776,12 +789,13 @@ export const AssistantWorkspace = memo(function AssistantWorkspace({ attachRef, 
               comparing,
               canSend,
               canSubmit,
-              hasCommandSubmit: Boolean(commands.submit || submitSide),
+              hasCommandSubmit: Boolean(commands.submit || submitSide || submitLink),
             })
             if (action === "newline") return
             event.preventDefault()
             if (event.repeat) return
-            if (action === "temporary") {
+            if (submitLink) submitLink()
+            else if (action === "temporary") {
               void sendPrompt(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true)
                 .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
             } else if (action === "background") {
