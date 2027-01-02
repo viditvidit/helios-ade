@@ -135,6 +135,8 @@ export function hubAgent({
   }
 
   function prune() {
+    // A foreground web hub may still be serving assets from the previous desktop release.
+    if (lockOwner(join(homedir(), ".helios/hub-web"))) return
     const keep = realpathSync(current)
     const running = readConnection(dataDir)?.release
     for (const name of readdirSync(runtimeRoot)) {

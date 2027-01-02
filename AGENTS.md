@@ -76,6 +76,8 @@ By default the packaged macOS hub runs under a per-user LaunchAgent and outlives
 
 The packaged macOS app and Tauri dev use separate loopback ports and hub data directories (`~/.helios/hub` and `~/.helios/hub-dev`) so they can run together. The first Tauri dev start copies the packaged app's state into `hub-dev`, holding queued follow-ups and ready delegation results so the two hubs never send the same request; the two then diverge. Account homes and runtimes stay shared.
 
+The packaged desktop command and the npm package share the same browser launcher. Preserve desktop subcommands. Bare `helios` runs one foreground hub per user in `~/.helios/hub-web`, separate from the desktop and dev profiles, and opens a folder in the browser with a one-time code. A second command opens its folder in the running hub instead of starting another. The terminal that started the hub owns its shutdown, and closing a browser tab leaves it running. Keep the hub token out of the browser and terminal output. Publishing the package is maintainer-managed.
+
 Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 
 - **Identity.** Reuse the bound native session on continuation. Keep the selected account, model, computer, and project folder explicit. An unavailable device surfaces an error. A handoff between accounts keeps each native session on its owning computer.
@@ -170,6 +172,7 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 | [`src/features`](src/README.md#renderer) | Conversations, sessions, hub connection, settings, terminal, and workbench. |
 | [`src-tauri`](src-tauri/README.md) | Native window, local project and Git commands, terminal processes, and preview webviews. |
 | [`hub`](hub/README.md) | Persistence, Codex accounts and runs, imports, team coordination, and connected computers. |
+| [`npm`](npm/README.md) | The npm package that opens Helios in a browser. `npm run build:npm` stages it in `npm/dist`. |
 | [`docs/device-workspaces.md`](docs/device-workspaces.md) | Setup and routing for a project with checkouts on several computers. |
 
 Expose cross-feature renderer imports through the owning feature’s `index.ts`. Keep lazy entrypoints separate when importing them would load a heavy dependency. Style components with Tailwind classes in their implementation. Use named variants for reusable appearances and local class constants for repeated groups. Reserve CSS modules for generated Markdown, syntax highlighting, and xterm internals. Parents own layout through their own markup. Global CSS holds framework setup, fonts, base rules, and theme tokens. Keep generic UI in shared components and keep product behavior with the feature that owns it. Preserve wire contracts when moving code, including paths used by compiled device packages and subprocesses.
