@@ -1,4 +1,4 @@
-// `npx <package>`: owns one foreground hub and opens it in the browser.
+// The package and the desktop command share the same foreground web hub.
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { once } from "node:events"
@@ -15,7 +15,7 @@ import { connectionPath, lockOwner, readConnection, writePrivateJson } from "./h
 const profile = join(homedir(), ".helios/hub-web")
 const server = fileURLToPath(new URL("./server.ts", import.meta.url))
 // The desktop app's `helios` command owns these. See cli.ts.
-const desktopCommands = new Set(["hub", "chats", "send", "watch", "cli", "open"])
+export const desktopCommands = new Set(["hub", "chats", "send", "watch", "cli", "open", "web", "mcp"])
 
 const help = `Open a folder in Helios, in your browser.
 

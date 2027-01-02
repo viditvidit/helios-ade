@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { hubAgent, releaseOf } from "./hubAgent.ts"
+import { desktopCommands, main as launchWeb } from "./webLauncher.ts"
 import { linkCommand } from "./hubCommand.ts"
 import { savedLoginPath } from "./loginPath.ts"
 import { chats, send, watch } from "./cliChats.ts"
@@ -94,6 +95,10 @@ async function checkStop(agent: Agent, force: boolean) {
 export async function run(args: string[], agent = hubAgent()) {
   const json = args.includes("--json")
   const [group, command, ...flags] = args.filter(arg => arg !== "--json")
+  if (!json && !desktopCommands.has(group)) {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8"))
+    return launchWeb(args, { web: join(import.meta.dirname, "../dist"), version })
+  }
   const take = (name: string) => {
     const index = flags.indexOf(name)
     if (index < 0) return

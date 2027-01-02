@@ -14,7 +14,7 @@ npx @helios/cli@latest serve      # print a one-time link instead of opening a b
 | `--help` | List the commands. |
 | `--version` | Show the version. |
 
-To install the command, run `npm install -g @helios/cli`, then use `helios`. To keep one version, replace `@latest` with it, such as `@0.1.0`. If the Helios desktop app already linked its own `helios` command, use `npx`. To open a folder named like a command, write its path, such as `helios ./serve`.
+To install the command, run `npm install -g @helios/cli`, then use `helios`. To keep one version, replace `@latest` with it, such as `@0.1.0`. On macOS, opening a packaged Helios build already installs this launcher alongside the desktop commands in `~/.local/bin/helios`. If that directory is on your PATH, run `helios` directly. The desktop build uses its bundled runtime, so you can skip the global install. To open a folder named like a command, write its path, such as `helios ./serve`.
 
 ## Requirements
 

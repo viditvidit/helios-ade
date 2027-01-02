@@ -76,7 +76,7 @@ By default the packaged macOS hub runs under a per-user LaunchAgent and outlives
 
 The packaged macOS app and Tauri dev use separate loopback ports and hub data directories (`~/.helios/hub` and `~/.helios/hub-dev`) so they can run together. The first Tauri dev start copies the packaged app's state into `hub-dev`, holding queued follow-ups and ready delegation results so the two hubs never send the same request; the two then diverge. Account homes and runtimes stay shared.
 
-The npm `helios` command runs one foreground hub per user in `~/.helios/hub-web`, separate from the desktop and dev profiles, and opens a folder in the browser with a one-time code. A second command opens its folder in the running hub instead of starting another. The terminal that started the hub owns its shutdown, and closing a browser tab leaves it running. Keep the hub token out of the browser and terminal output. Publishing the package is maintainer-managed.
+The packaged desktop command and the npm package share the same browser launcher. Preserve desktop subcommands. Bare `helios` runs one foreground hub per user in `~/.helios/hub-web`, separate from the desktop and dev profiles, and opens a folder in the browser with a one-time code. A second command opens its folder in the running hub instead of starting another. The terminal that started the hub owns its shutdown, and closing a browser tab leaves it running. Keep the hub token out of the browser and terminal output. Publishing the package is maintainer-managed.
 
 Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 

@@ -150,7 +150,7 @@ Settings → Worktrees groups retained chat and worker checkouts from all projec
 
 ## Helios in a browser
 
-The [npm package](npm/README.md) is not published yet. Its `helios` command opens the current folder, or one you name, in your browser without the desktop app. `helios serve` prints a one-time link instead. Helios runs until you press Ctrl+C in that terminal, and closing the browser tab leaves it running. Run `helios` from another terminal to open another folder in the same hub. Browser chats and settings are kept in `~/.helios/hub-web`, separate from the desktop app.
+Opening a packaged macOS build installs the browser launcher with the hub. Add `~/.local/bin` to your PATH if needed. The [npm package](npm/README.md) supplies the same launcher independently and is not published yet. The `helios` command opens the current folder, or one you name, in your browser without the desktop app. `helios serve` prints a one-time link instead. Helios runs until you press Ctrl+C in that terminal, and closing the browser tab leaves it running. Run `helios` from another terminal to open another folder in the same hub. Browser chats and settings are kept in `~/.helios/hub-web`, separate from the desktop app.
 
 ## Background hub on macOS
 
