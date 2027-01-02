@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { parseArgs } from "node:util"
 import { setTimeout as delay } from "node:timers/promises"
 import { hubAgent, releaseOf } from "./hubAgent.ts"
 import { desktopCommands, main as launchWeb } from "./webLauncher.ts"
@@ -15,8 +16,7 @@ type Health = {
   uncertainRuns: number, blockers: string[], canStopForUpdate: boolean,
 }
 
-async function probe(agent: Agent, previousPid?: number) {
-  const connection = readConnection(agent.dataDir)
+async function probe(agent: Agent, previousPid?: number, connection: { port: number; pid: number; token: string } | undefined = readConnection(agent.dataDir)) {
   if (!connection || connection.pid === previousPid || !alive(connection.pid)) return
   try {
     const response = await fetch(`http://127.0.0.1:${connection.port}/hub/health`, {
@@ -114,6 +114,41 @@ export async function run(args: string[], agent = hubAgent()) {
   const done = () => {
     if (flags.length) throw new Error("Unexpected argument " + flags[0])
   }
+  if (group === "web") {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1), allowPositionals: true,
+      options: { code: { type: "boolean" }, dev: { type: "boolean" }, json: { type: "boolean" } },
+    })
+    const [folder, ...extra] = positionals
+    if (extra.length) throw new Error("Usage: helios web [folder] [--code] [--dev]")
+    let live
+    if (values.dev) {
+      const directory = join(agent.dataDir, "..", "hub-dev")
+      const owner = lockOwner(directory)
+      if (owner) {
+        const token = readFileSync(join(directory, ".env.helios-dev"), "utf8").trim()
+        live = await probe(agent, undefined, { pid: owner.pid, token, port: 1421 })
+      }
+      if (!live) throw new Error("Start the development desktop with npm run tauri dev first.")
+    } else live = await probe(agent)
+    if (!live) {
+      if (!agent.installedPlist()) throw new Error("Open Helios on this computer first.")
+      const since = Date.now()
+      agent.start()
+      live = await started(agent, since)
+    }
+    const { port, token } = live.connection
+    const response = await fetch(`http://127.0.0.1:${port}/web/launch`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ directory: folder && resolve(folder), open: !values.code }),
+    })
+    if (response.status === 404) throw new Error("Update and restart the desktop hub to use Local Web.")
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error ?? "Could not open Local Web.")
+    if (json) return result
+    return result.opened ? "Opened Helios in your browser." : `Open ${result.url} and enter ${result.code} within two minutes.`
+  }
   if (group === "open") {
     done()
     execFileSync("/usr/bin/open", ["-a", "Helios"])
@@ -150,7 +185,7 @@ export async function run(args: string[], agent = hubAgent()) {
     process.exitCode = result.exitCode
     return json ? result : result.message ? "\n" + result.message : undefined
   }
-  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, cli install or open.")
+  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, web, cli install or open.")
   switch (command) {
     case "status": {
       done()
@@ -226,7 +261,7 @@ if (import.meta.main) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as NodeJS.ErrnoException).code
-    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch"].includes(args[0]) ? "hub" : "launchctl", message }))
+    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch", "web"].includes(args[0]) ? "hub" : "launchctl", message }))
     else console.error(message)
     process.exitCode = 1
   }

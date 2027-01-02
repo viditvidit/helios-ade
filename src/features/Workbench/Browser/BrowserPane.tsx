@@ -1,3 +1,4 @@
+import { openPreviewTab } from "@/shared/previewLinks"
 import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
@@ -302,27 +303,13 @@ function WebPreview({ url, preview, root, profile, launcher, fullViewButton, com
   const search = usePreference(state => state.preferences.browserSearch)
   async function open(value = address) {
     setError("")
-    let tab: Window | null = null
     try {
       const resolved = resolveBrowserAddress(value, search)
       const route = root && previewLoopback(new URL(resolved)) ? { ...root, url: resolved } : undefined
-      tab = window.open("about:blank", "_blank")
-      if (!tab) throw new Error("Allow pop-ups for Helios to open a preview.")
-      tab.opener = null
-      let target = resolved
-      if (route && route.computerId !== "local") {
-        if (!resolvePreview) throw new Error("Reconnect the original computer to open this preview.")
-        target = await resolvePreview(route)
-      }
-      const destination = new URL(target)
-      if (!["http:", "https:"].includes(destination.protocol) || destination.origin === location.origin) {
-        throw new Error("Choose a web address outside this Helios hub.")
-      }
-      tab.location.replace(destination.href)
+      await openPreviewTab(resolved, route, resolvePreview)
       setAddress(resolved)
       onUrl(resolved, route)
     } catch (cause) {
-      tab?.close()
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }

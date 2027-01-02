@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "hub": "node hub/server.ts",
+    "web": "node hub/cli.ts web",
     "check:hub": "tsc -p hub/tsconfig.json",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

@@ -1,6 +1,6 @@
 # Settings
 
-In [Local Web](../../../hub/README.md#local-web), **General → Sign out** revokes the tab’s session. Native browser and editor controls are available in the desktop app.
+On the desktop, **General → Local Web → Open in browser** opens the current workspace. **Get code** shows a two-minute, eight-digit code for manual sign-in. [Local Web](../../../hub/README.md#local-web) starts with the desktop theme and settings. In the browser, **General → Sign out** revokes the tab’s session. Native browser and editor controls are available in the desktop app.
 
 Project-specific views live in [Projects](Projects), with shared settings rows and headings in [components](components).
 

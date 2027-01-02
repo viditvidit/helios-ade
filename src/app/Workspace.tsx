@@ -1,3 +1,4 @@
+import { localWeb } from "@/shared/localWeb"
 import { usePreference, type Preferences } from "@/shared/PreferencesProvider"
 import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
@@ -8,7 +9,7 @@ import { WorkspaceDivider } from "./WorkspaceDivider"
 import { CHAT_PANE_MIN, type ChatPane, type SplitSide } from "./useSplitView"
 import { ownChatWindow } from "./useChatWindows"
 import { Spinner } from "@/components/ui/spinner"
-import { ChatPreviewLinks, PreviewLinks, type OpenPreview } from "@/shared/previewLinks"
+import { ChatPreviewLinks, PreviewLinks, openWebPreview, type OpenPreview } from "@/shared/previewLinks"
 import { GitHubLinks, type OpenGitHub } from "@/shared/githubLinks"
 import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 import { AssistantWorkspace, type RuntimeComposerPanels } from "@/features/Conversations"
@@ -181,8 +182,9 @@ export function Workspace({ runScript, customScripts, computer, switchingCompute
     showWorkbench()
   })
   const openPreview: OpenPreview = useCallback((preview) => {
+    if (localWeb) return openWebPreview(preview, projectId, runner)
     openTabAndShow({ id: uid(), kind: "browser", url: preview.url, preview })
-  }, [])
+  }, [projectId, runner])
   const openChatPreview = useMemo(() => activeRoot ? (url: string) => openPreview({ ...activeRoot, url }) : undefined, [activeRoot, openPreview])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])

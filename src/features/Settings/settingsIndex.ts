@@ -6,6 +6,7 @@ import { isMacDesktop } from "@/shared/useMacPreference"
  * `anchor` is the DOM id of the setting's control or heading; keep it in sync with the rendered row.
  */
 export const settingsIndex: { section: SettingsSection; title: string; anchor: string; keywords?: string }[] = [
+  ...(isMacDesktop ? [{ section: "general" as const, title: "Local Web", anchor: "open-local-web", keywords: "open in browser launch code" }] : []),
   { section: "general", title: "Default editor", anchor: "default-editor", keywords: "open in editor vscode cursor" },
   ...(isMacDesktop ? [{ section: "general" as const, title: "Keep Mac awake while Helios is running", anchor: "keep-awake", keywords: "sleep idle battery power" }] : []),
   { section: "general", title: "Open files in", anchor: "file-open-mode", keywords: "edit view read-only" },

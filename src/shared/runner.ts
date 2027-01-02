@@ -50,6 +50,7 @@ export type TranscriptPart =
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  chatLink?: { name: "web" | "app"; open: (chatId: string) => Promise<void> }
   /** Pages of hub-owned turns, ordered from oldest to newest within each page. */
   readToolOutput?: (threadId: string, turnId: string, position: number) => Promise<string>
   readThreadPage?: (threadId: string, before?: string, signal?: AbortSignal, limit?: number) => Promise<{ turns: import("./hub.js").SavedTurn[]; before: string | null }>

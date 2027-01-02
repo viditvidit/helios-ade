@@ -1,6 +1,6 @@
 # Workbench
 
-[Local Web](../../../hub/README.md#local-web) uses the hub for local file and Git access. The browser pane opens HTTP and HTTPS previews in separate tabs, resolving device URLs through the original checkout’s preview forward.
+[Local Web](../../../hub/README.md#local-web) uses the hub for local file and Git access. The right sidebar opens Files when empty and omits the embedded Browser and New tab controls. HTTP and HTTPS previews open in separate tabs. Device URLs use the original checkout’s preview forward.
 
 In a continuous diff review, [CodeLines](Files/CodeLines.tsx) lets wide patches scroll sideways while vertical gestures continue to the review pane with `overscroll-y-auto`, without blocking scroll on a wheel listener.
 

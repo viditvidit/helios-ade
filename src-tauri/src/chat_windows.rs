@@ -232,9 +232,11 @@ pub struct Handoff {
     state: String,
 }
 
-#[derive(Clone, Serialize)]
-struct MainRequest {
+#[derive(Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainRequest {
     select: String,
+    request_id: Option<String>,
 }
 
 fn chat_label(window_id: &str) -> Result<String, String> {
@@ -299,7 +301,7 @@ pub async fn open_chat_window(
                     drop(registry);
                     if let Some(owner) = target {
                         reveal(&owner);
-                        let _ = app.emit_to(owner.label(), "chat-window-request", MainRequest { select });
+                        let _ = app.emit_to(owner.label(), "chat-window-request", MainRequest { select, request_id: None });
                     }
                     return Ok(());
                 }
@@ -394,6 +396,7 @@ pub fn focus_chat_window(
     windows: State<'_, ChatWindows>,
     chat_id: String,
     claim: Option<bool>,
+    request: Option<MainRequest>,
 ) -> Result<bool, String> {
     let (owned_by, snapshot) = {
         let mut registry = windows.0.lock().map_err(|_| "Chat windows are unavailable.")?;
@@ -413,9 +416,17 @@ pub fn focus_chat_window(
     if let Some(owner_label) = owned_by {
         if let Some(owner) = app.get_window(&owner_label) {
             reveal(&owner);
-            let _ = app.emit_to(owner.label(), "chat-window-request", MainRequest { select: chat_id });
+            let message = request.unwrap_or(MainRequest { select: chat_id, request_id: None });
+            let _ = app.emit_to(owner.label(), "chat-window-request", message);
         }
         return Ok(true);
+    }
+    if request.is_some() {
+        if window.label() == MAIN {
+            reveal_main(&app);
+        } else {
+            reveal(&window);
+        }
     }
     if let Some(snapshot) = snapshot {
         broadcast_owners(&app, snapshot);
