@@ -1,8 +1,7 @@
-import { AlertCircleIcon, ArrowRight01Icon, CancelCircleIcon, Copy01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowRight01Icon, CancelCircleIcon } from "@hugeicons/core-free-icons"
 import type { TurnFileChange } from "@helios/shared/runner"
-import { participantDisplayLabel, type Approval, type ApprovalAnswer, type ProviderKind } from "@helios/shared/runtime"
+import { activeRun, participantDisplayLabel, type Approval, type ApprovalAnswer, type ProviderKind } from "@helios/shared/runtime"
 import { FlashList, type FlashListRef, type ListRenderItemInfo } from "@shopify/flash-list"
-import * as Haptics from "expo-haptics"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
@@ -10,7 +9,6 @@ import {
   type NativeSyntheticEvent,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   View,
@@ -18,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { hub, useInbox, type ChatDetail, type ChatTurn, type Delegation, type Model, type OutboxMessage, type QueuedMessage } from "@/hub"
 import { AgentIcon } from "@/ui/agent-icon"
+import { ContentBoundary } from "@/ui/error-boundary"
 import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
@@ -27,6 +26,7 @@ import { buildReplyMediaImages, ChatImageGallery, extractPromptImages } from "./
 import { formatEffort } from "./composer-controls"
 import { DelegationCards } from "./delegation-cards"
 import { Markdown } from "./markdown"
+import { CopyMessage, SentPrompt } from "./message-actions"
 import { formatModelName, resolveModel } from "./model-names"
 import { splitTurnParts, TurnWork, useElapsedMs } from "./turn-work"
 
@@ -198,6 +198,7 @@ const TurnItem = memo(function TurnItem({
   previousTurn,
   delegations,
   waitingForApproval,
+  canReplace,
   catalogModel,
   onSend,
   onOpenChanges,
@@ -208,6 +209,7 @@ const TurnItem = memo(function TurnItem({
   previousTurn?: ChatTurn
   delegations: Delegation[]
   waitingForApproval: boolean
+  canReplace: boolean
   catalogModel?: Model
   onSend?: (prompt: string) => void
   onOpenChanges?: OpenReplyChanges
@@ -231,8 +233,6 @@ const TurnItem = memo(function TurnItem({
   const effort = formatEffort(turn.reasoningEffort, catalogModel?.reasoningEffortLabels)
   const showHandoff = Boolean(turn.handoffFrom)
   const prevProvider: ProviderKind | undefined = previousTurn?.providerKind ?? (turn.handoffFrom ? "codex" : undefined)
-  const canRetry = !live && !turn.attachments?.length && Boolean(onSend && turn.prompt.trim())
-  const canShare = !live && reply.trim().length > 0
 
   return (
     <View style={styles.turn}>
@@ -251,11 +251,15 @@ const TurnItem = memo(function TurnItem({
       {userImages.length > 0 && <ChatImageGallery images={userImages} align="end" />}
       <AttachmentNames files={turn.attachments} />
 
-      {promptBody.length > 0 && (
-        <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
-          <Markdown prompt text={promptBody} skillNames={turn.skillNames} />
-        </View>
-      )}
+      {(turn.prompt || turn.attachments?.length) ? (
+        <SentPrompt key={turn.id} chatId={chatId} turn={turn} canReplace={canReplace}>
+          {promptBody.length > 0 && (
+            <View style={[styles.promptBubble, { backgroundColor: theme.secondary }]}>
+              <Markdown prompt text={promptBody} skillNames={turn.skillNames} />
+            </View>
+          )}
+        </SentPrompt>
+      ) : null}
 
       <View style={styles.replyColumn}>
         {(agent || modelName) && (
@@ -288,38 +292,7 @@ const TurnItem = memo(function TurnItem({
         {replyImages.length > 0 && <ChatImageGallery images={replyImages} />}
         {turn.files.length > 0 && <ChangedFilesCard key={turn.id} turnId={turn.id} files={turn.files} onOpenChanges={onOpenChanges} />}
         <TurnStatus state={turn.state} error={turn.error} />
-        {(canShare || canRetry) && (
-          <View style={styles.replyActions}>
-            {canShare && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Copy or share reply"
-                hitSlop={8}
-                onPress={() => {
-                  if (process.env.EXPO_OS === "ios") void Haptics.selectionAsync().catch(() => {})
-                  void Share.share({ message: reply }).catch(() => {})
-                }}
-                style={({ pressed }) => [styles.replyActionBtn, pressed && styles.pressed]}
-              >
-                <Icon icon={Copy01Icon} size={15} color="muted" />
-              </Pressable>
-            )}
-            {canRetry && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Retry message"
-                hitSlop={8}
-                onPress={() => {
-                  if (process.env.EXPO_OS === "ios") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
-                  onSend?.(turn.prompt)
-                }}
-                style={({ pressed }) => [styles.replyActionBtn, pressed && styles.pressed]}
-              >
-                <Icon icon={ReloadIcon} size={15} color="muted" />
-              </Pressable>
-            )}
-          </View>
-        )}
+        {!activeRun(turn.state) && !!reply && <CopyMessage key={turn.id} text={reply} reply />}
       </View>
     </View>
   )
@@ -351,6 +324,7 @@ function PendingPrompt({ message }: { message: QueuedMessage | OutboxMessage }) 
           <Markdown prompt text={message.prompt} />
         </View>
       )}
+      <CopyMessage key={message.id} text={message.prompt} />
     </>
   )
 }
@@ -439,7 +413,10 @@ export function Transcript({
   const theme = useTheme()
   const reducedMotion = useReducedMotion()
   const insets = useSafeAreaInsets()
-  const { models } = useInbox()
+  const { models, computers } = useInbox()
+  const canReplace = live && detail.canReplace && !detail.turns?.some(turn => activeRun(turn.state)) &&
+    detail.chat.status !== "working" && detail.chat.status !== "attention" &&
+    computers.some(computer => computer.id === detail.chat.computerId && computer.available)
   const modelMap = useMemo(() => new Map(models.map(item => [item.id, item])), [models])
   const bottomPadding = Math.max(insets.bottom, 12) + 128
 
@@ -580,9 +557,9 @@ export function Transcript({
     animateAutoScrollToBottom: !reducedMotion,
   }), [reducedMotion])
 
-  const listExtraData = useMemo(() => ({ live, models, onSend, onOpenChanges, onOpenDelegation }), [live, models, onOpenChanges, onOpenDelegation, onSend])
+  const listExtraData = useMemo(() => ({ live, canReplace, models, onSend, onOpenChanges, onOpenDelegation }), [live, canReplace, models, onOpenChanges, onOpenDelegation, onSend])
 
-  const renderItem = useCallback(({ item }: ListRenderItemInfo<TranscriptItem>) => {
+  const renderContent = useCallback((item: TranscriptItem) => {
     switch (item.kind) {
       case "turn":
         return (
@@ -592,6 +569,7 @@ export function Transcript({
             previousTurn={item.previousTurn}
             delegations={item.delegations}
             waitingForApproval={item.waitingForApproval}
+            canReplace={canReplace}
             catalogModel={item.turn.modelId ? (modelMap.get(item.turn.modelId) ?? resolveModel(models, item.turn.modelId)) : undefined}
             onSend={onSend}
             onOpenChanges={onOpenChanges}
@@ -609,7 +587,13 @@ export function Transcript({
       case "outbox":
         return <OutboxItem message={item.message} onRetry={onRetryOutbox} onEdit={onEditOutbox} />
     }
-  }, [detail.chat.id, live, modelMap, models, onAnswer, onEditOutbox, onOpenChanges, onOpenDelegation, onRetryOutbox, onSend])
+  }, [canReplace, detail.chat.id, live, modelMap, models, onAnswer, onEditOutbox, onOpenChanges, onOpenDelegation, onRetryOutbox, onSend])
+
+  const renderItem = useCallback(({ item }: ListRenderItemInfo<TranscriptItem>) => (
+    <ContentBoundary resetKey={item} fallback={<Text style={[styles.statusText, styles.itemSpacing, { color: theme.muted }]}>This message couldn’t be shown.</Text>}>
+      {renderContent(item)}
+    </ContentBoundary>
+  ), [renderContent, theme.muted])
 
   const listHeader = useMemo(() => {
     if (detail.loadingEarlier) {
@@ -718,8 +702,6 @@ const styles = StyleSheet.create({
   },
   cardCaption: { fontSize: 13, lineHeight: 18, fontWeight: "500" },
   cardHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 22 },
-  replyActions: { flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 2 },
-  replyActionBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   // Seven rows and part of the next, so a longer list shows that it scrolls.
   fileScroll: { maxHeight: 240, flexGrow: 0 },
   fileList: { gap: 8 },

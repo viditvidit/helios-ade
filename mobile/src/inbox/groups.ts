@@ -1,48 +1,57 @@
 import type { Inbox, InboxChat, TileStatus } from "@/hub"
+import type { ChatSort } from "./use-grouping"
 
 export const statusLabels: Record<TileStatus, string> = { attention: "Needs Attention", working: "Working", review: "Review", completed: "Completed" }
 
 export type InboxSection = { id: string; title: string; count: number; data: InboxChat[] }
 
-const newestFirst = (a: InboxChat, b: InboxChat) => b.updatedAt - a.updatedAt
+function compare(sort: ChatSort, a: string, b: string, timeA: number, timeB: number) {
+  if (sort === "title") return a.localeCompare(b) || timeB - timeA
+  return sort === "oldest" ? timeA - timeB : timeB - timeA
+}
 
-export function filterChats({ chats, projects }: Inbox, computerId: string | undefined, query = "") {
+export function filterChats({ chats, projects }: Inbox, computerId: string | undefined, query: string, sort: ChatSort) {
   const text = query.trim().toLowerCase()
   const names = new Map(projects.map(project => [project.id, project.name]))
   return chats
     .filter(chat => !computerId || chat.computerId === computerId)
     .filter(chat => !text || [chat.title, chat.folder, names.get(chat.projectId)].some(value => value?.toLowerCase().includes(text)))
-    .sort(newestFirst)
+    .sort((a, b) => compare(sort, a.title, b.title, a.updatedAt, b.updatedAt))
 }
 
-/** Pinned and recent chats. Completed ones are behind their tile. */
-export function activitySections(chats: InboxChat[]): InboxSection[] {
-  const open = chats.filter(chat => chat.status !== "completed")
-  return [
-    { id: "pinned", title: "Pinned", data: open.filter(chat => chat.pinned) },
-    { id: "recent", title: "Recent", data: open.filter(chat => !chat.pinned) },
-  ].filter(section => section.data.length).map(section => ({ ...section, count: section.data.length }))
+/** Match the desktop sidebar, where open chats without live work also belong to Working. */
+export function activityGroup(chat: InboxChat) {
+  if (chat.status === "attention" || chat.status === "completed") return chat.status
+  if (chat.pinned) return "pinned"
+  return chat.status === "review" ? "review" : "working"
 }
 
-/** The desktop's Activity groups. Open chats without live work count as Working there too. */
+export const activityGroups = ["pinned", "attention", "review", "working"] as const
+
 export function statusSections(chats: InboxChat[]): InboxSection[] {
-  const group = (chat: InboxChat): string => chat.status === "attention" || chat.status === "completed" ? chat.status
-    : chat.pinned ? "pinned" : chat.status === "review" ? "review" : "working"
-  return ["pinned", "attention", "review", "working", "completed"].map(id => {
-    const data = chats.filter(chat => group(chat) === id)
-    return { id, title: id === "pinned" ? "Pinned" : statusLabels[id as TileStatus], count: data.length, data }
+  const labels = { pinned: "Pinned", ...statusLabels }
+  return ([...activityGroups, "completed"] as const).map(id => {
+    const data = chats.filter(chat => activityGroup(chat) === id)
+    return { id, title: labels[id], count: data.length, data }
   }).filter(section => section.count)
 }
 
-/** Projects by latest activity. Pinned chats lead each project and completed ones end it. */
-export function projectSections({ projects }: Inbox, chats: InboxChat[], open: (projectId: string) => boolean): InboxSection[] {
+/** Stable ranks keep the chosen order within pinned, open and completed chats. */
+export function projectSections({ projects }: Inbox, chats: InboxChat[], sort: ChatSort): InboxSection[] {
   const rank = (chat: InboxChat) => chat.status === "completed" ? 2 : chat.pinned ? 0 : 1
-  const latest = (data: InboxChat[]) => Math.max(0, ...data.map(chat => chat.updatedAt))
-  return projects
-    .map(project => ({ project, data: chats.filter(chat => chat.projectId === project.id).sort((a, b) => rank(a) - rank(b) || newestFirst(a, b)) }))
-    .filter(({ data }) => data.length)
-    .sort((a, b) => latest(b.data) - latest(a.data))
-    .map(({ project, data }) => ({ id: project.id, title: project.name, count: data.length, data: open(project.id) ? data : [] }))
+  const groups = new Map<string, InboxChat[]>()
+  for (const chat of chats) {
+    const data = groups.get(chat.projectId)
+    if (data) data.push(chat)
+    else groups.set(chat.projectId, [chat])
+  }
+  return projects.flatMap(({ id, name }) => {
+    const data = groups.get(id)
+    if (!data) return []
+    const latest = data.reduce((time, chat) => Math.max(time, chat.updatedAt), 0)
+    data.sort((a, b) => rank(a) - rank(b))
+    return [{ id, title: name, count: data.length, data, latest }]
+  }).sort((a, b) => compare(sort, a.title, b.title, a.latest, b.latest))
 }
 
 export function age(at: number, now = Date.now()) {

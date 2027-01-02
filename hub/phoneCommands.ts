@@ -3,7 +3,7 @@ import { z } from "zod"
 import { attachmentMimeTypes, validateChatAttachments } from "../src/shared/chatAttachments.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { projectVisible, type SavedThread, type WorkspaceProject } from "../src/shared/hub.ts"
-import type { PhoneCommand, PhoneReceipt } from "../src/shared/phone.ts"
+import type { PhoneCommand, PhoneReceipt, PhoneTurnSettings } from "../src/shared/phone.ts"
 import { promptTitle } from "../src/shared/previewText.ts"
 import { chatPermissions, modelTurnSettings } from "../src/shared/runner.ts"
 import { activeRun, isAcpKind, turnPermission } from "../src/shared/runtime.ts"
@@ -27,6 +27,7 @@ const turnSettings = {
 const schema = z.discriminatedUnion("kind", [
   z.strictObject({ ...chat, kind: z.literal("send"), ...message, ...turnSettings, computerId: key.optional() }),
   z.strictObject({ ...chat, kind: z.literal("start"), ...message, parentId: key.optional(), projectId: key, computerId: key, ...turnSettings }),
+  z.strictObject({ ...chat, kind: z.literal("replace"), turnId: key, prompt: message.prompt.optional() }),
   z.strictObject({ ...chat, kind: z.literal("stop"), runId: key }),
   z.strictObject({ ...chat, kind: z.literal("answer"), answer: z.strictObject({ id: z.string().min(1), decision: z.string().optional(),
     answers: z.record(z.string(), z.strictObject({ answers: z.array(z.string()) })).optional() }) }),
@@ -114,13 +115,15 @@ export class PhoneCommands {
     if (["pin", "complete", "delete"].includes(command.kind) && !this.inbox.isRoot(chatId)) throw new Error("Manage the parent chat instead.")
     if (runtime.chatMoving(chatId)) throw new AdmissionBusyError("Wait for the chat move to finish.")
     switch (command.kind) {
+      case "replace":
       case "send": {
+        const settings: PhoneTurnSettings = command.kind === "send" ? command : {}
         const last = runtime.recordedRuns(chatId).findLast(run => !run.assignmentId && run.participantId)
         if (!last) throw new Error("Send the first message from the desktop to choose this chat’s account.")
         const tree = runtime.chatWorktree(chatId)
         const lastHost = last.hostId ?? "local"
         const moved = Boolean(tree && tree.computerId !== lastHost)
-        const targetComputer = command.computerId ?? (moved && tree ? tree.computerId : lastHost)
+        const targetComputer = settings.computerId ?? (moved && tree ? tree.computerId : lastHost)
         if (targetComputer !== "local" && runtime.devices!.connection(targetComputer).status !== "connected") {
           throw new AdmissionBusyError("Computer unavailable")
         }
@@ -128,25 +131,27 @@ export class PhoneCommands {
         const thread: SavedThread | undefined = saved ? JSON.parse(String(saved.data)) : undefined
         const move = moved ? runtime.chatMoves().find(item => item.threadId === chatId && item.state === "done") : undefined
         const models = runtime.catalogModels.length ? runtime.catalogModels : (await runtime.catalog()).models
-        const modelId = command.modelId ?? (moved ? move?.modelId ?? thread?.modelId : last.request.modelId)
+        const modelId = settings.modelId ?? (moved ? move?.modelId ?? thread?.modelId : last.request.modelId)
         if (!modelId || !modelRunsOn(modelId, targetComputer)) throw new Error("Choose a model on the selected computer.")
         const catalogModel = models.find(item => item.id === modelId)
         const sameAccount = targetComputer === lastHost && modelId.split("/")[0] === last.request.modelId.split("/")[0]
-        const mode = isAcpKind(catalogModel?.providerKind) ? "build" : command.mode ?? (moved ? thread?.mode : last.request.mode) ?? "build"
-        const rawPermission = command.permission ?? (moved ? thread?.permission : last.request.permission)
+        const mode = isAcpKind(catalogModel?.providerKind) ? "build" : settings.mode ?? (moved ? thread?.mode : last.request.mode) ?? "build"
+        const rawPermission = settings.permission ?? (moved ? thread?.permission : last.request.permission)
         const permission = mode === "build" ? turnPermission(catalogModel, rawPermission) : undefined
-        const agentMode = isAcpKind(catalogModel?.providerKind) ? command.agentMode ?? (sameAccount ? last.request.agentMode ?? thread?.agentMode : undefined) : undefined
-        const reasoningEffort = command.reasoningEffort !== undefined
-          ? modelTurnSettings(catalogModel, { reasoningEffort: command.reasoningEffort }).reasoningEffort
+        const agentMode = isAcpKind(catalogModel?.providerKind) ? settings.agentMode ?? (sameAccount ? last.request.agentMode ?? thread?.agentMode : undefined) : undefined
+        const reasoningEffort = settings.reasoningEffort !== undefined
+          ? modelTurnSettings(catalogModel, { reasoningEffort: settings.reasoningEffort }).reasoningEffort
           : sameAccount ? last.request.reasoningEffort : modelTurnSettings(catalogModel, {}).reasoningEffort
         const projectFolder = tree && tree.computerId === targetComputer ? tree.checkout
           : targetComputer === lastHost ? last.request.projectFolder : store.threadFolder(chatId, targetComputer)
-        const override = Boolean(command.computerId || command.modelId || command.mode || command.permission || command.agentMode || command.reasoningEffort)
+        const override = Boolean(settings.computerId || settings.modelId || settings.mode || settings.permission || settings.agentMode || settings.reasoningEffort)
         const busy = activeRun(last.state) || runtime.hasQueuedFollowUps(chatId)
 
         if (!busy) {
+          const { prompt, attachments } = command.kind === "send" ? command : this.replacement(command)
           await runtime.startInteractive({
-            id, threadId: chatId, prompt: command.prompt, attachments: command.attachments,
+            id, threadId: chatId, prompt, attachments,
+            replacesTurnId: command.kind === "replace" ? command.turnId : undefined,
             participantId: sameAccount && !moved ? last.participantId : undefined,
             computerId: targetComputer, modelId, mode, permission, reasoningEffort,
             serviceTier: sameAccount ? last.request.serviceTier : undefined,
@@ -154,11 +159,12 @@ export class PhoneCommands {
             visualReplies: last.request.visualReplies ?? this.context.desktop()?.visualReplies,
           })
         } else {
-          const settings = override || moved ? {
+          if (command.kind === "replace") throw new Error("Finish active and queued work before resending a message.")
+          const queuedSettings = override || moved ? {
             computerId: targetComputer, projectFolder, modelId, mode, permission, agentMode, reasoningEffort,
             serviceTier: sameAccount ? last.request.serviceTier : undefined,
           } : undefined
-          runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt, attachments: command.attachments, settings })
+          runtime.queueFollowUp({ id, runId: last.id, prompt: command.prompt, attachments: command.attachments, settings: queuedSettings })
         }
         return
       }
@@ -193,6 +199,15 @@ export class PhoneCommands {
       }
       default: mark(command, family)
     }
+  }
+
+  /** Only the hub supplies the original attachments and retry text. Admission checks that the turn is still visible. */
+  private replacement({ chatId, turnId, prompt }: Extract<PhoneCommand, { kind: "replace" }>) {
+    const { runtime, store } = this.context
+    const original = runtime.recordedTurns(chatId).find(turn => turn.id === turnId)
+      ?? store.orchestration.history(chatId).find(turn => turn.id === turnId)
+    if (!original) throw new Error("This message can no longer be resent.")
+    return { prompt: prompt ?? original.prompt, attachments: original.attachments }
   }
 
   private editChats(chatId: string, add?: { projectId: string; thread: SavedThread }) {

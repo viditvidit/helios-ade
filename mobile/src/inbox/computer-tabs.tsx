@@ -18,5 +18,5 @@ export function ComputerTabs({ label, computers, all, requireAvailable, selected
     id: computer.id, name: computer.available ? computer.name : `${computer.name} · Offline`, disabled: requireAvailable && !computer.available,
     icon: <Icon icon={computerIcon(computer)} size={18} color={computer.id === selected ? "foreground" : "muted"} />,
   }))
-  return <PillTabs label={label} selected={selected} onSelect={onSelect} items={all ? [{ id: "all", name: "All" }, ...items] : items} />
+  return <PillTabs sliding label={label} selected={selected} onSelect={onSelect} items={all ? [{ id: "all", name: "All" }, ...items] : items} />
 }

@@ -10,7 +10,7 @@ npm install
 npm run ios
 ```
 
-`npm run ios` opens the app in Expo Go on a simulator. Run `npm run typecheck` to check types.
+`npm run ios` builds and opens the native app on a simulator. Run `npm run typecheck` to check types.
 
 ### On your phone
 
@@ -23,7 +23,7 @@ If Expo Go cannot load the app, allow incoming connections for Node in the macOS
 
 ### Development build
 
-Expo Go cannot show Live Activities. They need Helios installed as its own app:
+Nearby discovery and Live Activities require a native build.
 
 ```sh
 npx expo run:ios            # iPhone simulator, no Apple account needed
@@ -33,7 +33,7 @@ npx expo run:ios --device   # your iPhone
 
 Each simulator needs its own install. **Shift+I** in the terminal only opens Helios where it is already installed. If several simulators share a name, pass the ID from `xcrun simctl list devices` instead.
 
-For your iPhone, add your Apple account in Xcode's settings and turn on Developer Mode on the iPhone first. If `com.helios.mobile` is not available to your account, change `ios.bundleIdentifier` in `app.json`. Expo generates `ios/`, which stays out of Git. Run `npx expo prebuild --clean` after changing `app.json` or adding a native package. Everything else also works in Expo Go.
+For your iPhone, add your Apple account in Xcode's settings and turn on Developer Mode on the iPhone first. If `com.helios.mobile` is not available to your account, change `ios.bundleIdentifier` in `app.json`. Expo generates `ios/`, which stays out of Git. Run `npx expo prebuild --clean` after changing `app.json` or adding a native package.
 
 The Live Activities page opens without pairing. In the simulator, go straight to it with:
 
@@ -43,7 +43,7 @@ xcrun simctl openurl booted helios://live-activities
 
 ### Pair with Helios
 
-In **Settings → Devices → Phones**, enable access on a trusted network and select **Show codes**. Scan the QR inside Helios or choose **Enter code manually** and enter the displayed IP with its port and all eight digits. You can also paste the copied link into the address field. Either method pairs one phone within two minutes.
+In **Settings → Devices → Phones** on the computer, choose **Connect phone** on a trusted network. Scan the QR with the Camera app or inside Helios, then pick the number the phone shows on the computer. Or tap **Enter code**, select your Mac on the same Wi-Fi and type the eight digits beside the QR code. Nearby discovery requires a native build. For Tailscale or a network that blocks discovery, choose **Enter address** to type the address and port or paste the copied link. In Expo Go, **Enter code** opens the address field directly. A code pairs one phone within two minutes.
 
 Expo’s tunnel only loads the app. The phone must reach the gateway separately. Open `http://IP:PORT/mobile/v1/inbox` on the phone using the displayed address. “Pair this phone in Helios” confirms reachability without using a code.
 
@@ -54,7 +54,7 @@ This is a standalone npm package with its own lockfile, so Expo's pinned React v
 | Location | Responsibility |
 | --- | --- |
 | `app/` | Expo Router routes: pairing, the inbox, one status, a chat, a new or side chat, changes, files, a scratchpad, usage, settings and the Live Activities page |
-| `src/pairing/` | Welcome screen, QR scanner, paste-a-link entry and `helios://pair` link handling |
+| `src/pairing/` | Welcome screen, QR scanner, nearby discovery, manual entry and `helios://pair` link handling |
 | `src/inbox/` | Connection header line, computer tabs, status tiles, Activity and Projects grouping, memoized chat rows and swipe actions |
 | `src/chat/` | Virtualized transcript, cached Markdown, native OpenUI renderer (`openui/`), `@mentions` menu and token rendering, model/mode/computer controls, attachments, approvals and questions, composer and per-chat drafts |
 | `src/usage/` | What is left on each agent account: the composer ring and the list shared by the Usage screen and Chat options |
@@ -63,6 +63,8 @@ This is a standalone npm package with its own lockfile, so Expo's pinned React v
 | `src/live-activity/` | The Live Activity, its sync with running chats, and the page that triggers one with sample content |
 | `src/hub/` | The connection to the hub, saved chats and the outbox |
 | `src/ui/` | Theme values from the desktop's `theme.css`, SVGL agent logos, icons, reduced-motion hook, and shared controls such as `BottomSheet` and `SheetRow` |
+
+`ContentBoundary` in `src/ui/error-boundary.tsx` shows a message as plain text when it cannot be drawn, and `RouteError` replaces a screen that fails. In an installed build, any other drawing error closes the app. Replies are parsed while they stream, so never nest repetition in a text pattern: an unclosed link once froze the app.
 
 Import portable modules from the desktop through `@helios/shared/*`, which points at `../src/shared`. Use only modules without DOM, Tauri or desktop React dependencies.
 
@@ -83,14 +85,15 @@ Import portable modules from the desktop through `@helios/shared/*`, which point
 - Saved chats open without a connection. A reconnect asks only for what changed since the last position.
 - When the app reopens, it checks the old socket and opens a second one beside it if the answer is slow. The first to answer wins.
 - A command keeps its ID across retries, so a lost reply never sends a message twice. Each chat delivers in order.
-- Stop, answers to approvals and delete need a live connection and are never saved for later, because the request may have changed by then.
+- Stop, answers to approvals, Edit and Retry of sent messages, and delete need a live connection and are never saved for later, because the request may have changed by then.
 
 ## Behavior
 
-- **Pairing** opens when unpaired, offering a QR scanner, manual code entry and link pasting. Opening a `helios://pair` link pairs immediately when unpaired and asks first when already paired. Every successful pairing opens Chats. When iOS asks for Local Network access during the first attempt, the app tries again once you answer. Pairing the same computer again keeps its chats, drafts and unsent messages. A different computer replaces them once it answers.
-- **Chats** shows the Helios mark and name at the top left, virtualizes the inbox with `FlashList`, supports pull to refresh, and filters by computer. The ⋯ menu switches between Activity and Projects (saved on the phone) and holds **Unpair** with confirmation.
+- **Pairing** opens when unpaired, offering a QR scanner, manual code entry and link pasting. A scanned code shows a number to pick on the computer, and **Cancel** stops waiting. Opening a `helios://pair` link starts immediately when unpaired and asks first when already paired. Every successful pairing opens Chats. When iOS asks for Local Network access during the first attempt, the app tries again once you answer. Pairing the same computer again keeps its chats, drafts and unsent messages. A different computer replaces them once it answers.
+- **Chats** shows the Helios mark and name at the top left, virtualizes the inbox with `FlashList`, supports pull to refresh, and filters by computer. Use the ⋯ menu to change views, sort, fold groups or unpair with confirmation.
 - When not live for more than about a second, a single quiet status line appears under the Helios header with tap-to-retry (or **Retry** when an app is too old). If the phone was removed on the computer, **Pair again** opens pairing over the saved chats. Saved chats stay readable offline.
-- In Activity, each tile opens the chats with that status. Pinned and recent open chats are listed below; completed chats stay behind their tile. In Projects, pinned chats lead each project and completed chats end it.
+- **Activity** lists Pinned, Needs Attention, Review and Working. Completed chats open from their tile. A pinned chat that needs attention or is completed stays under that status. **Projects** keeps pinned chats first and completed chats last within each project. Tap a tile to open its chats. Working includes idle open chats.
+- Tap a group heading to fold or unfold its chats. Sort newest first, oldest first or by title. The ⋯ menu can collapse or expand all listed groups and turn on **Compact rows** for titles with trailing indicators. Project groups sort by latest activity or project name. The phone remembers the view, order, density and which groups you folded. Search shows matches even in folded groups and leaves their saved state alone.
 - Swipe a chat right for a circular pin button, or left for circular complete and delete buttons (no row separators). Chat rows mirror the desktop's **Settings → Appearance → Sidebar** layout, and long-pressing a row opens the details shown on desktop hover (agents, model, device, branch or worktree count, folder, and PR links) in a bottom sheet. Delete asks first and requires a live connection. A working chat cannot be completed.
 - **Chat** virtualizes the transcript with `FlashList`, opens at the latest message without initial scroll jump, follows streaming output only while at the bottom, returns there when you send, and loads earlier turns without shifting the reading position. The list, chat and workbench stay below the navigation bar during back swipes. Sent and queued prompts render Markdown with uncropped image thumbnails in a scrolling row. While the agent works, the collapsed view shows elapsed time, its latest progress message and one tool summary with the number of other tools. A finished reply shows what the agent wrote last. Messages it wrote between earlier steps stay in the collapsed work row with its thinking, except ones that hold a plan or `openui-lang`. The files changed card shows about seven files and scrolls for the rest. Replies render `openui-lang` fences with native Helios components, `mermaid` diagrams natively via SVG (flowcharts, sequence, state, class, and ER diagrams with source toggle and fullscreen view), desktop-parity Markdown (tables, task lists, images, clickable URLs, GitHub refs, SVGL file/app/agent icons, commands, and skills), user/reply/workspace image galleries via `/mobile/v1/artifacts/:hash` and `/mobile/v1/chats/:id/image` with fullscreen zoom, handoff banners, and SVGL agent logos with desktop agent/model names.
 - **Composer** is one row while empty and unfocused. Focusing it, typing or attaching something expands it with a row beneath the text for the model and reasoning effort, mode, and computer. It grows to about six lines and then scrolls. Paste adds copied images as attachments, except in Expo Go. **+** opens Chat options, which holds the same selectors, photos, camera, files, `@mentions` and Review changes. `/` lists commands and skills. A picked command, skill or mention shows a short name in its own color, and the full reference is sent. `/side` opens a new side chat, from the menu or sent on its own. It is offered only in top-level chats.

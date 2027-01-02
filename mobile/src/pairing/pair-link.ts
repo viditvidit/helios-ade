@@ -40,15 +40,39 @@ export function errorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
-/** Pairs, drops drafts that belonged to a computer it replaced, and lets `usePairLink` open the chats. A failed attempt changes nothing. */
-export async function pairWithLink(link: string) {
-  if (await hub.pair(link)) clearAllDrafts()
-  publishIncoming({ busy: false, paired: true })
+/** The attempt in progress. */
+let waiting: AbortController | undefined
+
+/** Resolves false when cancelled. Pairs, drops drafts that belonged to a computer it replaced, and lets `usePairLink` open the chats. A failed attempt changes nothing. */
+export async function pairWithLink(link: string): Promise<boolean> {
+  const attempt = waiting = new AbortController()
+  const name = pairingLinkName(link) ?? "your computer"
+  try {
+    const replaced = await hub.pair(link, {
+      onNumber: number => { if (!attempt.signal.aborted && incomingPairState.match?.number !== number) publishIncoming({ busy: true, match: { number, name } }) },
+      signal: attempt.signal,
+    })
+    if (replaced) clearAllDrafts()
+    publishIncoming({ busy: false, paired: true })
+    return true
+  } catch (error) {
+    if (attempt.signal.aborted) return false
+    publishIncoming({ busy: false })
+    throw error
+  }
+}
+
+/** Stops waiting for the computer to pick the number. */
+export function cancelPairing() {
+  waiting?.abort()
+  publishIncoming({ busy: false })
 }
 
 type IncomingPair = {
   busy: boolean
   error?: string
+  /** The number to pick on the computer. */
+  match?: { number: number; name: string }
   /** Set until the pairing screen has closed. */
   paired?: boolean
 }

@@ -5,19 +5,21 @@ import { ActivityIndicator, Text, View } from "react-native"
 import { hub, useConnection, useInbox, type InboxChat, type TileStatus } from "@/hub"
 import { useTheme } from "@/ui/theme"
 import { ChatRow, closeOpenRow } from "./chat-row"
-import { filterChats, statusLabels } from "./groups"
+import { activityGroup, filterChats, statusLabels } from "./groups"
+import { useInboxView } from "./use-grouping"
 
 /** The chats behind one Activity tile. */
 export function StatusScreen({ status, computerId }: { status: TileStatus; computerId?: string }) {
   const theme = useTheme()
   const inbox = useInbox()
+  const { sort } = useInboxView()
   const connection = useConnection()
   const live = connection.state === "live"
   const [refreshing, setRefreshing] = useState(false)
 
   const chats = useMemo(
-    () => (inbox.loaded ? filterChats(inbox, computerId).filter(chat => chat.status === status) : []),
-    [computerId, inbox, status],
+    () => (inbox.loaded ? filterChats(inbox, computerId, "", sort).filter(chat => activityGroup(chat) === status) : []),
+    [computerId, inbox, sort, status],
   )
   const computers = useMemo(() => new Map(inbox.computers.map(item => [item.id, item])), [inbox.computers])
 
@@ -27,9 +29,9 @@ export function StatusScreen({ status, computerId }: { status: TileStatus; compu
     void hub.refresh().catch(() => {}).finally(() => setRefreshing(false))
   }, [refreshing])
 
-  const renderItem = useCallback(({ item, index }: ListRenderItemInfo<InboxChat>) => (
-    <ChatRow chat={item} computer={computers.get(item.computerId)} showProject last={index === chats.length - 1} live={live} />
-  ), [chats.length, computers, live])
+  const renderItem = useCallback(({ item }: ListRenderItemInfo<InboxChat>) => (
+    <ChatRow chat={item} computer={computers.get(item.computerId)} showProject live={live} />
+  ), [computers, live])
 
   return (
     <>

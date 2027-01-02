@@ -4,6 +4,10 @@
 <dict>
   <key>CFBundleIconName</key>
   <string>Helios</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Helios lets nearby phones find this Mac while you pair them.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_helios-pair._tcp</string></array>
   <key>NSCameraUsageDescription</key>
   <string>Websites you allow in the Helios browser can use the camera.</string>
   <key>NSMicrophoneUsageDescription</key>

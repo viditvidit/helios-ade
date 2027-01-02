@@ -28,6 +28,7 @@ export type TileStatus = Exclude<InboxStatus, "idle">
 export type Inbox = { loaded: boolean; computers: Computer[]; projects: Project[]; chats: InboxChat[]; models: Model[]; defaultModel?: string; sidebarLayout?: SidebarRowLayout; computerActive?: boolean }
 
 export type ChatTurn = {
+  userPrompt: boolean
   id: string
   prompt: string
   providerKind?: ProviderKind
@@ -66,6 +67,7 @@ export type OutboxMessage = {
 export type QueuedMessage = { id: string; prompt: string; attachments?: MessageAttachment[]; held: boolean; reason?: string }
 
 export type ChatDetail = {
+  canReplace: boolean
   chat: InboxChat
   sideChats: SideChat[]
   parentId?: string
@@ -95,8 +97,11 @@ type Confirmed = Promise<void>
 export type Withdrawn = { prompt: string; newChat: boolean; attachments?: DraftAttachment[] }
 
 export type HubActions = {
-  /** `link` is the scanned or pasted `helios://pair` link. Resolves true when it replaced a different computer. */
-  pair(link: string): Promise<boolean>
+  /**
+   * `link` is the scanned or pasted `helios://pair` link. Resolves true when it replaced a different computer.
+   * `onNumber` receives the number to pick on the computer. Aborting `signal` stops waiting for it.
+   */
+  pair(link: string, options: { onNumber: (number: number) => void; signal: AbortSignal }): Promise<boolean>
   /** Forgets the computer and deletes its saved chats, drafts and unsent messages from the phone. */
   unpair(): Promise<void>
   retryConnection(): void
@@ -146,6 +151,7 @@ export type HubActions = {
   withdrawMessage(chatId: string, messageId: string): Withdrawn | undefined
 
   // Need a live connection and are never saved for later.
+  replaceMessage(chatId: string, turnId: string, prompt?: string): Confirmed
   stop(chatId: string): Confirmed
   answer(chatId: string, answer: ApprovalAnswer): Confirmed
   deleteChat(chatId: string): Confirmed

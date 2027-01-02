@@ -127,7 +127,7 @@ export function Workbench({ detail, open, onOpenChanges, onOpenDelegation }: {
                 subtitle={status.label}
                 subtitleColor={status.color}
                 icon={<AgentIcon agent={delegation.providerKind ?? "codex"} identity={delegation.agentId} size={21} />}
-                trailing={status.active ? <HeliosMark size={16} /> : undefined}
+                trailing={status.active ? <HeliosMark working size={16} /> : undefined}
                 chevron
                 onPress={() => onOpenDelegation(delegation)}
               />
@@ -190,7 +190,7 @@ function SideChatRow({ side, model, onPress }: { side: SideChat; model?: string;
       subtitle={side.preview ?? model}
       icon={side.providerKind ? <AgentIcon agent={side.providerKind} identity={side.agentId} size={21} /> : <Icon icon={MessageMultiple01Icon} size={21} />}
       value={side.status === "working" || side.status === "attention" ? undefined : age(side.updatedAt)}
-      trailing={side.status === "working" ? <HeliosMark size={16} /> : side.status === "attention" ? <Icon icon={HelpCircleIcon} size={18} color="attention" /> : undefined}
+      trailing={side.status === "working" ? <HeliosMark working size={16} /> : side.status === "attention" ? <Icon icon={HelpCircleIcon} size={18} color="attention" /> : undefined}
       onPress={onPress}
     />
   )

@@ -15,6 +15,8 @@ import { usePanes } from "@/ui/panes"
 import { useTheme } from "@/ui/theme"
 import { EdgeSwipe } from "@/workbench"
 
+export { RouteError as ErrorBoundary } from "@/ui/error-boundary"
+
 export default function Layout() {
   const theme = useTheme()
   const connection = useConnection()

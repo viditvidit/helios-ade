@@ -139,7 +139,7 @@ export const TurnWork = memo(function TurnWork({ turnId, chatId, skillNames, onS
         onPress={() => setExpandedId(current => current === turnId ? null : turnId)}
         style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
       >
-        {live && (waitingForApproval ? <Icon icon={HelpCircleIcon} size={16} color="attention" /> : <HeliosMark size={16} />)}
+        {live && (waitingForApproval ? <Icon icon={HelpCircleIcon} size={16} color="attention" /> : <HeliosMark working size={16} />)}
         <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.triggerText, { color: theme.muted }]}>
           {summary}
         </Text>

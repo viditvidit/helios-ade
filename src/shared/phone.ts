@@ -9,6 +9,7 @@ import type { SidebarRowLayout } from "./sidebarLayout.ts"
 // HTTP requests other than `pair` send `Authorization: Bearer <token>`. Errors are `{ error, code? }`; 401 means the phone was removed.
 //
 //   POST /mobile/v1/pair                                 PhonePairRequest -> PhoneCredential
+//   POST /mobile/v1/pair/match                           PhoneMatchRequest -> PhoneMatch
 //   GET  /mobile/v1/inbox                                -> PhoneInbox
 //   GET  /mobile/v1/chats/:id/turns?before=&limit=       -> PhoneTurnPage
 //   GET  /mobile/v1/chats/:id/changes                    -> PhoneChatChanges
@@ -25,6 +26,7 @@ import type { SidebarRowLayout } from "./sidebarLayout.ts"
 //   WS   /mobile/v1/ws                                   PhoneClientMessage / PhoneServerMessage
 export const PHONE_PATH = "/mobile/v1"
 export const PHONE_PROTOCOL = 2
+export const PHONE_PAIR_SERVICE = "helios-pair"
 /** The hub sends something at least this often, so a phone can tell a quiet connection from a dead one. */
 export const PHONE_HEARTBEAT_MS = 20_000
 
@@ -37,9 +39,15 @@ export function phoneNetwork(address: string) {
   if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)) return "lan"
 }
 
-/** A pairing link is `helios://pair?url=<gateway origin>&code=<one-time code>&hub=<hub ID>&name=<computer name>`. */
+/**
+ * A pairing link is `helios://pair?url=<gateway origin>&code=<one-time code>&hub=<hub ID>&name=<computer name>&match=1`.
+ * `match` means the code goes to `/pair/match`. `/pair` takes the eight digits typed by hand.
+ */
 export type PhonePairRequest = { protocol: number; code: string; name: string }
 export type PhoneCredential = { hubId: string; hubName: string; phoneId: string; token: string }
+/** `request` is a secret the phone creates once per scan and repeats until the computer has picked its number. */
+export type PhoneMatchRequest = PhonePairRequest & { request: string }
+export type PhoneMatch = { state: "waiting"; number: number } | { state: "paired"; credential: PhoneCredential }
 
 export type PhoneComputer = { id: string; name: string; kind: "laptop" | "server"; available: boolean; warning?: string }
 export type PhoneProjectFolder = { computerId: string; name: string; directory: string }
@@ -179,7 +187,7 @@ export type PhoneServerMessage =
    * The open chat's live state. Frame 1 follows each `chat` message and carries the latest run whole, even when settled.
    * Later frames carry the runs that changed, as deltas readable with RunStream. Approvals and queued are always complete.
    */
-  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[]; delegations?: PhoneDelegation[]; chat?: PhoneChat }
+  | { type: "chat"; chatId: string; frame: number; runs: (RunView | RunDelta)[]; approvals: Approval[]; queued: QueuedRun[]; canReplace?: boolean; delegations?: PhoneDelegation[]; chat?: PhoneChat }
   | { type: "pong"; id: number }
   | { type: "heartbeat" }
 
@@ -202,6 +210,8 @@ export type PhoneCommand = { id: string } & (
   | ({ kind: "send"; chatId: string; prompt: string; attachments?: ChatAttachment[]; createdAt: number } & PhoneTurnSettings)
   /** Creates the chat under the phone's `chatId` with the project's defaults (or selected settings), then sends the prompt. */
   | ({ kind: "start"; chatId: string; parentId?: string; projectId: string; computerId: string; prompt: string; attachments?: ChatAttachment[]; createdAt: number } & Omit<PhoneTurnSettings, "computerId">)
+  /** Live only, when the followed chat advertises canReplace. Omit prompt to retry with the saved text. */
+  | { kind: "replace"; chatId: string; turnId: string; prompt?: string }
   | { kind: "stop"; chatId: string; runId: string }
   | { kind: "answer"; chatId: string; answer: ApprovalAnswer }
   | { kind: "pin"; chatId: string; pinned: boolean }

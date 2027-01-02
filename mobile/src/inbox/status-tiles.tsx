@@ -1,22 +1,21 @@
-import { AlertCircleIcon, ArchiveIcon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons"
+import { Activity01Icon, AlertCircleIcon, ArchiveIcon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons"
 import { useRouter } from "expo-router"
 import type { ReactNode } from "react"
 import { Pressable, Text, View } from "react-native"
-import type { InboxChat, TileStatus } from "@/hub"
-import { HeliosMark } from "@/ui/helios-mark"
+import type { TileStatus } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { statusLabels } from "./groups"
+import { statusLabels, type InboxSection } from "./groups"
 
 const tiles: { status: TileStatus; icon: ReactNode }[] = [
   { status: "attention", icon: <Icon icon={AlertCircleIcon} size={24} color="attention" /> },
-  { status: "working", icon: <HeliosMark size={24} /> },
+  { status: "working", icon: <Icon icon={Activity01Icon} size={24} /> },
   { status: "review", icon: <Icon icon={CheckmarkCircle02Icon} size={24} color="success" /> },
   { status: "completed", icon: <Icon icon={ArchiveIcon} size={24} color="muted" /> },
 ]
 
 /** Each tile opens the chats with that status. */
-export function StatusTiles({ chats, computerId }: { chats: InboxChat[]; computerId?: string }) {
+export function StatusTiles({ sections, computerId }: { sections: InboxSection[]; computerId?: string }) {
   const theme = useTheme()
   const router = useRouter()
   return (
@@ -24,7 +23,7 @@ export function StatusTiles({ chats, computerId }: { chats: InboxChat[]; compute
       {[tiles.slice(0, 2), tiles.slice(2)].map(row => (
         <View key={row[0].status} style={{ flexDirection: "row", gap: 10 }}>
           {row.map(({ status, icon }) => {
-            const count = chats.filter(chat => chat.status === status).length
+            const count = sections.find(section => section.id === status)?.count ?? 0
             return (
               <Pressable key={status} accessibilityRole="button" accessibilityLabel={`${statusLabels[status]}, ${count}`}
                 onPress={() => router.push({ pathname: "/status/[status]", params: { status, ...(computerId ? { computer: computerId } : {}) } })}

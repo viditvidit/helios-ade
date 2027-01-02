@@ -8,10 +8,12 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "icon": "./assets/Experimental.icon",
       "bundleIdentifier": "com.helios.mobile",
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Helios connects to your computer to pair and sync chats.",
+        "NSLocalNetworkUsageDescription": "Helios finds nearby computers to pair and sync chats.",
+        "NSBonjourServices": ["_helios-pair._tcp"],
         "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
       }
     },

@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { open, realpath, stat } from "node:fs/promises"
@@ -9,7 +10,7 @@ import { pipeline } from "node:stream/promises"
 import { attachmentBytes, textAttachmentBytes } from "../src/shared/chatAttachments.ts"
 import { rasterMimeType } from "../src/shared/chatImages.ts"
 import { containsDirectory } from "../src/shared/projectReference.ts"
-import { phoneNetwork, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhonePairRequest } from "../src/shared/phone.ts"
+import { phoneNetwork, PHONE_PAIR_SERVICE, PHONE_PATH, PHONE_PROTOCOL, type PhoneCredential, type PhoneMatch, type PhoneMatchRequest, type PhonePairRequest } from "../src/shared/phone.ts"
 import type { PhoneAction, PhoneSettings, PhoneWorkspace } from "../src/shared/phoneSettings.ts"
 import { savePhoneAttachment } from "./phoneAttachments.ts"
 import { phoneWorkbench } from "./phoneWorkbench.ts"
@@ -53,6 +54,17 @@ async function body(request: IncomingMessage, limit: number) {
   catch { throw new Error("Invalid JSON") }
 }
 
+type Match = { request: string; name: string; number: number; choices: number[]; state: "waiting" | "approved" | "refused"; credential?: PhoneCredential }
+
+const phoneName = (name: unknown) => typeof name === "string" && name.length <= 100 ? name.replace(/[\x00-\x1f]/g, " ").trim() : ""
+
+/** Three different two-digit numbers. The phone shows the returned `number`. */
+function matchNumbers() {
+  const choices = new Set<number>()
+  while (choices.size < 3) choices.add(randomInt(10, 100))
+  return { choices: [...choices], number: [...choices][randomInt(3)] }
+}
+
 export class PhoneGateway {
   readonly stream: PhoneStream
   private commands: PhoneCommands
@@ -63,7 +75,8 @@ export class PhoneGateway {
   private address?: string
   private port: number
   private error?: string
-  private pairing?: { code: string; manualCode: string; expiresAt: number; attempts: number }
+  private pairing?: { code: string; manualCode: string; expiresAt: number; attempts: number; match?: Match }
+  private advertisement?: ChildProcess
   private configuring = false
   private warmingCatalog?: Promise<void>
 
@@ -98,9 +111,31 @@ export class PhoneGateway {
   settings(): PhoneSettings {
     const { address, port, error, pairing } = this
     const phones = this.store.db.prepare("SELECT id,name,paired_at AS pairedAt FROM phones ORDER BY paired_at").all() as PhoneSettings["phones"]
-    const params = new URLSearchParams({ url: `http://${address}:${port}`, code: pairing?.code ?? "", hub: this.store.hubId, name: hubName })
+    const params = new URLSearchParams({ url: `http://${address}:${port}`, code: pairing?.code ?? "", hub: this.store.hubId, name: hubName, match: "1" })
+    const match = pairing?.match
     return { addresses: addresses(), address, port, error, phones, listening: !!this.server?.listening,
-      pairing: pairing && pairing.expiresAt > Date.now() && pairing.attempts > 0 ? { link: "helios://pair?" + params, manualCode: pairing.manualCode, expiresAt: pairing.expiresAt } : undefined }
+      pairing: pairing && pairing.expiresAt > Date.now() && pairing.attempts > 0 && match?.state !== "refused" ? {
+        link: "helios://pair?" + params, manualCode: pairing.manualCode, expiresAt: pairing.expiresAt,
+        match: match && { name: match.name, choices: match.choices, state: match.credential ? "paired" : match.state as "waiting" | "approved" },
+      } : undefined }
+  }
+
+  private stopAdvertising() {
+    this.advertisement?.kill()
+    this.advertisement = undefined
+  }
+
+  // Only advertise an open LAN offer. Never put either pairing secret in Bonjour.
+  private advertise() {
+    this.stopAdvertising()
+    if (process.platform !== "darwin" || !this.address || phoneNetwork(this.address) !== "lan") return
+    const child = spawn("/usr/bin/dns-sd", [
+      "-R", hubName, `_${PHONE_PAIR_SERVICE}._tcp`, "local.", String(this.port), `address=${this.address}`,
+    ], { stdio: "ignore", timeout: 120_000 })
+    this.advertisement = child
+    // QR and direct entry remain available if local discovery is unavailable.
+    child.once("error", () => { if (this.advertisement === child) this.advertisement = undefined })
+    child.once("exit", () => { if (this.advertisement === child) this.advertisement = undefined })
   }
 
   async manage(input: PhoneAction) {
@@ -121,6 +156,14 @@ export class PhoneGateway {
         manualCode: String(randomInt(100_000_000)).padStart(8, "0"),
         expiresAt: Date.now() + 120_000, attempts: 8,
       }
+      this.advertise()
+    } else if (input.action === "match") {
+      const match = this.pairing && this.pairing.expiresAt > Date.now() ? this.pairing.match : undefined
+      if (match?.state !== "waiting") throw new Error("Show a new code and scan it again.")
+      match.state = input.number === match.number ? "approved" : "refused"
+    } else if (input.action === "cancel") {
+      this.stopAdvertising()
+      this.pairing = undefined
     } else if (input.action === "remove" && typeof input.id === "string") {
       this.store.db.prepare("DELETE FROM phones WHERE id=?").run(input.id)
       this.stream.remove(input.id)
@@ -129,6 +172,7 @@ export class PhoneGateway {
   }
 
   close() {
+    this.stopAdvertising()
     this.pairing = undefined
     this.server?.close()
     this.server = undefined
@@ -197,17 +241,54 @@ export class PhoneGateway {
     if (row) return String(row.id)
   }
 
+  private enroll(name: string): PhoneCredential {
+    const credential = { hubId: this.store.hubId, hubName, phoneId: randomUUID(), token: randomBytes(32).toString("base64url") }
+    this.store.db.prepare("INSERT INTO phones VALUES (?,?,?,?)").run(credential.phoneId, name, hash(credential.token), Date.now())
+    return credential
+  }
+
+  /** A scanned code connects once the computer has picked the number the phone shows. The phone repeats one request until then. */
+  private match(input: PhoneMatchRequest, response: ServerResponse) {
+    const offer = this.pairing
+    if (!offer || offer.expiresAt <= Date.now()) return reply(response, 400, { error: "Show a new code on your computer." })
+    if (offer.attempts <= 0) return reply(response, 429, { error: "Too many attempts. Show a new code on your computer." })
+    if (input?.protocol !== PHONE_PROTOCOL) return reply(response, 426, { error: "Update Helios on your phone and computer to matching versions." })
+    if (input.code !== offer.code) {
+      if (--offer.attempts === 0) this.stopAdvertising()
+      return reply(response, 400, { error: "This code is no longer valid. Show a new one on your computer." })
+    }
+    const name = phoneName(input.name)
+    if (!name || typeof input.request !== "string" || !/^[\w-]{32,64}$/.test(input.request)) return reply(response, 400, { error: "Invalid pairing request." })
+    if (!offer.match) {
+      this.stopAdvertising()
+      offer.match = { request: input.request, name, state: "waiting", ...matchNumbers() }
+      // A code scanned at the last moment still leaves time to pick the number.
+      offer.expiresAt = Date.now() + 120_000
+    }
+    const { match } = offer
+    if (match.request !== input.request) return reply(response, 409, { error: "Another phone already scanned this code. Show a new one on your computer." })
+    if (match.state === "refused") return reply(response, 403, { error: "The numbers didn’t match. Show a new code on your computer." })
+    if (match.state === "waiting") return reply(response, 200, { state: "waiting", number: match.number } satisfies PhoneMatch)
+    // Kept until the code expires, so a lost reply is answered again.
+    match.credential ??= this.enroll(match.name)
+    reply(response, 200, { state: "paired", credential: match.credential } satisfies PhoneMatch)
+  }
+
   private pair(input: PhonePairRequest, response: ServerResponse) {
     const offer = this.pairing
     if (!offer || offer.expiresAt <= Date.now()) return reply(response, 400, { error: "Show a new code on your computer." })
     if (offer.attempts <= 0) return reply(response, 429, { error: "Too many attempts. Show a new code on your computer." })
-    offer.attempts--
+    if (offer.match) return reply(response, 409, { error: "A phone already scanned this code. Show a new code on your computer." })
+    if (--offer.attempts === 0) this.stopAdvertising()
     if (input?.protocol !== PHONE_PROTOCOL) return reply(response, 426, { error: "Update Helios on your phone and computer to matching versions." })
-    if ((input.code !== offer.code && input.code !== offer.manualCode) || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100) {
+    // An older app sends the scanned code here, which would skip the number.
+    if (input.code === offer.code) return reply(response, 426, { error: "Update the Helios app on this phone, then scan again." })
+    const name = phoneName(input.name)
+    if (input.code !== offer.manualCode || !name) {
       return reply(response, 400, { error: "Check the pairing code or show a new one on your computer." })
     }
-    const credential: PhoneCredential = { hubId: this.store.hubId, hubName, phoneId: randomUUID(), token: randomBytes(32).toString("base64url") }
-    this.store.db.prepare("INSERT INTO phones VALUES (?,?,?,?)").run(credential.phoneId, input.name.trim(), hash(credential.token), Date.now())
+    this.stopAdvertising()
+    const credential = this.enroll(name)
     this.pairing = undefined
     reply(response, 200, credential)
   }
@@ -218,6 +299,7 @@ export class PhoneGateway {
     const missing = () => reply(response, 404, { error: "Not found" })
     if (!path.startsWith(PHONE_PATH + "/")) return missing()
     if (request.method === "POST" && path === PHONE_PATH + "/pair") return this.pair(await body(request, 2048), response)
+    if (request.method === "POST" && path === PHONE_PATH + "/pair/match") return this.match(await body(request, 2048), response)
     const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] ?? ""
     const phone = this.authenticate(token)
     const unauthorized = () => reply(response, 401, { error: "Pair this phone in Helios." })

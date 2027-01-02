@@ -7,6 +7,8 @@ import { sidebarLeft } from "@/ui/toolbar-icons"
 import { useTheme } from "@/ui/theme"
 
 /** The chat list, or an empty pane when the sidebar already shows the list. */
+export { RouteError as ErrorBoundary } from "@/ui/error-boundary"
+
 export default function Index() {
   const { wide, sidebar } = usePanes()
   return (

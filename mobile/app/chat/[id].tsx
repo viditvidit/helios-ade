@@ -24,6 +24,8 @@ import { setSidebar, usePanes } from "@/ui/panes"
 import { useTheme } from "@/ui/theme"
 import { SwipePanel, useEdgeSwipe, Workbench } from "@/workbench"
 
+export { RouteError as ErrorBoundary } from "@/ui/error-boundary"
+
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()

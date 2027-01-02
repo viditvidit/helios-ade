@@ -8,19 +8,15 @@ import { useTheme } from "@/ui/theme"
 import { ChatRow, closeOpenRow } from "./chat-row"
 import { ComputerTabs } from "./computer-tabs"
 import { ConnectionStatus } from "./connection-status"
-import { activitySections, filterChats, projectSections, statusSections, type InboxSection } from "./groups"
+import { filterChats, projectSections, statusSections, type InboxSection } from "./groups"
 import { StatusTiles } from "./status-tiles"
-import { useGrouping } from "./use-grouping"
+import { setExpanded, useInboxView } from "./use-grouping"
 
-type InboxListItem =
-  | { kind: "section"; id: string; title: string; open?: boolean }
-  | { kind: "project"; id: string; title: string; count: number; open: boolean }
-  | { kind: "chat"; id: string; chat: InboxChat; last: boolean }
+type GroupItem = { id: string; title: string; count: number; open?: boolean; group: string }
+type InboxListItem = GroupItem | InboxChat
 
 type InboxListProps = {
   query?: string
-  /** Lists every status as a group that folds, as the desktop sidebar does, instead of tiles above the recent chats. */
-  grouped?: boolean
   /** The computer new chats start on, or undefined while every computer shows. */
   onComputerChange: (computerId?: string) => void
   /** The open chat, highlighted when the list sits beside it. */
@@ -31,62 +27,42 @@ type InboxListProps = {
   bottomInset?: number
 }
 
-/** Activity or Projects, shared by the Chats screen and the sidebar. */
-export function InboxList({ query = "", grouped = false, onComputerChange, selected, onOpen, bottomInset }: InboxListProps) {
+/** Shared by the Chats screen and the sidebar. */
+export function InboxList({ query = "", onComputerChange, selected, onOpen, bottomInset }: InboxListProps) {
   const theme = useTheme()
   const inbox = useInbox()
   const connection = useConnection()
   const live = connection.state === "live"
-  const [grouping] = useGrouping()
+  const { grouping, sort, expanded } = useInboxView()
   const [computer, setComputer] = useState("all")
-  const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const [refreshing, setRefreshing] = useState(false)
 
   const computerId = computer === "all" ? undefined : computer
-  const chats = useMemo(() => filterChats(inbox, computerId, query), [inbox, computerId, query])
-  const defaultProjectId = useMemo(() => filterChats(inbox, undefined)[0]?.projectId, [inbox])
+  const chats = useMemo(() => filterChats(inbox, computerId, query, sort), [inbox, computerId, query, sort])
   const searching = Boolean(query.trim())
   const byProject = grouping === "projects"
 
   const sections = useMemo<InboxSection[]>(() => {
-    const isOpen = (id: string) => searching || (toggled[id] ?? id === defaultProjectId)
-    if (byProject) return projectSections(inbox, chats, isOpen)
+    if (byProject) return projectSections(inbox, chats, sort)
     if (searching) return chats.length ? [{ id: "results", title: "Results", count: chats.length, data: chats }] : []
-    return grouped ? statusSections(chats) : activitySections(chats)
-  }, [byProject, chats, defaultProjectId, grouped, inbox, searching, toggled])
+    return statusSections(chats)
+  }, [byProject, chats, inbox, searching, sort])
 
   const items = useMemo<InboxListItem[]>(() => {
     if (!inbox.loaded) return []
     const rows: InboxListItem[] = []
-    for (const section of sections) {
-      if (byProject) {
-        rows.push({
-          kind: "project",
-          id: `project:${section.id}`,
-          title: section.title,
-          count: section.count,
-          open: searching || (toggled[section.id] ?? section.id === defaultProjectId),
-        })
-      } else {
-        const open = !grouped || searching || (toggled[section.id] ?? true)
-        rows.push({ kind: "section", id: `section:${section.id}`, title: section.title, open: grouped ? open : undefined })
-        if (!open) continue
-      }
-      section.data.forEach((chat, index) => {
-        rows.push({ kind: "chat", id: chat.id, chat, last: index === section.data.length - 1 })
-      })
+    for (const [index, section] of sections.entries()) {
+      if (!byProject && section.id === "completed") continue
+      const id = `${grouping}:${section.id}`
+      const open = searching ? undefined : expanded[id] ?? (!byProject || index === 0)
+      rows.push({ id, group: byProject ? "project" : section.id, title: section.title, count: section.count, open })
+      if (open === false) continue
+      for (const chat of section.data) rows.push(chat)
     }
     return rows
-  }, [byProject, defaultProjectId, grouped, inbox.loaded, searching, sections, toggled])
+  }, [byProject, expanded, grouping, inbox.loaded, searching, sections])
 
   const computers = useMemo(() => new Map(inbox.computers.map(item => [item.id, item])), [inbox.computers])
-
-  const toggleProject = useCallback((projectId: string) => {
-    setToggled(current => {
-      const wasOpen = current[projectId] ?? projectId === defaultProjectId
-      return { ...current, [projectId]: !wasOpen }
-    })
-  }, [defaultProjectId])
 
   const handleRefresh = useCallback(() => {
     if (refreshing) return
@@ -95,27 +71,13 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
   }, [refreshing])
 
   const renderItem = useCallback(({ item }: ListRenderItemInfo<InboxListItem>) => {
-    if (item.kind === "section") {
-      const { id, open } = item
-      return <SectionLabel title={item.title} open={open} onToggle={open === undefined ? undefined : () => setToggled(current => ({ ...current, [id.slice("section:".length)]: !open }))} />
-    }
-    if (item.kind === "project") {
-      return (
-        <ProjectHeader
-          id={item.id.slice("project:".length)}
-          title={item.title}
-          count={item.count}
-          open={item.open}
-          onToggle={toggleProject}
-        />
-      )
-    }
-    return <ChatRow chat={item.chat} computer={computers.get(item.chat.computerId)} showProject={!byProject} last={item.last} live={live} selected={item.chat.id === selected} onOpen={onOpen} />
-  }, [byProject, computers, live, onOpen, selected, toggleProject])
+    if ("group" in item) return <GroupHeader {...item} />
+    return <ChatRow chat={item} computer={computers.get(item.computerId)} showProject={!byProject} groupedByStatus={!byProject && !searching} live={live} selected={item.id === selected} onOpen={onOpen} />
+  }, [byProject, computers, live, onOpen, searching, selected])
 
   const hasAnyChats = inbox.chats.length > 0
   const showComputers = inbox.loaded && inbox.computers.length > 1
-  const showTiles = inbox.loaded && hasAnyChats && !grouped && !byProject && !searching
+  const showTiles = inbox.loaded && hasAnyChats && !byProject && !onOpen && !searching
 
   const selectComputer = useCallback((next: string) => {
     setComputer(next)
@@ -128,9 +90,9 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
       {showComputers && (
         <ComputerTabs label="Computers" all computers={inbox.computers} selected={computer} onSelect={selectComputer} />
       )}
-      {showTiles && <StatusTiles chats={chats} computerId={computerId} />}
+      {showTiles && <StatusTiles sections={sections} computerId={computerId} />}
     </View>
-  ), [chats, computer, computerId, connection, inbox.computers, selectComputer, showComputers, showTiles])
+  ), [computer, computerId, connection, inbox.computers, sections, selectComputer, showComputers, showTiles])
 
   const empty = useMemo(() => {
     if (!inbox.loaded) {
@@ -151,8 +113,9 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
   return (
     <FlashList
       data={items}
+      maintainVisibleContentPosition={{ disabled: true }}
       keyExtractor={item => item.id}
-      getItemType={item => item.kind}
+      getItemType={item => "group" in item ? "section" : "chat"}
       renderItem={renderItem}
       extraData={useMemo(() => ({ live, selected, sidebarLayout: inbox.sidebarLayout, models: inbox.models }), [inbox.models, inbox.sidebarLayout, live, selected])}
       contentInsetAdjustmentBehavior={bottomInset === undefined ? "automatic" : "never"}
@@ -168,46 +131,24 @@ export function InboxList({ query = "", grouped = false, onComputerChange, selec
   )
 }
 
-const SectionLabel = memo(function SectionLabel({ title, open, onToggle }: { title: string; open?: boolean; onToggle?: () => void }) {
-  const theme = useTheme()
-  const label = (
-    <Text accessibilityRole={onToggle ? undefined : "header"} style={{ paddingHorizontal: 20, paddingTop: onToggle ? 14 : 26, paddingBottom: onToggle ? 8 : 4, fontSize: 15, color: open === false ? theme.foreground : theme.muted }}>
-      {title}
-    </Text>
-  )
-  if (!onToggle) return label
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded: open }} onPress={onToggle} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>{label}</Pressable>
-})
-
-const ProjectHeader = memo(function ProjectHeader({ id, title, count, open, onToggle }: {
-  id: string
-  title: string
-  count: number
-  open: boolean
-  onToggle: (id: string) => void
-}) {
+const GroupHeader = memo(function GroupHeader({ id, group, title, count, open }: GroupItem) {
   const theme = useTheme()
   return (
     <Pressable
-      onPress={() => onToggle(id)}
-      accessibilityRole="button"
+      disabled={open === undefined}
+      onPress={() => { closeOpenRow(); setExpanded([id], !open) }}
+      accessibilityRole={open === undefined ? "header" : "button"}
       accessibilityState={{ expanded: open }}
       accessibilityLabel={`${title}, ${count} ${count === 1 ? "chat" : "chats"}`}
       style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 54,
-        marginTop: 6,
-        paddingHorizontal: 20,
-        paddingVertical: 10,
-        opacity: pressed ? 0.6 : 1,
+        flexDirection: "row", alignItems: "center", gap: 9, minHeight: 44, marginTop: 8,
+        paddingHorizontal: 20, paddingVertical: 8, opacity: pressed ? 0.6 : 1,
       })}
     >
-      <Icon icon={Folder01Icon} size={22} />
-      <Text style={{ flex: 1, fontSize: 17, fontWeight: "600", color: theme.foreground }}>{title}</Text>
-      <Text style={{ fontSize: 15, color: theme.muted, fontVariant: ["tabular-nums"] }}>{count}</Text>
-      <Icon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={18} color="muted" />
+      {group === "project" && <Icon icon={Folder01Icon} size={19} />}
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, fontWeight: "600", color: theme.foreground }}>{title}</Text>
+      <Text style={{ fontSize: 14, color: theme.muted, fontVariant: ["tabular-nums"] }}>{count}</Text>
+      {open !== undefined && <Icon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={17} color="muted" />}
     </Pressable>
   )
 })

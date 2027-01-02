@@ -65,7 +65,7 @@ function Body({ state, theme, island }: { state: ActivityState; theme: Theme; is
     )
     case "working": return (
       <View style={styles.line}>
-        <HeliosMark size={17} color={theme.mark} />
+        <HeliosMark working size={17} />
         <Text numberOfLines={1} style={[styles.text, styles.fill, { color: theme.foreground }]}>{state.text ?? "Working"}</Text>
         <Lines state={state} theme={theme} />
       </View>
@@ -108,7 +108,7 @@ function ExpandedIsland({ state, theme }: { state: ActivityState; theme: Theme }
   const several = state.kind === "several"
   return <>
     <View style={[styles.heading, styles.camera, several && styles.rowGap]}>
-      {several ? <HeliosMark size={18} color={theme.mark} /> : <Logo agent={state.agent} size={24} theme={theme} />}
+      {several ? <HeliosMark size={18} /> : <Logo agent={state.agent} size={24} theme={theme} />}
       <Text style={[styles.text, styles.title, styles.fill, { fontSize: 15, color: theme.foreground }]}>{several ? state.title : ""}</Text>
       {several ? <Text style={[styles.small, { color: theme.muted }]}>{state.subtitle}</Text> : <Status state={state} theme={theme} />}
     </View>
@@ -132,7 +132,7 @@ function Activity({ state, theme }: { state: ActivityState; theme: Theme }) {
   const several = state.kind === "several"
   return <>
     <View style={[styles.heading, several && styles.rowGap]}>
-      {several ? <HeliosMark size={18} color={theme.mark} /> : <Logo agent={state.agent} size={26} theme={theme} />}
+      {several ? <HeliosMark size={18} /> : <Logo agent={state.agent} size={26} theme={theme} />}
       <View style={styles.fill}>
         <Text numberOfLines={1} style={[styles.title, { color: theme.foreground }]}>{state.title}</Text>
         {Boolean(state.subtitle) && <Text numberOfLines={1} style={[styles.small, { color: theme.muted }]}>{state.subtitle}</Text>}
@@ -155,7 +155,7 @@ export function DynamicIsland({ state, size }: { state: ActivityState; size: Isl
   const kind = state.kind === "several" ? first?.kind ?? "working" : state.kind
   const agent = state.agent ?? first?.agent, startedAt = state.startedAt ?? first?.startedAt
   const working = kind === "working"
-  const mark = <HeliosMark size={18} color={theme.mark} />
+  const mark = <HeliosMark working={working && !state.offline} size={18} />
   const symbol = <StatusSymbol kind={kind} offline={state.offline} size={20} theme={theme} />
   if (size === "minimal") return <View style={[styles.island, styles.minimal]}>{working && !state.offline ? mark : symbol}</View>
   let trailing: ReactNode = symbol

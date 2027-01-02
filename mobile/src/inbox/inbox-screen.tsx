@@ -9,15 +9,19 @@ import { Surface } from "@/ui/surface"
 import { useTheme } from "@/ui/theme"
 import { confirmUnpair } from "./connection-status"
 import { InboxList } from "./inbox-list"
-import { useGrouping } from "./use-grouping"
+import { activityGroups } from "./groups"
+import { groupingOptions, setExpanded, setInboxView, sortOptions, useInboxView } from "./use-grouping"
 
 export function InboxScreen() {
   const theme = useTheme()
   const router = useRouter()
   const inbox = useInbox()
   const connection = useConnection()
-  const [grouping, setGrouping] = useGrouping()
-  const byProject = grouping === "projects"
+  const { grouping, sort, compact } = useInboxView()
+  function foldAll(open: boolean) {
+    const ids = grouping === "projects" ? inbox.projects.map(project => project.id) : activityGroups
+    setExpanded(ids.map(id => `${grouping}:${id}`), open)
+  }
   const [query, setQuery] = useState("")
   const [computerId, setComputerId] = useState<string>()
   const canStartChat = inbox.loaded && inbox.projects.length > 0 && inbox.computers.length > 0
@@ -35,9 +39,20 @@ export function InboxScreen() {
       />
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis">
-          <Stack.Toolbar.Menu inline title="Group by">
-            <Stack.Toolbar.MenuAction isOn={!byProject} onPress={() => setGrouping("activity")}>Activity</Stack.Toolbar.MenuAction>
-            <Stack.Toolbar.MenuAction isOn={byProject} onPress={() => setGrouping("projects")}>Projects</Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.Menu inline title="View">
+            {groupingOptions.map(({ value, label }) => (
+              <Stack.Toolbar.MenuAction key={value} isOn={grouping === value} onPress={() => setInboxView({ grouping: value })}>{label}</Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
+          <Stack.Toolbar.Menu title="Sort by" icon="arrow.up.arrow.down">
+            {sortOptions.map(({ value, label }) => (
+              <Stack.Toolbar.MenuAction key={value} isOn={sort === value} onPress={() => setInboxView({ sort: value })}>{label}</Stack.Toolbar.MenuAction>
+            ))}
+          </Stack.Toolbar.Menu>
+          <Stack.Toolbar.Menu inline>
+            <Stack.Toolbar.MenuAction isOn={compact} onPress={() => setInboxView({ compact: !compact })}>Compact rows</Stack.Toolbar.MenuAction>
+            {!query.trim() && <Stack.Toolbar.MenuAction onPress={() => foldAll(false)}>Collapse all</Stack.Toolbar.MenuAction>}
+            {!query.trim() && <Stack.Toolbar.MenuAction onPress={() => foldAll(true)}>Expand all</Stack.Toolbar.MenuAction>}
           </Stack.Toolbar.Menu>
           <Stack.Toolbar.Menu inline>
             <Stack.Toolbar.MenuAction icon="gearshape" onPress={() => router.push("/settings")}>

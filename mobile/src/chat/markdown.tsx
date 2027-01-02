@@ -5,6 +5,7 @@ import { promptTokens, quoteLinks } from "@helios/shared/promptTokens"
 import { Fragment, memo, type ReactNode, useMemo, useState } from "react"
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native"
 import { useInbox, type Computer, type InboxChat, type Model } from "@/hub"
+import { ContentBoundary } from "@/ui/error-boundary"
 import { FileTypeIcon } from "@/ui/file-type-icon"
 import { Icon } from "@/ui/icon"
 import { useTheme, type Theme } from "@/ui/theme"
@@ -41,7 +42,7 @@ const unorderedPattern = /^([ \t]*)([-+*])\s+(.*)$/
 const orderedPattern = /^([ \t]*)(\d+)[.)]\s+(.*)$/
 const taskPattern = /^\[([ xX])\]\s+(.*)$/
 const quotePattern = /^ {0,3}>\s?(.*)$/
-const imageBlockPattern = /^\s*!\[([^\]\n]*)\]\(((?:[^\s()]+|\([^\s()]*\))+)(?:\s+"[^"]*")?\)\s*$/
+const imageBlockPattern = /^\s*!\[([^\]\n]*)\]\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"]*")?\)\s*$/
 const htmlImageBlockPattern = /^\s*<img\b[^>]*\bsrc="([^"]+)"[^>]*\/?>\s*$/i
 const tableSepPattern = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
 
@@ -56,8 +57,9 @@ const isBlockStart = (line: string) =>
 
 const indentDepth = (spaces: string) => Math.floor(spaces.replace(/\t/g, "  ").length / 2)
 
+// Link addresses match one character at a time. A nested `+` takes exponential time on the unclosed link of a streaming reply.
 const inlinePattern =
-  /\\([\\`*_{}[\]()#+\-.!~])|`([^`\n]+)`|\[([^\]\n]+)\]\(((?:[^\s()]+|\([^\s()]*\))+)\)|\*\*\*(?!\s)([^\n]+?)(?<!\s)\*\*\*|(?<!\w)___(?!\s)([^\n]+?)(?<!\s)___(?!\w)|\*\*(?!\s)([^\n]+?)(?<!\s)\*\*|(?<!\w)__(?!\s)([^\n]+?)(?<!\s)__(?!\w)|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)|~~(?!\s)([^\n]+?)(?<!\s)~~|(https?:\/\/[^\s<>()]+)/g
+  /\\([\\`*_{}[\]()#+\-.!~])|`([^`\n]+)`|\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)|\*\*\*(?!\s)([^\n]+?)(?<!\s)\*\*\*|(?<!\w)___(?!\s)([^\n]+?)(?<!\s)___(?!\w)|\*\*(?!\s)([^\n]+?)(?<!\s)\*\*|(?<!\w)__(?!\s)([^\n]+?)(?<!\s)__(?!\w)|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)|~~(?!\s)([^\n]+?)(?<!\s)~~|(https?:\/\/[^\s<>()]+)/g
 
 const safeUrl = /^(https?:|mailto:)/i
 const filePathPattern = /(?:\.{0,2}\/)?(?:(?:[\w@.[\]-]+|\([\w-]+\))\/)+[\w@.[\]-]+\.[a-z][a-z0-9]{0,7}(?::\d+(?:[:-]\d+)?)?/i
@@ -483,21 +485,26 @@ function MarkdownTable({
   )
 }
 
-export const Markdown = memo(function Markdown({
-  text,
-  chatId,
-  settled = true,
-  prompt = false,
-  skillNames,
-  onSend,
-}: {
+type MarkdownProps = {
   text: string
   chatId?: string
   settled?: boolean
   prompt?: boolean
   skillNames?: readonly string[]
   onSend?: (message: string) => void
-}) {
+}
+
+/** Text that cannot be drawn as Markdown shows as written, until it changes. */
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  const theme = useTheme()
+  return (
+    <ContentBoundary resetKey={props.text} fallback={<Text selectable style={[styles.body, { color: theme.foreground }]}>{props.text}</Text>}>
+      <MarkdownBlocks {...props} />
+    </ContentBoundary>
+  )
+})
+
+function MarkdownBlocks({ text, chatId, settled = true, prompt = false, skillNames, onSend }: MarkdownProps) {
   const theme = useTheme()
   const { computers, chats, models } = useInbox()
   const blocks = useMemo(() => getParsedMarkdown(text, settled), [text, settled])
@@ -608,7 +615,7 @@ export const Markdown = memo(function Markdown({
       })}
     </View>
   )
-})
+}
 
 const styles = StyleSheet.create({
   root: { gap: 10 },

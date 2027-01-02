@@ -12,14 +12,9 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { hub, useConnection, useInbox, type Connection } from "@/hub"
 import { computerIcon } from "@/inbox/computer-tabs"
 import { confirmUnpair } from "@/inbox/connection-status"
-import { useGrouping, type Grouping } from "@/inbox/use-grouping"
+import { groupingOptions, setInboxView, useInboxView } from "@/inbox/use-grouping"
 import { Icon } from "@/ui/icon"
 import { useTheme, type Theme } from "@/ui/theme"
-
-const groupingOptions: { value: Grouping; label: string; detail: string }[] = [
-  { value: "activity", label: "Activity", detail: "Needs attention, working, and review" },
-  { value: "projects", label: "Projects", detail: "Grouped by repository" },
-]
 
 function connectionBadge(connection: Connection, theme: Theme): { label: string; detail?: string; fg: string; bg: string } {
   switch (connection.state) {
@@ -48,7 +43,7 @@ export function SettingsScreen() {
   const router = useRouter()
   const connection = useConnection()
   const inbox = useInbox()
-  const [grouping, setGrouping] = useGrouping()
+  const { grouping } = useInboxView()
 
   const badge = connectionBadge(connection, theme)
   const canRetry = connection.state === "offline" || (connection.state === "blocked" && connection.reason === "version")
@@ -229,7 +224,7 @@ export function SettingsScreen() {
                 accessibilityState={{ checked: selected }}
                 onPress={() => {
                   if (process.env.EXPO_OS === "ios") void Haptics.selectionAsync().catch(() => {})
-                  setGrouping(option.value)
+                  setInboxView({ grouping: option.value })
                 }}
                 style={({ pressed }) => [
                   styles.row,

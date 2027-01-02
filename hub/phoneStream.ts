@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 import { delegatedPermissionLabel, delegationWait } from "../src/shared/delegation.ts"
 import { PHONE_HEARTBEAT_MS, PHONE_PROTOCOL, type PhoneClientMessage, type PhoneCursor, type PhoneDelegation, type PhoneServerMessage } from "../src/shared/phone.ts"
+import { activeRun } from "../src/shared/runtime.ts"
 import { hubName, PhoneProjection, type PhoneContext } from "./phoneInbox.ts"
 import { RunDeltas, wireRuntime } from "./runtimeWire.ts"
 import type { WebSocketPeer } from "./webSocket.ts"
@@ -149,11 +150,15 @@ export class PhoneStream {
           }
         })
       : []
-    const rest = JSON.stringify([approvals, queued, delegations, own?.chat])
+    const last = runtime.recordedRuns(id).findLast(run => !run.assignmentId && run.participantId)
+    const { store } = this.context
+    const canReplace = family.has(id) && !!last && !activeRun(last.state) && !approvals.length && !queued.length &&
+      !store.threadBusy(id) && !store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id)
+    const rest = JSON.stringify([approvals, queued, delegations, own?.chat, canReplace])
     if (!runs.length && follow.rest === rest) return
     follow.rest = rest
     for (const run of runs) follow.after = Math.max(follow.after, run.sequence)
     const live = wireRuntime({ runs: deltas.frame ? runs : runs.slice(-1), approvals }, () => [], "live")
-    send(peer, { type: "chat", chatId: id, frame: ++deltas.frame, runs: live.runs.map(run => deltas.encode(run)), approvals, queued, delegations, chat: own?.chat })
+    send(peer, { type: "chat", chatId: id, frame: ++deltas.frame, runs: live.runs.map(run => deltas.encode(run)), approvals, queued, delegations, canReplace, chat: own?.chat })
   }
 }

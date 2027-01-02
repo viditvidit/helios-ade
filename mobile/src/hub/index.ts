@@ -1,4 +1,4 @@
-import { PHONE_PATH, PHONE_PROTOCOL, type PhoneFile, type PhoneFolder, type PhoneScratchpad, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
+import { PHONE_PATH, PHONE_PROTOCOL, type PhoneFile, type PhoneFolder, type PhoneScratchpad, type PhoneChatChanges, type PhoneCommand, type PhoneCredential, type PhoneInbox, type PhoneMatch, type PhoneMentionResult, type PhoneReceipt, type PhoneServerMessage, type PhoneTurnPage } from "@helios/shared/phone"
 import type { UsageAccount, UsageSnapshot } from "@helios/shared/usage"
 import { randomUUID } from "expo-crypto"
 import { useSyncExternalStore } from "react"
@@ -151,6 +151,7 @@ function describe(chatId: string, { transcript, accepted }: OpenChat): ChatDetai
   const live = connection.isLive
   const messages = [...accepted.filter(({ command }) => !unsent.some(item => item.command.id === command.id)), ...unsent].filter(({ command }) => !arrived(command.id))
   return {
+    canReplace: transcript.canReplace && !messages.length,
     parentId: row.parentId, sideChats: inbox.sideChats(chatId),
     chat: row, turns: transcript.views, hasEarlier: transcript.before !== null, loadingEarlier: transcript.loadingEarlier,
     approval: transcript.approvals[0],
@@ -182,8 +183,10 @@ function open(chatId: string): OpenChat {
 function follow(chatId: string) {
   followed = chatId
   if (!connection.isLive || !inbox.has(chatId)) return
-  const { transcript } = open(chatId)
+  const chat = open(chatId)
+  const { transcript } = chat
   transcript.restart()
+  if (chat.detail?.canReplace) publishChat(chatId, chat)
   connection.send({ type: "chat", chatId })
   call<PhoneTurnPage>(`/chats/${chatId}/turns?limit=${pageSize}`).then(page => {
     transcript.mergeLatest(page)
@@ -277,9 +280,24 @@ function parsePairingLink(link: string) {
     const { protocol, hostname, searchParams } = new URL(link.trim())
     const url = new URL(searchParams.get("url") ?? "")
     const code = searchParams.get("code")
-    if (protocol === "helios:" && hostname === "pair" && /^https?:$/.test(url.protocol) && code) return { url: url.origin, code, hubId: searchParams.get("hub") }
+    if (protocol === "helios:" && hostname === "pair" && /^https?:$/.test(url.protocol) && code) return { url: url.origin, code, hubId: searchParams.get("hub"), match: searchParams.get("match") === "1" }
   } catch { /* Reported below. */ }
   throw new Error("This isn’t a Helios pairing code. Open Settings → Devices on your computer to show one.")
+}
+
+/** Shows the computer's number until someone picks it there. Repeating the request is safe, so a dropped reply is asked for again. */
+async function matchNumber(ask: () => Promise<PhoneMatch>, first: PhoneMatch, { onNumber, signal }: Parameters<HubActions["pair"]>[1]): Promise<PhoneCredential> {
+  const giveUpAt = Date.now() + 120_000
+  for (let answer = first; ;) {
+    if (answer.state === "paired") return answer.credential
+    onNumber(answer.number)
+    await new Promise(resolve => setTimeout(resolve, 1_000))
+    if (signal.aborted) throw new Error("Pairing cancelled.")
+    try { answer = await ask() } catch (error) {
+      if (!(error instanceof HubError) || !error.temporary || Date.now() > giveUpAt) throw error
+    }
+    if (signal.aborted) throw new Error("Pairing cancelled.")
+  }
 }
 
 function forgetSavedData() {
@@ -302,15 +320,21 @@ function start({ attachments, ...input }: Parameters<HubActions["startChat"]>[0]
 }
 
 export const hub: HubActions = {
-  async pair(link) {
-    const { url, code, hubId } = parsePairingLink(link)
+  async pair(link, options) {
+    const { url, code, hubId, match } = parsePairingLink(link)
     const name = Platform.OS !== "ios" ? "Android phone" : Platform.isPad ? "iPad" : "iPhone"
-    const ask = () => request<PhoneCredential>({ url }, "/pair", { protocol: PHONE_PROTOCOL, code, name })
-    const credential = await ask().catch(async error => {
-      // iOS fails the first local request while it asks for Local Network access, so ask again once the user has answered.
+    // iOS fails the first local request while it asks for Local Network access, so ask again once the user has answered.
+    const first = <T>(ask: () => Promise<T>) => ask().catch(async error => {
       if (error instanceof HubError && error.status === 0 && await systemPromptAnswered()) return ask()
       throw error
     })
+    const body = { protocol: PHONE_PROTOCOL, code, name }
+    const scan = { ...body, request: randomUUID() }
+    const ask = () => request<PhoneMatch>({ url }, "/pair/match", scan)
+    const credential = match
+      ? await matchNumber(ask, await first(ask), options)
+      : await first(() => request<PhoneCredential>({ url }, "/pair", body))
+    if (options.signal.aborted) throw new Error("Pairing cancelled.")
     if (hubId && credential.hubId !== hubId) throw new Error("A different computer answered. Show a new code and try again.")
     // Pairing the same computer again keeps its chats and unsent messages.
     const replaced = Boolean(connection.hub) && connection.hub?.hubId !== credential.hubId
@@ -417,6 +441,7 @@ export const hub: HubActions = {
   retryMessage: (_chatId, messageId) => outbox.retry(messageId),
   withdrawMessage: (_chatId, messageId) => outbox.withdraw(messageId),
 
+  replaceMessage: (chatId, turnId, prompt) => act({ id: randomUUID(), kind: "replace", chatId, turnId, prompt }),
   async stop(chatId) {
     const turn = chats.get(chatId)?.detail?.turns?.at(-1)
     if (turn) await act({ id: randomUUID(), kind: "stop", chatId, runId: turn.id })

@@ -74,7 +74,7 @@ All commands accept `--json`. The desktop uses `hub ensure --source service --no
 
 ## Phone gateway
 
-Only the coordinating hub can enable [phone access](phoneGateway.ts). It starts disabled. In **Settings → Devices → Phones**, choose an address and enable access. The first choice is an interface in `100.64.0.0/10`, then a private LAN IPv4 address. LAN traffic, including the pairing exchange, bearer token and chats, is unencrypted. Use a trusted network. The hub binds only the saved address. If it is missing or the port is occupied, the desktop still starts. Reconnect and retry in Settings. The packaged hub uses 1424, and dev and standalone hubs use 1423 by default. Set `HELIOS_PHONE_PORT` to override the port on each launch. The initial dev copy clears the listener address, phones and command receipts.
+Only the coordinating hub can enable [phone access](phoneGateway.ts). It starts disabled. In **Settings → Devices → Phones**, **Connect phone** enables access and shows a code. Change the address or turn access off below it. The first choice is an interface in `100.64.0.0/10`, then a private LAN IPv4 address. LAN traffic, including the pairing exchange, bearer token and chats, is unencrypted. Use a trusted network. The hub binds only the saved address. If it is missing or the port is occupied, the desktop still starts. Reconnect and retry in Settings. The packaged hub uses 1424, and dev and standalone hubs use 1423 by default. Set `HELIOS_PHONE_PORT` to override the port on each launch. The initial dev copy clears the listener address, phones and command receipts.
 
 ### Start a temporary gateway from the command line
 
@@ -106,7 +106,11 @@ helios_phones -d "$(jq -cn --arg address "$address" '{action:"configure",address
 helios_phones -d '{"action":"pair"}' | jq -r '.pairing.link'
 ```
 
-Open that private link on the phone or enter the address, port and eight-digit code from the desktop. The link and manual code share eight attempts and expire together after one successful pairing, two minutes or regeneration. Only the loopback management endpoint returns the link. Each phone receives an independent random token. SQLite stores its SHA-256 hash. List phones with `helios_phones | jq '.phones'` and revoke one with `helios_phones -d '{"action":"remove","id":"PHONE_ID"}'`. Revocation disconnects it immediately. Later authenticated requests return 401. Disabling with `helios_phones -d '{"action":"configure","address":null}'` keeps pairings. Stop this temporary hub with `kill "$hub_pid"`.
+Open that private link on the phone or choose **Enter code**. On a LAN, the Mac advertises its name, address and port via Bonjour (`_helios-pair._tcp`) while the offer is open. Select the Mac and enter the eight digits shown beside the QR code. **Enter address** also accepts the address and port directly. The link and manual code share eight attempts and expire together after one successful pairing, two minutes or regeneration.
+
+The link's code goes to `POST /mobile/v1/pair/match` with a request ID the phone creates. The phone repeats it every second and shows the returned number. `.pairing.match.choices` lists that number and two others for the desktop. Approve with `helios_phones -d '{"action":"match","number":42}'`. A wrong number ends the attempt, and `{"action":"cancel"}` withdraws the code. The first phone to scan holds the code, and scanning restarts its two minutes. `POST /mobile/v1/pair` accepts only the eight digits, so an older app cannot skip the number.
+
+ Only the loopback management endpoint returns the link. Each phone receives an independent random token. SQLite stores its SHA-256 hash. List phones with `helios_phones | jq '.phones'` and revoke one with `helios_phones -d '{"action":"remove","id":"PHONE_ID"}'`. Revocation disconnects it immediately. Later authenticated requests return 401. Disabling with `helios_phones -d '{"action":"configure","address":null}'` keeps pairings. Stop this temporary hub with `kill "$hub_pid"`.
 
 ### Reconnect and commands
 
@@ -117,6 +121,8 @@ The separate listener serves the [phone contract](../src/shared/phone.ts) under 
 [Phone changes](phoneChanges.ts) send a chat's uncommitted files with their patches. The text of up to 40 new files is read through the phone's own file rules, which leave out private paths. Without local changes, the last turn's recorded patches are sent. A reply card uses `/mobile/v1/chats/:id/turns/:turn/changes` to read only that chat’s saved turn. The optional `path` selects one recorded file, including in copied chats. This route never reads the current checkout.
 
 [Phone commands](phoneCommands.ts) record intent before dispatch under the phone and command IDs. Repeats return the original receipt. Changed content under an existing ID gets 409. A restart marks unresolved intent uncertain without replay. Only a retryable pre-dispatch failure returns 503 without a receipt. A new chat uses the selected computer’s project defaults and worktree setting. Follow-ups use the saved participant route and the normal queue. Manage chats with worktrees on the desktop. Desktop saves can incorporate phone additions and deletions while retaining the usual conflict checks for unrelated workspace changes.
+
+A live chat frame advertises `canReplace` for eligible idle chats. Older hubs omit it. **Edit** and **Retry** use one receipt-backed `replace` command with the chat ID, turn ID and optional edited prompt. The hub reads the original attachments and, for Retry, the original prompt from that chat. It passes `replacesTurnId` through the same interactive admission as desktop edits on the chat’s saved route. Replacements never enter the phone outbox or follow-up queue.
 
 ### Attachments and the mobile workbench
 

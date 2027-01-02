@@ -1,4 +1,5 @@
 import {
+  Activity01Icon,
   ArrowTurnBackwardIcon,
   Delete02Icon,
   GitPullRequestIcon,
@@ -20,13 +21,13 @@ import { formatPlainTitle } from "@/chat/prompt-text"
 import { hub, useInbox, type Computer, type InboxChat } from "@/hub"
 import { errorMessage } from "@/pairing/pair-link"
 import { AgentIcon } from "@/ui/agent-icon"
-import { HeliosMark } from "@/ui/helios-mark"
 import { Icon, type ThemeColor } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
 import { ChatDetailsSheet } from "./chat-details-sheet"
 import { computerIcon } from "./computer-tabs"
 import { confirmDelete } from "./confirm-delete"
 import { age } from "./groups"
+import { useCompactRows } from "./use-grouping"
 
 // Opening one row's actions closes the previous row's.
 let openRow: SwipeableMethods | null = null
@@ -38,17 +39,18 @@ export function closeOpenRow() {
 type ChatRowProps = {
   chat: InboxChat
   computer?: Computer
+  groupedByStatus?: boolean
   showProject?: boolean
-  last?: boolean
   live?: boolean
   /** The chat shown beside the list. */
   selected?: boolean
   onOpen?: (chatId: string) => void
 }
 
-export const ChatRow = memo(function ChatRow({ chat, computer, showProject = true, live = true, selected, onOpen }: ChatRowProps) {
+export const ChatRow = memo(function ChatRow({ chat, computer, groupedByStatus, showProject = true, live = true, selected, onOpen }: ChatRowProps) {
   const theme = useTheme()
   const router = useRouter()
+  const compact = useCompactRows()
   const { models, projects, computers, chats, sidebarLayout } = useInbox()
   const swipe = useRef<SwipeableMethods>(null)
   // Key transient state by chat.id so FlashList cell recycling never leaks state across rows.
@@ -152,13 +154,13 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showProject = tru
         return null
       case "timestamp":
         if (deleting) return <ActivityIndicator size="small" color={theme.muted} />
-        if (attention) return <Icon icon={HelpCircleIcon} size={16} color="attention" />
-        if (working) return <HeliosMark size={16} />
+        if (attention && !groupedByStatus) return <Icon icon={HelpCircleIcon} size={16} color="attention" />
+        if (working && !groupedByStatus) return <Icon icon={Activity01Icon} size={16} color="muted" />
         return <Text style={[styles.timeText, { color: theme.muted }]}>{age(chat.updatedAt)}</Text>
     }
   }
 
-  const rows = sidebarRows
+  const rows = compact ? [[{ element: "title", node: elementNode("title") }]] : sidebarRows
     .map(slot => layout[slot].map(element => ({ element, node: elementNode(element) })).filter(item => item.node !== null))
     .filter(items => items.length > 0)
 
@@ -240,7 +242,7 @@ export const ChatRow = memo(function ChatRow({ chat, computer, showProject = tru
             { backgroundColor: selected ? theme.secondary : pressed ? theme.card : theme.background, opacity: deleting ? 0.55 : 1 },
           ]}
         >
-          <View style={styles.rowInner}>
+          <View style={[styles.rowInner, compact && { minHeight: 44, paddingVertical: 6 }]}>
             <View style={styles.rowLeft}>
               {rows.map((items, rowIndex) => (
                 <View key={rowIndex} style={styles.line}>

@@ -47,7 +47,7 @@ export function Sidebar() {
           <Text style={[styles.newChatText, { color: theme.foreground }]}>New chat</Text>
         </Pressable>
       )}
-      <InboxList grouped onComputerChange={setComputerId} selected={selected} onOpen={openChat} bottomInset={insets.bottom + 12} />
+      <InboxList onComputerChange={setComputerId} selected={selected} onOpen={openChat} bottomInset={insets.bottom + 12} />
     </View>
   )
 }

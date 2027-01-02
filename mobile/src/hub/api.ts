@@ -1,4 +1,4 @@
-import { PHONE_PATH } from "@helios/shared/phone"
+import { PHONE_PATH, phoneNetwork } from "@helios/shared/phone"
 import type { SavedHub } from "./storage"
 
 /** `status` is 0 when no answer arrived, which leaves the outcome of a command unknown. */
@@ -31,9 +31,13 @@ export async function request<T>(hub: Pick<SavedHub, "url"> & { token?: string }
     return result
   } catch (error) {
     if (error instanceof HubError) throw error
-    if (path === "/pair") {
+    if (path.startsWith("/pair")) {
+      const { host, hostname } = new URL(hub.url)
+      if (phoneNetwork(hostname) === "tailscale") {
+        throw new HubError("Can’t reach your computer. Turn on Tailscale on this phone, or choose the LAN address in Settings → Devices → Phones.", 0)
+      }
       const reason = abort.signal.aborted ? "Timed out after 15 seconds." : error instanceof Error ? error.message : ""
-      throw new HubError(`Can’t reach ${new URL(hub.url).host}. ${reason} Check your network and Local Network access, then try again.`, 0)
+      throw new HubError(`Can’t reach ${host}. ${reason} Check that both are on the same Wi-Fi and Local Network access, then try again.`, 0)
     }
     throw new HubError("Can’t reach your computer.", 0)
   } finally {

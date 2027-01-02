@@ -5,10 +5,14 @@ export type PhoneSettings = {
   port: number
   listening: boolean
   error?: string
-  pairing?: { link: string; manualCode: string; expiresAt: number }
+  pairing?: {
+    link: string; manualCode: string; expiresAt: number
+    /** A phone scanned the code and shows one of these numbers. */
+    match?: { name: string; choices: number[]; state: "waiting" | "approved" | "paired" }
+  }
   phones: { id: string; name: string; pairedAt: number }[]
 }
-export type PhoneAction = { action: "configure"; address: string | null } | { action: "pair" } | { action: "remove"; id: string }
+export type PhoneAction = { action: "configure"; address: string | null } | { action: "pair" } | { action: "match"; number: number } | { action: "cancel" } | { action: "remove"; id: string }
 
 export type PhoneWorkspace = {
   revision: number

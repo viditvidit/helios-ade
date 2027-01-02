@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, Cancel01Icon, QrCodeScanIcon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, Cancel01Icon, LaptopIcon, QrCodeScanIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera"
 import * as Haptics from "expo-haptics"
@@ -20,7 +20,8 @@ import { HeliosMark } from "@/ui/helios-mark"
 import { useConnection } from "@/hub"
 import { Icon } from "@/ui/icon"
 import { useTheme } from "@/ui/theme"
-import { errorMessage, isPairingLink, manualPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
+import { useNearbyComputers } from "./nearby"
+import { cancelPairing, errorMessage, isPairingLink, manualPairingLink, pairWithLink, useIncomingPairState } from "./pair-link"
 
 type Mode = "welcome" | "scan" | "manual"
 
@@ -31,6 +32,10 @@ export function PairingScreen() {
   const incoming = useIncomingPairState()
   const [permission, requestPermission] = useCameraPermissions()
   const [mode, setMode] = useState<Mode>("welcome")
+  const [enterAddress, setEnterAddress] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const { computers, unavailable } = useNearbyComputers(mode === "manual" && !enterAddress && !incoming.match)
+  const direct = enterAddress || unavailable
   const [address, setAddress] = useState("")
   const [code, setCode] = useState("")
   const codeField = useRef<ComponentRef<typeof TextInput>>(null)
@@ -58,14 +63,22 @@ export function PairingScreen() {
     setLocalBusy(true)
     clearErrors()
     try {
-      await pairWithLink(trimmed)
-      if (process.env.EXPO_OS === "ios") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+      if (await pairWithLink(trimmed) && process.env.EXPO_OS === "ios") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
     } catch (err) {
       setLocalError(errorMessage(err, "Couldn’t pair with that computer."))
     } finally {
       submittingRef.current = false
       setLocalBusy(false)
     }
+  }
+
+  function openManual() {
+    clearErrors()
+    setEnterAddress(false)
+    setSelected(undefined)
+    setAddress("")
+    setCode("")
+    setMode("manual")
   }
 
   async function openScanner() {
@@ -82,6 +95,10 @@ export function PairingScreen() {
     scanLockedRef.current = true
     if (process.env.EXPO_OS === "ios") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
     void submitLink(result.data)
+  }
+
+  if (incoming.match) {
+    return <MatchNumber {...incoming.match} edges={edges} onCancel={() => { cancelPairing(); setMode("welcome") }} />
   }
 
   if (mode === "scan") {
@@ -127,10 +144,10 @@ export function PairingScreen() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={() => { clearErrors(); setMode("manual") }}
+              onPress={openManual}
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
             >
-              <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code manually</Text>
+              <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -186,10 +203,10 @@ export function PairingScreen() {
             <Pressable
               accessibilityRole="button"
               disabled={busy}
-              onPress={() => { clearErrors(); setMode("manual") }}
+              onPress={openManual}
               style={({ pressed }) => [styles.scannerPaste, (pressed || busy) && styles.pressed]}
             >
-              <Text style={styles.scannerPasteLabel}>Enter code manually</Text>
+              <Text style={styles.scannerPasteLabel}>Enter code</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -198,17 +215,18 @@ export function PairingScreen() {
   }
 
   if (mode === "manual") {
-    const pasted = address.trim().startsWith("helios:")
-    const canSubmit = !busy && !!address.trim() && (pasted || code.length === 8)
+    const destination = direct ? address.trim() : computers.find(item => item.address === selected)?.address
+    const pasted = direct && address.trim().startsWith("helios:")
+    const canSubmit = !busy && !!destination && (pasted || code.length === 8)
     function submit() {
-      if (!canSubmit) return
+      if (!canSubmit || !destination) return
       try {
-        void submitLink(pasted ? address : manualPairingLink(address, code))
+        void submitLink(pasted ? destination : manualPairingLink(destination, code))
       } catch (err) {
         setLocalError(errorMessage(err, "Check the address and code."))
       }
     }
-    const inputStyle = [styles.input, { color: theme.foreground, backgroundColor: theme.secondary, borderColor: theme.border }]
+    const inputStyle = [styles.input, { color: theme.foreground, backgroundColor: theme.secondary, borderColor: theme.muted }]
     return (
       <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -226,10 +244,13 @@ export function PairingScreen() {
 
           <ScrollView contentContainerStyle={styles.pasteContent} keyboardShouldPersistTaps="handled">
             <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>
-              Enter code manually
+              Enter code
             </Text>
-            <Text style={{ color: theme.muted }}>Use the address and code in Settings → Devices → Phones, or paste a pairing link.</Text>
-            <TextInput
+            <Text style={{ color: theme.muted, fontSize: 16, lineHeight: 22 }}>
+              {unavailable && "Nearby search is unavailable. "}
+              {direct ? "Enter the address and eight-digit code shown on your computer, or paste a pairing link." : "Choose your computer and enter the eight digits shown beside its QR code."}
+            </Text>
+            {direct ? <TextInput
               accessibilityLabel="IP address and port or pairing link"
               value={address}
               onChangeText={value => { setAddress(value); if (error) clearErrors() }}
@@ -244,20 +265,45 @@ export function PairingScreen() {
               onSubmitEditing={() => pasted ? submit() : codeField.current?.focus()}
               selectionColor={theme.mark}
               style={inputStyle}
-            />
+            /> : (
+              <View style={{ gap: 8 }}>
+                {computers.map(item => (
+                  <Pressable key={item.address} accessibilityRole="radio" accessibilityState={{ checked: item.address === selected }}
+                    disabled={busy} onPress={() => { clearErrors(); setSelected(item.address); codeField.current?.focus() }}
+                    style={({ pressed }) => [styles.computer, { backgroundColor: theme.secondary }, pressed && styles.pressed]}>
+                    <Icon icon={LaptopIcon} />
+                    <View style={styles.flex}>
+                      <Text style={{ fontSize: 16, fontWeight: "600", color: theme.foreground }}>{item.name}</Text>
+                      <Text style={{ fontSize: 14, color: theme.muted }}>{item.address}</Text>
+                    </View>
+                    {item.address === selected && <Icon icon={Tick02Icon} />}
+                  </Pressable>
+                ))}
+                {!computers.length && <Text style={{ fontSize: 15, lineHeight: 21, color: theme.muted }}>
+                  Looking for computers on this Wi-Fi… Open Settings → Devices → Connect phone on your Mac.
+                </Text>}
+              </View>
+            )}
             {!pasted && <TextInput
               ref={codeField}
               accessibilityLabel="Eight-digit pairing code"
               value={code}
               onChangeText={value => { setCode(value.replace(/\D/g, "").slice(0, 8)); if (error) clearErrors() }}
               placeholder="8-digit code"
+              textContentType="oneTimeCode"
               placeholderTextColor={theme.muted}
               keyboardType="number-pad"
               editable={!busy}
               onSubmitEditing={submit}
               selectionColor={theme.mark}
-              style={inputStyle}
+              style={[inputStyle, styles.code]}
             />}
+            {!unavailable && (
+              <Pressable accessibilityRole="button" disabled={busy} style={styles.secondaryButton}
+                onPress={() => { clearErrors(); setSelected(undefined); setAddress(""); setEnterAddress(!direct) }}>
+                <Text style={[styles.secondaryLabel, { color: theme.foreground }]}>{direct ? "Find nearby computers" : "Enter address"}</Text>
+              </Pressable>
+            )}
             {error && (
               <Text accessibilityRole="alert" style={[styles.errorText, { color: theme.destructive }]}>
                 {error}
@@ -268,6 +314,7 @@ export function PairingScreen() {
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={busy ? "Pairing…" : "Pair"}
               accessibilityState={{ disabled: !canSubmit, busy }}
               disabled={!canSubmit}
               onPress={submit}
@@ -290,10 +337,10 @@ export function PairingScreen() {
     <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.centeredScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.centerBlock}>
-          <HeliosMark size={48} />
+          <HeliosMark size={48} working={busy} />
           <Text accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>Helios</Text>
           <Text style={[styles.subtitle, { color: theme.muted }]}>
-            Open Settings → Devices → Phones on your computer to connect.
+            On your computer, open Settings → Devices and choose Connect phone.
           </Text>
           {busy && (
             <View style={styles.busyRow}>
@@ -327,10 +374,34 @@ export function PairingScreen() {
           accessibilityRole="button"
           accessibilityState={{ disabled: busy }}
           disabled={busy}
-          onPress={() => { clearErrors(); setMode("manual") }}
+          onPress={openManual}
           style={({ pressed }) => [styles.secondaryButton, (pressed || busy) && styles.pressed]}
         >
-          <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code manually</Text>
+          <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Enter code</Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  )
+}
+
+/** The computer offers three numbers. Picking this one there finishes pairing. */
+function MatchNumber({ number, name, edges, onCancel }: { number: number; name: string; edges?: readonly ["top", "bottom"]; onCancel: () => void }) {
+  const theme = useTheme()
+  return (
+    <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: theme.background }]}>
+      <ScrollView contentContainerStyle={styles.centeredScroll}>
+        <View style={styles.centerBlock}>
+          <Text accessibilityRole="header" style={[styles.heading, styles.centeredText, { color: theme.foreground }]}>Pick this number on {name}</Text>
+          <Text accessibilityLiveRegion="polite" accessibilityLabel={`Number ${number}`} maxFontSizeMultiplier={1.3} style={[styles.matchNumber, { color: theme.foreground }]}>{number}</Text>
+          <View style={styles.busyRow}>
+            <ActivityIndicator color={theme.muted} />
+            <Text style={[styles.busyText, { color: theme.muted }]}>Waiting for your computer…</Text>
+          </View>
+        </View>
+      </ScrollView>
+      <View style={styles.actions}>
+        <Pressable accessibilityRole="button" onPress={onCancel} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+          <Text style={[styles.secondaryLabel, { color: theme.muted }]}>Cancel</Text>
         </Pressable>
       </View>
     </SafeAreaView>
@@ -338,6 +409,8 @@ export function PairingScreen() {
 }
 
 const styles = StyleSheet.create({
+  centeredText: { textAlign: "center" },
+  matchNumber: { fontSize: 112, lineHeight: 128, fontWeight: "700", letterSpacing: -4, fontVariant: ["tabular-nums"], paddingVertical: 12 },
   screen: { flex: 1 },
   flex: { flex: 1 },
   topBar: { paddingHorizontal: 12, paddingTop: 4, flexDirection: "row", alignItems: "center" },
@@ -352,8 +425,10 @@ const styles = StyleSheet.create({
   errorCentered: { fontSize: 14, lineHeight: 20, textAlign: "center", paddingTop: 8, maxWidth: 300 },
   errorText: { fontSize: 14, lineHeight: 20 },
   pasteContent: { paddingHorizontal: 24, paddingTop: 20, gap: 16 },
+  computer: { flexDirection: "row", gap: 12, alignItems: "center", borderRadius: 14, padding: 14 },
+  code: { textAlign: "center", fontSize: 22, lineHeight: 28, letterSpacing: 2, fontVariant: ["tabular-nums"] },
   input: {
-    fontSize: 15,
+    fontSize: 16,
     lineHeight: 22,
     minHeight: 50,
     borderRadius: 14,

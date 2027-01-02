@@ -21,6 +21,7 @@ function viewTurn(turn: SavedTurn, state: RunState = settledState(turn)): ChatTu
   const known = views.get(turn)
   if (known?.state === state) return known.view
   const view: ChatTurn = {
+    userPrompt: !turn.senderName && !turn.continuationOf && Boolean(turn.prompt.trim() || turn.attachments?.length),
     id: turn.id, prompt: turn.prompt, providerKind: turn.providerKind, agent: turn.participantName,
     modelId: turn.modelId, model: recordedModelName(turn.modelId), reasoningEffort: turn.reasoningEffort,
     handoffFrom: turn.handoffFrom, skillNames: turn.skillNames, images: turn.images, attachments: turn.attachments, media: turn.media,
@@ -34,6 +35,7 @@ type Saved = Pick<PhoneTurnPage, "before"> & { turns: SavedTurn[] }
 
 /** One chat's transcript: saved turns, loaded pages and the live run, merged by turn ID. */
 export class Transcript {
+  canReplace = false
   approvals: Approval[] = []
   delegations: PhoneDelegation[] = []
   queued: QueuedRun[] = []
@@ -71,6 +73,7 @@ export class Transcript {
 
   /** Called before following again. What arrived on the last connection may be out of date. */
   restart() {
+    this.canReplace = false
     this.stream = undefined
     this.live.clear()
   }
@@ -99,11 +102,12 @@ export class Transcript {
   }
 
   /** Applies a live frame. False means a frame is missing and the chat must be followed again. */
-  read({ frame, runs, approvals, queued, delegations }: Extract<PhoneServerMessage, { type: "chat" }>): boolean {
+  read({ frame, canReplace, runs, approvals, queued, delegations }: Extract<PhoneServerMessage, { type: "chat" }>): boolean {
     if (frame === 1) {
       this.stream = new RunStream()
       this.live.clear()
     }
+    this.canReplace = false
     // Frames from before the latest follow can still be in flight.
     if (!this.stream) return true
     let updates
@@ -111,6 +115,7 @@ export class Transcript {
       this.stream = undefined
       return false
     }
+    this.canReplace = canReplace === true
     this.approvals = approvals
     this.queued = queued
     if (delegations !== undefined) this.delegations = delegations
