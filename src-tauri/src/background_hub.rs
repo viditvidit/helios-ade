@@ -8,7 +8,6 @@ use tauri::{AppHandle, Emitter, Manager};
 #[serde(rename_all = "camelCase")]
 struct Settings {
     pub enabled: bool,
-    pub run_at_load: bool,
 }
 
 pub struct Bundle {
@@ -44,10 +43,7 @@ impl Bundle {
     fn settings(&self) -> Result<Settings, String> {
         match fs::read(self.data.join("background.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings {
-                enabled: true,
-                run_at_load: true,
-            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings { enabled: true }),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -66,7 +62,7 @@ impl Bundle {
         fs::rename(tmp, self.data.join("keep-awake.json"))
     }
 
-    fn cli(&self, action: &str, login: bool) -> Result<Value, String> {
+    fn cli(&self, action: &str) -> Result<Value, String> {
         let node = std::env::current_exe()
             .map_err(|e| e.to_string())?
             .with_file_name(crate::managed_hub::SERVICE_NAME);
@@ -79,14 +75,11 @@ impl Bundle {
         } else {
             cmd.args(["hub", action]);
         }
-        if matches!(action, "ensure" | "restart" | "install") {
+        if matches!(action, "ensure" | "restart") {
             cmd.arg("--source")
                 .arg(&self.source)
                 .arg("--node")
                 .arg(node);
-        }
-        if matches!(action, "ensure" | "install") {
-            cmd.arg("--run-at-load").arg(login.to_string());
         }
         let output = cmd.arg("--json").output().map_err(|e| e.to_string())?;
         let result: Value = serde_json::from_slice(&output.stdout)
@@ -121,11 +114,11 @@ impl Bundle {
         (status.split_whitespace().nth(1) == Some("200")).then_some(connection)
     }
 
-    fn connect(&self, login: bool) -> Result<Connection, String> {
+    fn connect(&self) -> Result<Connection, String> {
         if let Some(connection) = self.live_connection() {
             return Ok(connection);
         }
-        serde_json::from_value(self.cli("ensure", login)?).map_err(|e| e.to_string())
+        serde_json::from_value(self.cli("ensure")?).map_err(|e| e.to_string())
     }
 }
 
@@ -145,7 +138,7 @@ pub fn connect(app: &AppHandle, consume_error: bool) -> Result<Value, String> {
     let mut background = hub.background.lock().map_err(|_| "Hub supervisor unavailable")?;
     let settings = bundle.settings()?;
     if settings.enabled && !hub.has_child() {
-        let connection = bundle.connect(settings.run_at_load)?;
+        let connection = bundle.connect()?;
         let result = json!(connection);
         *background = Some(connection);
         return Ok(result);
@@ -186,32 +179,26 @@ pub async fn background_hub(app: AppHandle, action: String, value: Option<bool>)
                 settings.enabled = value.ok_or("Missing preference")?;
                 if !settings.enabled && !hub.has_child() {
                     if background.is_some() {
-                        bundle.cli("stop", false)?;
+                        bundle.cli("stop")?;
                     }
-                    bundle.cli("uninstall", false)?;
+                    bundle.cli("uninstall")?;
                     *background = None;
                     reconnect = true;
                 }
                 bundle.save(&settings).map_err(|e| e.to_string())?;
             }
-            "login" if settings.enabled && !hub.has_child() => {
-                settings.run_at_load = value.ok_or("Missing preference")?;
-                // Only rewrites the LaunchAgent; the running hub keeps serving.
-                bundle.cli("install", settings.run_at_load)?;
-                bundle.save(&settings).map_err(|e| e.to_string())?;
-            }
             "restart" | "stop" if settings.enabled && !hub.has_child() => {
-                bundle.cli(&action, settings.run_at_load)?;
+                bundle.cli(&action)?;
                 *background = None;
                 reconnect = action == "restart";
             }
             "logs" => open::that(bundle.data.join("logs/hub.log")).map_err(|e| e.to_string())?,
-            "command" => return bundle.cli("command", false),
+            "command" => return bundle.cli("command"),
             _ => return Err("Background hub action unavailable.".into()),
         }
         if reconnect {
             // launchctl returns before the replacement has written its connection.
-            if settings.enabled && (settings.run_at_load || action == "restart") {
+            if action == "restart" {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
                 while bundle.live_connection().is_none() && std::time::Instant::now() < deadline {
                     std::thread::sleep(std::time::Duration::from_millis(100));

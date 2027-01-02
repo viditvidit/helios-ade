@@ -32,7 +32,7 @@ import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
 import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates" | "worktrees", ReactNode>>
+export type SettingsPanels = Partial<Record<"general" | "agent" | "devices" | "imports" | "project" | "updates" | "worktrees", ReactNode>>
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -172,6 +172,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <p className="text-muted-foreground">{description}</p>
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                {panels?.general}
                 {isTauri() && <DefaultEditorSetting />}
                 {isMacDesktop && <SettingRow id="keep-awake" title="Keep Mac awake while Helios is running"
                   description={keepAwakeError || "Prevent idle sleep, even on battery. The screen can still turn off or lock. After you quit, this lasts only while background runs are working."}>
@@ -240,17 +241,17 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <SettingRow id="preference-search" title="Address bar search" description="Choose how the browser handles text that isn’t an address.">
                   <PreferenceSelect id="preference-search" value={prefs.browserSearch} options={[["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["off", "Addresses only"]]} onChange={(browserSearch) => update({ browserSearch })} />
                 </SettingRow>
-                <SettingRow id="preference-search-suggestions" title="Search suggestions" description="Sends what you type in the address bar to your search engine to suggest searches. Never in private tabs.">
+                {isTauri() && <SettingRow id="preference-search-suggestions" title="Search suggestions" description="Sends what you type in the address bar to your search engine to suggest searches. Never in private tabs.">
                   <Switch id="preference-search-suggestions" checked={prefs.browserSearchSuggestions} disabled={prefs.browserSearch === "off"} onCheckedChange={(browserSearchSuggestions) => update({ browserSearchSuggestions })} />
-                </SettingRow>
+                </SettingRow>}
                 <SettingRow id="preference-restore" title="Remember browser addresses" description="Restore URLs in open browser tabs when Helios restarts.">
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
                 </SettingRow>
-                <SettingRow id="preference-links" title="Open links in" description="Where web links in chat open. Hold ⌘ or Ctrl while clicking to use the other one.">
+                {isTauri() && <SettingRow id="preference-links" title="Open links in" description="Where web links in chat open. Hold ⌘ or Ctrl while clicking to use the other one.">
                   <PreferenceSelect id="preference-links" value={prefs.browserLinks} options={[["external", "Default browser"], ["helios", "Helios browser"]]} onChange={(browserLinks) => update({ browserLinks })} />
-                </SettingRow>
-                <ExternalPreviewSetting />
-                <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
+                </SettingRow>}
+                {isTauri() && <ExternalPreviewSetting />}
+                {isTauri() && <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />}
               </FieldGroup>
               {isTauri() && <BrowserProfiles />}</>}
               {id === "general" && isTauri() && <DesktopNotifications />}

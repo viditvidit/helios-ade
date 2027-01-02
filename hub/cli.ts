@@ -68,7 +68,6 @@ async function ensure(agent: Agent, options: Parameters<Agent["install"]>[0]) {
     if (!owner) {
       // Nothing is running, so this is the safe moment to move the agent to the bundled release.
       agent.install(options)
-      agent.linkByDefault()
       agent.reload()
       agent.start()
     }
@@ -195,20 +194,16 @@ export async function run(args: string[], agent = hubAgent()) {
       const force = command === "restart" && flag("--force")
       const source = take("--source")
       const node = take("--node")
-      const load = take("--run-at-load")
       done()
-      if (load !== undefined && load !== "true" && load !== "false") throw new Error("Expected --run-at-load true or false.")
-      if ((source || node || load || command !== "restart") && (!source || !node)) throw new Error("Supply both --source and --node.")
-      const options = source && node ? { source, node, runAtLoad: load === undefined ? undefined : load === "true" } : undefined
+      if ((source || node || command !== "restart") && (!source || !node)) throw new Error("Supply both --source and --node.")
+      const options = source && node ? { source, node } : undefined
       if (command === "ensure") return ensure(agent, options!)
-      // Install only rewrites files and the plist, so changing Start at login never stops the hub.
       if (command === "install") return { ok: true, release: agent.install(options!) }
       await checkStop(agent, force)
       const since = Date.now()
       const previousPid = readConnection(agent.dataDir)?.pid
       if (options) {
         agent.install(options)
-        agent.linkByDefault()
         await agent.stop()
         agent.reload()
         agent.start()

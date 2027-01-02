@@ -34,13 +34,14 @@ export class Push {
   /** Whether a desktop, or a coordinating hub on a device, is following this hub. */
   get watching() { for (const peer of this.peers) if (peer.subscription) return true; return false }
 
-  attach(socket: WebSocketPeer) {
+  attach(socket: WebSocketPeer, browserAuth?: (token: string) => boolean) {
     const peer: Peer = { socket, authed: false }
     const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
     socket.onMessage = text => {
       const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown; deltas?: unknown }
       if (!peer.authed) {
-        if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
+        if (message.type !== "auth" || typeof message.token !== "string" ||
+            !(browserAuth ? browserAuth(message.token) : timingSafeEqual(digest(message.token), digest(this.options.token)))) { socket.close(); return }
         peer.authed = true
         clearTimeout(deadline)
         socket.send(JSON.stringify({ type: "hello", id: this.options.hubId, deviceStream: this.options.device ? this.deviceStream : undefined }))

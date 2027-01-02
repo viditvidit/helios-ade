@@ -72,7 +72,7 @@ The hub imposes no global cap on concurrent runs; provider and account limits su
 
 ## Runtime and data principles
 
-By default the packaged macOS hub runs under a per-user LaunchAgent and outlives the desktop. Quitting still closes terminals on this Mac. It runs as `helios background service`. Keep it light while no desktop is connected: pause device health checks, scan preview ports only while a run is active, let the queue scheduler rest until a change wakes it, and close Codex processes unused for ten minutes unless they still run a command. Installing the background hub links `helios` in `~/.local/bin` without replacing anything already there. With background mode off, the desktop owns the hub child and stops it on quit. Tauri dev keeps its own startup and shutdown path. The `helios` command queues chat messages only on a chat's saved route and leaves approvals and questions to the desktop.
+By default the packaged macOS hub runs under a per-user LaunchAgent and outlives the desktop. Quitting still closes terminals on this Mac. It runs as `helios background service`. Keep it light while no desktop is connected: pause device health checks, scan preview ports only while a run is active, let the queue scheduler rest until a change wakes it, and close Codex processes unused for ten minutes unless they still run a command. Leave login items to macOS. On first launch or hub installation, link `helios` in `~/.local/bin` without replacing anything already there, including when background mode is off. With background mode off, the desktop owns the hub child and stops it on quit. Tauri dev keeps its own startup and shutdown path. The `helios` command queues chat messages only on a chat's saved route and leaves approvals and questions to the desktop.
 
 The packaged macOS app and Tauri dev use separate loopback ports and hub data directories (`~/.helios/hub` and `~/.helios/hub-dev`) so they can run together. The first Tauri dev start copies the packaged app's state into `hub-dev`, holding queued follow-ups and ready delegation results so the two hubs never send the same request; the two then diverge. Account homes and runtimes stay shared.
 
@@ -93,6 +93,8 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 Keep runtime recovery available for paired devices whose service is down. Bundle hub runtime dependencies with the SSH and macOS releases.
 
 ## UI rules
+
+- Local Web is an explicit standalone hub mode. Bind to loopback, check the actual host and origin, and keep browser credentials separate from hub, device and agent access. Redeem a one-time launch code, restore the session within the tab, and close its runtime sockets on sign-out. Route browser file, Git and terminal actions through the hub on the original checkout. Open previews on separate origins.
 
 - On macOS, **Settings → Appearance → High refresh rate** defaults to on in standard builds. Apply changes live to the main and detached chat webviews. Leave previews and website popups on WebKit defaults.
 - On macOS, **Settings → General → Keep Mac awake while Helios is running** defaults to on. Hold one idle system sleep activity per app process until disabled or the app quits. The background hub follows the same setting and holds sleep off only while local runs or worktree setup are working, not while they wait for an answer. Allow display sleep and locking.

@@ -1,5 +1,9 @@
 # Hub connection
 
+## Browser connection
+
+In [Local Web](../../../hub/README.md#local-web), the hub marks the built page for [WebSession](WebSession.tsx). It exchanges a one-time code and keeps the expiring credential in tab session storage. [HubWorkspace](HubWorkspace.tsx) uses the same project folder matching as the project dialog. [HubClient](client.ts) loads the hub snapshot without importing browser storage, then authenticates workspace, artifact and runtime traffic on the serving port. A rejected or expired session returns to code entry. Browser-local checkout reads and terminal streams reuse the [workspace transport](Workspace/deviceWorkspace.ts), while edits and Git writes keep the hub's existing locks and receipts.
+
 ## Run views
 
 The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is optional: a snapshot leaves it out for settled runs, whose transcripts load with the chat, and unfinished runs and deltas keep it. The client subscribes from its last observed sequence, so a reconnect gets one final update per run that settled meanwhile. Code that needs a settled run reads its metadata (`providerKind`, `continuationOf`, `finishedAt`, `reasoningEffort`, `fileChanges`, `commands`) or the loaded chat, never `run.turn`. The Desktop run merge skips runs without a turn.
