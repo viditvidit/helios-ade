@@ -35,8 +35,8 @@ function HeliosActivity(state: ActivityState, environment: LiveActivityEnvironme
   )
   const mark = (size: number, colors: Palette) => (
     <ZStack modifiers={[frame({ width: size, height: size })]}>
-      {[[-22, -18.5, 23], [22, -18.5, 23], [0, 0, 20], [-22, 18.5, 23], [22, 18.5, 23]].map(([x, y, height], index) => (
-        <Rectangle key={index} modifiers={[foregroundStyle(colors.mark), frame({ width: (18 * size) / 72, height: (height * size) / 72 }), offset({ x: (x * size) / 72, y: (y * size) / 72 })]} />
+      {[[-22, -18.5, 23], [22, -18.5, 23], [0, 0, 20], [-22, 18.5, 23], [22, 18.5, 23]].map((block, index) => (
+        <Rectangle key={index} modifiers={[foregroundStyle(colors.mark), frame({ width: (18 * size) / 72, height: (block[2] * size) / 72 }), offset({ x: (block[0] * size) / 72, y: (block[1] * size) / 72 })]} />
       ))}
     </ZStack>
   )

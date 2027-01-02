@@ -33,7 +33,7 @@ npx expo run:ios --device   # your iPhone
 
 Each simulator needs its own install. **Shift+I** in the terminal only opens Helios where it is already installed. If several simulators share a name, pass the ID from `xcrun simctl list devices` instead.
 
-For your iPhone, add your Apple account in Xcode's settings and turn on Developer Mode on the iPhone first. If `com.helios.mobile` is not available to your account, change `ios.bundleIdentifier` in `app.json`. Expo generates `ios/`, which stays out of Git. Run `npx expo prebuild --clean` after changing `app.json` or adding a native package.
+For your iPhone, add your Apple account in Xcode's settings and turn on Developer Mode on the iPhone first. If `com.helios.mobile` is not available to your account, change `ios.bundleIdentifier` in `app.json`. Expo generates `ios/`, which stays out of Git. Run `npx expo prebuild --platform ios` after changing `app.json`, changing the Live Activity layout or adding a native package.
 
 The Live Activities page opens without pairing. In the simulator, go straight to it with:
 
@@ -113,11 +113,14 @@ Import portable modules from the desktop through `@helios/shared/*`, which point
 | File | Responsibility |
 | --- | --- |
 | `state.ts` | What an activity can show, and the examples |
+| `plugins/with-live-activity-layout.js` | Embeds the chat and example layouts in the iOS extension during prebuild |
 | `widget.tsx` | The layout iOS draws. It runs outside the app, so its function cannot use other helpers or constants |
 | `preview.tsx` | The same layout drawn in the app for the Live Activities page in Expo Go. Change both together |
 | `live-activity.ts` | Starts, updates and ends the activity from the chat list |
 | `chat-notifications.ts` | Shows local alerts for new requests and replies while the desktop is closed |
 | `logos.ts` | The same agent logos `widget.tsx` holds, for the preview. Change both together |
+
+ActivityKit sends the activity state to the extension. Expo normally reads its layout from the shared App Group. For a signing profile without that capability, the extension uses the copy bundled at prebuild. Regenerate the iOS project and rebuild after editing `widget.tsx` so this copy stays current.
 
 Real and sample cards on the Lock Screen and in Notification Center use the appearance sent by the phone app. The Dynamic Island stays dark. An activity starts when a chat begins working while the app is open. It updates while the app runs and the hub is connected. iOS pauses the app soon after it leaves the screen, and updates stop until it returns. After two and a half minutes without one, the activity shows **Last update** with its age. When a desktop window connects, the phone clears chat notifications. Live Activities for running chats and pending requests continue with the desktop open. When work ends the activity closes. The app asks permission to show local notifications for new requests and replies while the desktop is closed. It waits for a fresh inbox on reconnect and skips old alerts. Phone updates require a running app connected to the hub. A suspended app cannot receive changes or dismiss alerts until it resumes. Rebuild the native app after adding the notifications module. Line counts and the text of a request appear only for a chat open on the phone.
 

@@ -37,6 +37,7 @@
         }
       ],
       "expo-widgets",
+      "./plugins/with-live-activity-layout",
       ["expo-notifications", { "enableRemoteNotifications": false }],
       "expo-secure-store",
       "expo-sqlite",
