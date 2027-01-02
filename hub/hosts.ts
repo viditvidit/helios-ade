@@ -197,6 +197,20 @@ export class Hosts {
   async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, checkGit?: () => void) {
     if(!["project_file","project_pdf","project_office","project_model","project_files","project_search","project_changes","project_history","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const request = { ...input, directory: location.directory }
+    if (location.hostId === "local") {
+      if (input.command === "project_git_action") throw new Error("Use the local Git action endpoint.")
+      const helper = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
+      const encoded = Buffer.from(JSON.stringify({ ...request, restrictRoot: true })).toString("base64")
+      const { stdout } = await execute(process.execPath, [helper, encoded], {
+        timeout: 30_000, maxBuffer: 40 * 1024 * 1024, env: { ...process.env, HELIOS_HUB_TOKEN: undefined },
+      }).catch((error: { stdout?: string }) => {
+        if (!error.stdout) throw new Error("Could not read the selected folder.")
+        return { stdout: error.stdout }
+      })
+      const reply = JSON.parse(stdout)
+      if ("error" in reply) throw new Error(reply.error)
+      return reply.result
+    }
     if (input.command === "project_git_action" && (input.action as { kind?: string } | undefined)?.kind !== "prContext") {
       return this.write(location, input, () => this.remoteReply<string | null>(this.host(location.hostId), request), checkGit)
     }

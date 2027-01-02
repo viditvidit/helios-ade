@@ -37,6 +37,38 @@ The desktop connects only to its own hub: the packaged background hub found thro
 
 Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. The desktop reconnects from the last applied runtime sequence without replaying commands. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
 
+## Local Web
+
+With Node 24 or newer and dependencies installed, build the UI and start a foreground web hub from the repository root. Use a free port. This example runs in a shell that supports background jobs and keeps the administrative token in a shell variable.
+
+```sh
+npm run build
+token="$(openssl rand -hex 32)"
+HELIOS_HUB_TOKEN="$token" HELIOS_HUB_PORT=1423 node hub/server.ts --web dist &
+hub_pid=$!
+```
+
+Once the hub reports that it is listening, request a link in that shell. Change to the folder you want to open before requesting it.
+
+```sh
+HELIOS_HUB_TOKEN="$token" node --input-type=module -e '
+  const origin = "http://127.0.0.1:1423"
+  const response = await fetch(origin + "/web/launch", {
+    method: "POST", redirect: "error",
+    headers: { Authorization: "Bearer " + process.env.HELIOS_HUB_TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({ directory: process.cwd() })
+  })
+  if (!response.ok) throw new Error("Could not create a launch code")
+  console.log(origin + "/#code=" + (await response.json()).code)
+'
+```
+
+Open the link on this computer. Keep the link private. Repeat the second command for a new code. Stop this hub with `kill -TERM "$hub_pid"` and `unset token`. The default web profile is `~/.helios/hub-web`. An explicit `--data-dir` selects another profile under the same single-writer lock. Web mode also accepts port zero for a launcher that reads the actual address from stdout.
+
+[LocalWeb](localWeb.ts) serves the production entry page and build assets, checks the loopback Host and Origin, and owns in-memory codes and browser sessions. The launcher uses the hub token to request a code for a verified folder. The page clears the URL fragment and redeems the code once via same-origin `POST /web/exchange` within two minutes. The resulting session lasts 12 hours and grants workspace access across this hub, including running agents and shells. The launch folder selects a project, without restricting the session to that folder. Browser requests use an explicit route list that excludes hub lifecycle, agent context, device-service routes and desktop environment values. Signing out revokes the session and closes its runtime sockets. Ordinary hubs and device services serve no web page.
+
+[Browser usage](../features.md#local-web-sessions) covers reconnect, terminals and previews.
+
 ## Background mode
 
 With `HELIOS_HUB_SUPERVISOR=launchd`, the hub loads the PATH of an interactive login shell, so folders that installers add in `~/.zshrc` are found too, and keeps running when stdin closes. It saves that PATH in `login-path.json`, starts with the saved one next time, and reads the shell again alongside. Leave the token out of the plist. Unless `HELIOS_HUB_TOKEN` is set, the hub reuses its saved token or generates one. After binding to loopback, both launchd and desktop-managed hubs publish the token, port, PID, release and start time in the data directory’s private `connection.json`. Use its bearer token with `GET /hub/health` to verify the running process and check run counts and update blockers.
@@ -47,17 +79,17 @@ With no desktop connected, the hub does little on its own. Device health checks 
 
 ## Command line
 
-The packaged macOS app installs the background hub and links `helios` in `~/.local/bin`. To install from a staged release instead, run from the stage root
+Opening the packaged macOS app installs the runtime and links `helios` in `~/.local/bin`. With background mode off, the desktop child installs the command without registering a LaunchAgent. To install from a staged release instead, run from the stage root
 
 ```sh
-"./helios background service" service/hub/cli.js hub ensure --source service --node "./helios background service" --run-at-load true
+"./helios background service" service/hub/cli.js hub ensure --source service --node "./helios background service"
 helios hub status --json
 ```
 
 [hubCommand.ts](hubCommand.ts) owns the link, which follows the current release under `~/.helios/runtime/hub`. Installing by default never replaces another `helios`. `helios cli install [--dir <folder>]` links it elsewhere and can take over a link, but not a file. Run `helios open` to open the app. Chat links are unavailable.
 
 - `helios hub start`, `stop`, and `restart` control the per-user launch agent. `start` and `restart` wait up to 15 seconds for the new hub to answer `/hub/health`.
-- `helios hub install --source … --node … [--run-at-load true|false]` copies the release and rewrites the plist without stopping a running hub; launchd reads the new plist at the next login or restart. Because `KeepAlive.SuccessfulExit` implies `RunAtLoad`, the plist lives in `~/Library/LaunchAgents` only when Start at login is on; otherwise it sits beside the runtime in `~/.helios/runtime/hub` and is bootstrapped on demand. To update, run `helios hub restart --source service --node "./helios background service"` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
+- `helios hub install --source … --node …` installs the release and command and rewrites the plist without stopping a running hub. New installations use `~/Library/LaunchAgents` and macOS manages login items. Updates preserve an existing on-demand plist beside the runtime. To update, run `helios hub restart --source service --node "./helios background service"` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
 - `helios hub logs -f` follows the log. JSON mode returns a snapshot of the last 100 lines.
 - `helios hub uninstall` removes the launch agent and keeps the runtime and data.
 
@@ -71,7 +103,7 @@ helios hub status --json
 
 A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
 
-All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
+All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
 ## Storage
 

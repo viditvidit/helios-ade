@@ -7,7 +7,7 @@ import { usePublishNotices } from "@/shared/ChatNotices"
 import type { HubClient } from "../Hub/client"
 import { SettingRow } from "./components/SettingRow"
 
-type Config = { settings: { enabled: boolean; runAtLoad: boolean }; bundledRelease?: string; child: boolean }
+type Config = { settings: { enabled: boolean }; bundledRelease?: string; child: boolean }
 type Health = { release: string; uptimeMs: number; activeRuns: number; blockers: string[]; canStopForUpdate: boolean; command?: { path: string; onPath: boolean } }
 const Background = createContext<ReactNode>(null)
 
@@ -76,14 +76,11 @@ export function BackgroundHub({ client, children }: { client: HubClient; childre
     ? <p role="alert" className="px-4 pb-3 text-sm text-destructive wrap-anywhere">{error.text}</p> : null
   const rows = <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
     <SettingRow id="background-enabled" title="Keep Helios running in the background"
-      description="Runs, queued follow-ups and PR watches continue after quitting. Terminals on this Mac still close. macOS shows a “Background Item Added” notice on installation.">
+      description={enabled && config.child ? "Background mode starts next time you open Helios."
+        : "Runs, queued follow-ups and PR watches continue after quitting. Terminals on this Mac still close. Manage login items in macOS System Settings."}>
       <Switch id="background-enabled" disabled={busy || !config} checked={enabled ?? true} onCheckedChange={value => run("enabled", value)} />
     </SettingRow>
     {failure("enabled")}
-    <SettingRow id="background-login" title="Start at login" description={enabled && config.child ? "Background mode starts next time you open Helios." : undefined}>
-      <Switch id="background-login" checked={config?.settings.runAtLoad ?? true} disabled={busy || !managed} onCheckedChange={value => run("login", value)} />
-    </SettingRow>
-    {failure("login")}
     <SettingRow title="Hub status" description={status}>
       <div className="flex flex-wrap gap-1">
         <Button variant="outline" size="xs" disabled={busy || !managed || (!stopped && !health?.canStopForUpdate)} onClick={restart}>Restart</Button>

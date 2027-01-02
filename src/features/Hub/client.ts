@@ -38,7 +38,7 @@ export class HubClient implements WorkspaceRunner {
     ? this.api("/project/git", { ...args, id: crypto.randomUUID() }, null)
     : command === "project_edit_file" || command === "project_save_file"
     ? this.api("/project/file-edit", { ...args, command }, null)
-    : nativeInvoke(command, args)
+    : this.browserWorkspace ? this.browserWorkspace.invoke(command, args) : nativeInvoke(command, args)
   private localWorkspace: WorkspaceAccess = {
     id: "local-checkout", fileEditing: true, remote: () => false, label: () => "This computer", preview: async url => url,
     invoke: this.localInvoke,
@@ -352,7 +352,7 @@ export class HubClient implements WorkspaceRunner {
       new Blob([manifest, ...(check ? [] : files.map(({ file }) => file))]), check ? undefined : null)
   }
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
-    const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
+    const response = await this.fetch(path, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" },
       body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), signal,
@@ -364,7 +364,7 @@ export class HubClient implements WorkspaceRunner {
     return result as T
   }
   uploadAttachment: NonNullable<WorkspaceRunner["uploadAttachment"]> = async (file, name, mimeType) => {
-    const response = await fetch(`http://127.0.0.1:${this.port}/artifacts`, {
+    const response = await this.fetch("/artifacts", {
       method: "POST", headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/octet-stream" },
       body: file, signal: AbortSignal.timeout(30_000),
     })
@@ -374,7 +374,7 @@ export class HubClient implements WorkspaceRunner {
   }
   readAttachment = async (hash: string, signal?: AbortSignal) => {
     const timeout = AbortSignal.timeout(30_000)
-    const response = await fetch(`http://127.0.0.1:${this.port}/artifacts/${encodeURIComponent(hash)}`, {
+    const response = await this.fetch(`/artifacts/${encodeURIComponent(hash)}`, {
       headers: { Authorization: `Bearer ${this.token}` }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!response.ok) throw new Error("Attachment is unavailable.")
@@ -519,6 +519,7 @@ export class HubClient implements WorkspaceRunner {
       resetWatchdog()
       try {
         const message = JSON.parse(String(event.data))
+        if (message.type === "unauthorized") this.onRejected?.()
         if (message.type === "hello") {
           this.socketDelay = 500
           if (this.connectionError || this.disconnectNotice) this.usage.refreshStale()
@@ -707,9 +708,18 @@ export class HubClient implements WorkspaceRunner {
     this.identities.set(project.id, { ...info, sources })
   }
   private token: string
-  constructor(token: string, private readonly port = 1421) { this.token = token }
+  private browserWorkspace?: WorkspaceAccess
+  constructor(token: string, private readonly port = 1421, private readonly onRejected?: () => void) {
+    this.token = token
+    if (onRejected) this.browserWorkspace = deviceWorkspace(this, { threadId: "" }, "local", "web")
+  }
+  private async fetch(path: string, options: RequestInit) {
+    const response = await fetch(`http://127.0.0.1:${this.port}${path}`, { ...options, redirect: "error" })
+    if (response.status === 401) this.onRejected?.()
+    return response
+  }
   private async request(path: string, body?: unknown): Promise<HubSnapshot> {
-    const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
+    const response = await this.fetch(path, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -789,13 +799,13 @@ export class HubClient implements WorkspaceRunner {
   }
   /** `startedAt` is the main window's start time; a chat window shares it so the hub sees one desktop session. */
   async connect(local: DesktopState, startedAt = desktopStartedAt): Promise<DesktopState> {
-    let snapshot = await this.request("/desktop/session", { startedAt, history: false })
+    let snapshot = this.browserWorkspace ? await this.request("/snapshot?history=0") : await this.request("/desktop/session", { startedAt, history: false })
     this.revision = snapshot.revision
     this.uncertainSave = undefined
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.
     const importKey = `helios.imported.${snapshot.hubId}`
-    const imported = localStorage.getItem(importKey) ? [] : this.projectData(local)
+    const imported = this.browserWorkspace || localStorage.getItem(importKey) ? [] : this.projectData(local)
     const existingIds = new Set(snapshot.projects.flatMap(p => p.sessions.map(s => s.id)))
     // Existing threads belong to the hub; only local-only threads carry turns during import.
     const projects: WorkspaceProject[] = snapshot.projects.map(p => ({ ...p, sessions: p.sessions.map(({ turns: _turns, ...thread }) => thread) }))

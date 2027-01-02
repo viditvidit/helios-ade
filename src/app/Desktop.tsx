@@ -212,9 +212,10 @@ function HomeResizableLayout({ inHome, onCommitWidth, sidebarContent, mainConten
   </ResizableGroup>
 }
 
-export function Desktop({ runner, initialState, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, warningClient, connecting = false }: {
+export function Desktop({ runner, initialState, initialFolder, persistence: storage, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, worktreeActivity, readSource, queuedRuns = [], devices, warningClient, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
+  initialFolder?: string
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
@@ -291,7 +292,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
-  const [opening, setOpening] = useState(false)
+  const [folderDialog, setFolderDialog] = useState<{ initialFolder?: string } | undefined>(initialFolder ? { initialFolder } : undefined)
+  const opening = Boolean(folderDialog)
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
@@ -1190,7 +1192,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (connecting || opening) return
     if (document.activeElement instanceof HTMLElement) projectReturnFocus.current = document.activeElement
     setFolderError("")
-    setOpening(true)
+    setFolderDialog({})
   }, [connecting, opening])
 
   async function registerProject(folders: ProjectFolder[], name: string, previous?: Project) {
@@ -1202,7 +1204,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
     if (!previous || !projectVisible(previous)) await saveProject(next, previous)
     setSelection(undefined)
     setDesktop(state => ({ ...state, projectId: projectKey(next), draftProjectId: undefined }))
-    setOpening(false)
+    setFolderDialog(undefined)
     setDestination("home")
   }
 
@@ -2401,7 +2403,7 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
   const runScript = async (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
     const local = root.computerId === "local"
-    const ports = local ? () => localPorts(root.directory)
+    const ports = local && isTauri() ? () => localPorts(root.directory)
       : listDevicePorts && projectId ? () => listDevicePorts(projectId, root) : undefined
     const baseline = await ports?.().catch(() => undefined)
     if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
@@ -2817,8 +2819,8 @@ export function Desktop({ runner, initialState, persistence: storage, projectFol
         if (trigger?.isConnected) trigger.focus()
         else mainRef.current?.focus()
       }} />
-      {opening && <CreateProjectDialog projects={desktop.projects} client={projectFolderClient} save={registerProject}
-        close={() => setOpening(false)} returnFocus={projectReturnFocus.current} />}
+      {folderDialog && <CreateProjectDialog initialFolder={folderDialog.initialFolder} projects={desktop.projects} client={projectFolderClient} save={registerProject}
+        close={() => setFolderDialog(undefined)} returnFocus={projectReturnFocus.current} />}
       {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog key={projectDialog.projectId}
         project={dialogProject} client={projectFolderClient} onGitSignIn={id => openSettings("devices", id)}
         update={folders => saveProjectFolders(projectKey(dialogProject), folders)} close={() => setProjectDialog(undefined)}

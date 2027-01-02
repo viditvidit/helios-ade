@@ -1,7 +1,7 @@
 import "@xterm/xterm/css/xterm.css"
 import styles from "./TerminalPane.module.css"
 import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub"
-import { Channel } from "@tauri-apps/api/core"
+import { Channel, isTauri } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
@@ -63,7 +63,7 @@ export default function TerminalPane({ setup, activeRoot, activeAvailable, hide,
   const options = (project?.roots ?? []).map((root): TerminalSourceOption => {
     const current = sameFileRoot(root, activeRoot)
     const computer = project?.nameFor(root) ?? root.computerId
-    const access = root.computerId === "local" ? localWorkspaceAccess : project?.accessFor(root) ?? (current ? workspace : undefined)
+    const access = isTauri() && root.computerId === "local" ? localWorkspaceAccess : project?.accessFor(root) ?? (current ? workspace : undefined)
     const available = access && (!current || activeAvailable) && !project?.offline(root)
     return { root, computer, source: available ? { root, computer, access, directory: root.directory } : undefined }
   })
@@ -286,7 +286,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
     let attachment: Promise<void> | undefined
     const report = (error: unknown) => { if (!disposed) setError(String(error)) }
 
-    const output = new Channel<TerminalEvent>((event) => {
+    const onmessage = (event: TerminalEvent) => {
       if (disposed) return
       if (event.type === "data") {
         if (event.replay) replaying++
@@ -298,7 +298,8 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
       setEnded(true)
       setStatus(event.code == null ? "Shell exited" : `Shell exited (${event.code})`)
       terminal.options.disableStdin = true
-    })
+    }
+    const output = isTauri() ? new Channel<TerminalEvent>(onmessage) : { onmessage }
 
     // Keystrokes typed while a write is in flight go out together, so a slow link does not queue one request per key.
     let queued: number[] = []

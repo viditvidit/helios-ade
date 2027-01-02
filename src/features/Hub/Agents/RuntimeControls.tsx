@@ -1,6 +1,6 @@
 import { OpenUpdates } from "@/features/Settings"
 import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { AlertCircleIcon, Copy01Icon, ReloadIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -195,7 +195,11 @@ export function RuntimeSettings({ client, controls, focusHost }: { client: HubCl
   const activeLogin = login?.hostId === hostId ? login : undefined
 
   async function openLogin(url: string) {
-    try { await invoke("open_external_url", { url }); setLoginError("") }
+    try {
+      if (isTauri()) await invoke("open_external_url", { url })
+      else if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer")
+      setLoginError("")
+    }
     catch { setLoginError("Couldn’t open the browser. Copy the sign-in link into your browser.") }
   }
   async function beginLogin(accountId: string, accountName: string, mode?: string) {

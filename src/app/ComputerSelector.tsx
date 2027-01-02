@@ -59,7 +59,7 @@ export function ComputerSelector({ projectId, label, computerId, unavailable, li
         if (!(computer.filesAvailable ?? computer.available)) continue
         for (const directory of computer.folders ?? (computer.directory ? [computer.directory] : [])) {
           const target = { ...computer, directory, projectFolder: directory }
-          const access = computer.kind === "local" ? localWorkspaceAccess : workspaceFor?.("", undefined, undefined, target)
+          const access = computer.kind === "local" && !workspaceFor ? localWorkspaceAccess : workspaceFor?.("", undefined, undefined, target)
           const update = (status: CheckoutStatus | string) => {
             if (id === request.current) setBranches(previous => ({ ...previous, [value(target)]: status }))
           }

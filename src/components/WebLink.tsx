@@ -13,7 +13,8 @@ export function WebLink({ href, children, truncate }: { href: string; children: 
   const url = URL.canParse(href) ? new URL(href) : undefined
   const local = url && ["http:", "https:"].includes(url.protocol) && previewLoopback(url)
   function open(event: MouseEvent<HTMLAnchorElement>) {
-    if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
+    if (event.type === "auxclick" && event.button !== 1) return
+    if (!isTauri() && !(local && preview)) return
     event.preventDefault()
     setFailed(false)
     // Localhost always previews in Helios; other web links follow the preference, and ⌘ or Ctrl flips it for one click.
