@@ -57,7 +57,7 @@ const MAX_PROMPT_EXCERPT = 16_000
 const MAX_TOOL_OUTPUT_CHARS = 2_000
 const MAX_READ_RESPONSE_CHARS = 100_000
 const MAX_TOTAL_PATCH_CHARS = 65_536
-const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.npmrc|\.pypirc|\.netrc|\.mcp\.json|\.git\/config|\.(?:ssh|cursor|claude|codex|agents|gemini|antigravity)(?:\/|$)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks))$/i
+const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.npmrc|\.pypirc|\.netrc|\.mcp\.json|\.git\/config|\.(?:ssh|cursor|claude|codex|agents|gemini|antigravity)(?:\/.*)?|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks))$/i
 const BYPASS_AGENT_MODE = /^(?:bypasspermissions|dontask|full|turbo|yolo)$/i
 
 class HubHttpError extends Error {
@@ -832,7 +832,8 @@ async function handleReadChat(request: HubClient, args: Record<string, unknown>,
     projectId: project.id,
     projectName: projectName(project),
     state,
-    before: page.before,
+    // Turns dropped for size are still unread, so continue from the oldest one returned.
+    before: bounded.length < formatted.length ? bounded[0].id : page.before,
     turns: bounded,
     ...(truncated ? { truncated: true } : {}),
     ...(chat.importInfo?.continuation === "history-only" && !bounded.length
