@@ -41,6 +41,7 @@ import { ChatWorktrees } from "./chatWorktrees.ts"
 import { ChatMoves } from "./chatMoves.ts"
 import { moveRunning } from "../src/shared/chatMove.ts"
 import { KeepAwake } from "./keepAwake.ts"
+import { hubAgent } from "./hubAgent.ts"
 import { linkedCommand } from "./hubCommand.ts"
 import { rotateLog } from "./hubLog.ts"
 import { loginShellPath, refreshedLoginPath } from "./loginPath.ts"
@@ -116,6 +117,14 @@ const store = (() => {
     throw error
   }
 })()
+// A packaged desktop child has no LaunchAgent installer to supply the terminal command.
+if (desktopManaged) {
+  try {
+    const agent = hubAgent()
+    agent.installRuntime({ source: join(import.meta.dirname, ".."), node: process.execPath })
+    agent.prune()
+  } catch (error) { console.warn("Could not install the Helios command.", error) }
+}
 if (launchd || desktopManaged) await adoptLoginPath()
 // Pick up folders added to the shell since the last start.
 if (launchd) void refreshedLoginPath().then(paths => { if (paths) return adoptLoginPath() })
@@ -221,7 +230,7 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
 }
 /** Where `helios` is linked, and whether the user's shell finds it. */
 async function terminalCommand() {
-  const path = linkedCommand(join(dirname(dirname(process.execPath)), "current/helios"))
+  const path = linkedCommand(join(hubAgent().current, "helios"))
   return path && { path, onPath: (await loginShellPath()).includes(dirname(path)) }
 }
 const activeHubRuns = () => runtime.recordedRuns().filter(run => activeRun(run.state))
@@ -363,7 +372,7 @@ const server = createServer(async (request, response) => {
       result = {
         web: web ? true : undefined, pid: process.pid, startedAt, uptimeMs: Date.now() - startedAt, dataDir: directory, release,
         supervisor: launchd ? "launchd" : desktopManaged ? "desktop" : "manual",
-        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate, command: launchd ? await terminalCommand() : undefined
+        activeRuns: runs.length - uncertainRuns, uncertainRuns, blockers, canStopForUpdate, command: launchd || desktopManaged ? await terminalCommand() : undefined
       }
     }
     else if (request.method === "GET" && url.pathname === "/device/health") {

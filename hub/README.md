@@ -79,17 +79,17 @@ With no desktop connected, the hub does little on its own. Device health checks 
 
 ## Command line
 
-The packaged macOS app installs the background hub and links `helios` in `~/.local/bin`. To install from a staged release instead, run from the stage root
+Opening the packaged macOS app installs the runtime and links `helios` in `~/.local/bin`. With background mode off, the desktop child installs the command without registering a LaunchAgent. To install from a staged release instead, run from the stage root
 
 ```sh
-"./helios background service" service/hub/cli.js hub ensure --source service --node "./helios background service" --run-at-load true
+"./helios background service" service/hub/cli.js hub ensure --source service --node "./helios background service"
 helios hub status --json
 ```
 
 [hubCommand.ts](hubCommand.ts) owns the link, which follows the current release under `~/.helios/runtime/hub`. Installing by default never replaces another `helios`. `helios cli install [--dir <folder>]` links it elsewhere and can take over a link, but not a file. Run `helios open` to open the app. Chat links are unavailable.
 
 - `helios hub start`, `stop`, and `restart` control the per-user launch agent. `start` and `restart` wait up to 15 seconds for the new hub to answer `/hub/health`.
-- `helios hub install --source … --node … [--run-at-load true|false]` copies the release and rewrites the plist without stopping a running hub; launchd reads the new plist at the next login or restart. Because `KeepAlive.SuccessfulExit` implies `RunAtLoad`, the plist lives in `~/Library/LaunchAgents` only when Start at login is on; otherwise it sits beside the runtime in `~/.helios/runtime/hub` and is bootstrapped on demand. To update, run `helios hub restart --source service --node "./helios background service"` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
+- `helios hub install --source … --node …` installs the release and command and rewrites the plist without stopping a running hub. New installations use `~/Library/LaunchAgents` and macOS manages login items. Updates preserve an existing on-demand plist beside the runtime. To update, run `helios hub restart --source service --node "./helios background service"` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
 - `helios hub logs -f` follows the log. JSON mode returns a snapshot of the last 100 lines.
 - `helios hub uninstall` removes the launch agent and keeps the runtime and data.
 
@@ -103,7 +103,7 @@ helios hub status --json
 
 A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
 
-All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
+All commands accept `--json`. The desktop uses `hub ensure --source service --node "./helios background service" --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
 ## Storage
 

@@ -44,7 +44,7 @@ Under **General → Desktop notifications**, opt in to questions and approvals, 
 
 ## Background hub
 
-General shows [BackgroundHub](BackgroundHub.tsx) for packaged macOS clients. Rust owns both switches, which default to on. Turning background mode off stops and uninstalls the LaunchAgent and reconnects to a desktop child. Turning it back on applies next launch. Changing Start at login rewrites the LaunchAgent for the next login; the running hub keeps serving. The service and title bar update notice share authenticated health data. Stop leaves the desktop disconnected until Restart or the next app launch. The `helios` command row shows its path and whether the shell’s PATH includes it, and offers Install when it isn’t linked. CLI failures appear in the section. Tauri dev keeps its existing hub.
+General shows [BackgroundHub](BackgroundHub.tsx) for packaged macOS clients. Rust stores the background mode switch, which defaults to on. macOS manages login items. Turning background mode off stops and uninstalls the LaunchAgent and reconnects to a desktop child. Turning it back on applies next launch. The service and title bar update notice share authenticated health data. Stop leaves the desktop disconnected until Restart or the next app launch. The `helios` command row shows its path and whether the shell’s PATH includes it, and offers Install when it isn’t linked. CLI failures appear in the section. Tauri dev keeps its existing hub.
 
 ### Retained worktrees
 

@@ -19,7 +19,7 @@ export function linkCommand(dir: string, launcher: string, replace: boolean) {
   if (existing && !existing.target) throw new Error(`${path} already exists and is not a symlink.`)
   if (existing && !replace) throw new Error(`${path} already links to another command.`)
   mkdirSync(dir, { recursive: true })
-  rmSync(path, { force: true })
+  if (existing) rmSync(path, { force: true })
   symlinkSync(launcher, path)
   return path
 }
